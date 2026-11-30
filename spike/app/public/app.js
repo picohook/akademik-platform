@@ -842,6 +842,18 @@ function closeOffline() {
   closeModal(offlineModal);
 }
 
+// Admin grant rows carry database enum values; translate the labels, never the scope key.
+const GRANT_WORDS = {
+  tenant: ['Kurum', 'Institution'], all: ['Tümü', 'All'],
+  collection: ['Koleksiyon', 'Collection'], publisher: ['Yayıncı', 'Publisher'],
+  subject: ['Konu', 'Subject'], title: ['Başlık', 'Title'],
+  active: ['Aktif', 'Active'], revoked: ['İptal', 'Revoked'],
+  expired: ['Süresi doldu', 'Expired'], pending: ['Beklemede', 'Pending'],
+  not_started: ['Başlamadı', 'Not started'], ended: ['Bitti', 'Ended'],
+  seat: ['koltuk', 'seat'],
+};
+const grantWord = (key) => GRANT_WORDS[key]?.[getLang() === 'en' ? 1 : 0] || key;
+
 async function loadGrants() {
   grantsList.replaceChildren();
   try {
@@ -863,23 +875,23 @@ async function loadGrants() {
       row.className = 'grant-row';
       const label = document.createElement('span');
       const subject = grant.subject_type === 'tenant'
-        ? 'Kurum'
+        ? grantWord('tenant')
         : (grant.subject_email || grant.subject_id);
       const scope = grant.scope_type === 'all'
-        ? 'Tümü'
-        : `${grant.scope_type}: ${grant.scope_key || grant.scope_id || '—'}`;
-      label.textContent = `${subject} · ${scope}${grant.seat_limit ? ` · ${grant.seat_limit} koltuk` : ''} · ${grant.status}`;
+        ? grantWord('all')
+        : `${grantWord(grant.scope_type)}: ${grant.scope_key || grant.scope_id || '—'}`;
+      label.textContent = `${subject} · ${scope}${grant.seat_limit ? ` · ${grant.seat_limit} ${grantWord('seat')}` : ''} · ${grantWord(grant.status)}`;
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.className = 'mini-btn';
-      remove.textContent = 'Sil';
+      remove.textContent = t('Sil');
       remove.addEventListener('click', () => deleteGrant(grant.id));
       row.append(label, remove);
       grantsList.appendChild(row);
     });
   } catch (error) {
     console.error(error);
-    grantsList.textContent = 'Grantlar yüklenemedi.';
+    grantsList.textContent = t('Grantlar yüklenemedi.');
   }
 }
 
@@ -1732,12 +1744,12 @@ async function copySelectedText(withCitation = false) {
     const dialog = document.createElement('dialog');
     dialog.className = 'manual-copy-dialog';
     const label = document.createElement('p');
-    label.textContent = 'Otomatik kopyalanamadı. Aşağıdaki metni Ctrl+C ile kopyalayın.';
+    label.textContent = t('Otomatik kopyalanamadı. Aşağıdaki metni Ctrl+C ile kopyalayın.');
     const field = document.createElement('textarea');
     field.value = text; field.readOnly = true;
-    field.setAttribute('aria-label', 'Kopyalanacak metin ve atıf');
+    field.setAttribute('aria-label', t('Kopyalanacak metin ve atıf'));
     const close = document.createElement('button');
-    close.type = 'button'; close.textContent = 'Kapat';
+    close.type = 'button'; close.textContent = t('Kapat');
     close.addEventListener('click', () => dialog.close());
     dialog.addEventListener('close', () => { dialog.remove(); hlCopyCite.focus(); });
     dialog.append(label, field, close); reader.appendChild(dialog);
@@ -1877,7 +1889,7 @@ async function submitUpload(event) {
   if (uploadAuthors.value.trim()) data.append('authors', uploadAuthors.value.trim());
 
   uploadSubmitButton.disabled = true;
-  uploadSubmitButton.textContent = 'Yükleniyor…';
+  uploadSubmitButton.textContent = t('Yükleniyor…');
   try {
     const response = await fetch('/api/upload', { method: 'POST', body: data });
     const payload = await response.json().catch(() => ({}));
@@ -1899,7 +1911,7 @@ async function submitUpload(event) {
     toast(message);
   } finally {
     uploadSubmitButton.disabled = false;
-    uploadSubmitButton.textContent = 'Yükle';
+    uploadSubmitButton.textContent = t('Yükle');
   }
 }
 
@@ -1909,7 +1921,7 @@ function applyBrand(name, tagline) {
   const title = String(name || 'Akademik Platform').trim();
   const tag = String(tagline || '').trim();
   brandName.textContent = title;
-  brandTag.textContent = tag;
+  brandTag.textContent = t(tag);
   brandTag.hidden = !tag;
   // The sign-in box and the page title carry the product name, not the deployment's
   // BRAND_NAME (which is still "LibEdge" in production); the top bar and footer keep it.

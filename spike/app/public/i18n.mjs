@@ -4,6 +4,7 @@
 const DICT = {
 "Dijital kütüphaneniz. Okumaya ayrılmış bir alan.": "Your digital library. A space for reading.",
 "LibEdge E-Kütüphane": "LibEdge E-Library",
+"E-Kütüphane": "E-Library",
 "Kitaplarınızı keşfedin, kaldığınız yerden okuyun ve notlarınızı bir arada tutun. LibRead, kurumunuzun ve hesabınızın erişebildiği yayınları tek bir çalışma alanında buluşturur.": "Discover books, pick up where you left off, and keep your notes together. LibRead brings the publications available to your institution and account into one workspace.",
 "Kütüphaneyi keşfedin": "Discover your library",
 "Katalogda arayın, yayınları filtreleyin ve favorilerinizi oluşturun.": "Search the catalog, filter publications, and build your favourites.",
@@ -428,7 +429,8 @@ const DICT = {
   'Rengi değiştir': 'Change color',
   'Atıf kopyalandı': 'Citation copied',
   'Katalog yüklenemedi': 'Could not load catalog',
-  'Kitap yüklenemedi': 'Could not load book',
+  'Kitap yüklenemedi': 'Could not upload book',
+  'Bu işlem için yetkiniz yok': 'You do not have permission for this action',
   'Sunucuya ulaşılamadı.': 'Could not reach the server.',
   'Künye güncellendi': 'Metadata updated',
   'Künye güncellenemedi': 'Could not update metadata',
@@ -466,6 +468,10 @@ const DICT = {
   'az önce': 'just now',
   'j/k veya ←/→ sayfa · / kitapta ara · n notlar · b yer imi · ? yardım · Esc kapat': 'j/k or ←/→ page · / search in book · n notes · b bookmark · ? help · Esc close',
   'Geçersiz sayfa numarası': 'Invalid page number',
+  'Metin panoya kopyalandı. Ctrl+V ile yapıştırabilirsiniz.': 'Text copied. Paste with Ctrl+V.',
+  'Metin ve atıf panoya kopyalandı. Ctrl+V ile yapıştırabilirsiniz.': 'Text and citation copied. Paste with Ctrl+V.',
+  'Otomatik kopyalanamadı. Aşağıdaki metni Ctrl+C ile kopyalayın.': 'Could not copy automatically. Copy the text below with Ctrl+C.',
+  'Kopyalanacak metin ve atıf': 'Text and citation to copy',
   'EPUB yüklenemedi': 'Could not load EPUB',
 };
 
@@ -503,7 +509,7 @@ const PATTERNS = [
   [/^“(.+)” kalıcı olarak silinsin mi\? Notlar ve ilerleme de silinir\.$/, 'Delete “$1” permanently? Notes and progress will also be deleted.'],
 ];
 
-const SKIP = 'script, style, code, .book-title, .book-meta, .note-text, .cite-output, [data-no-i18n]';
+const SKIP = 'script, style, code, .book-title, .book-meta, .note-text, .cite-output, .card-title, .card-author, .card-sub, .card-subject, .cover .title, .cover .author, [data-no-i18n]';
 
 const HTML_STRINGS = {
   heroEyebrow: {
