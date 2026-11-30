@@ -1013,3 +1013,6 @@ body.ra-open .ai-panel { bottom: 108px; }
 .admin-verdict.ok{background:#e8f0eb;border-color:#9db7a8}
 .admin-workspace-card select{max-width:100%}
 @media(max-width:720px){.admin-table-row{grid-template-columns:1fr 1fr;gap:6px}.admin-table-row> :last-child{grid-column:1/-1}}
+.format-tag.limited{border-color:#c9a227;background:#fff8d7;color:#6d5200}
+.admin-table-row input{min-width:0;width:100%}
+.admin-table-row select{min-width:0;max-width:150px}

@@ -501,6 +501,26 @@ const DICT = {
   'Salt okunur görünüm. Kurum sınırı: yalnız bu kurum ve global eserler.': 'Read-only view. Tenant boundary: this institution and global works only.',
   'Yönetim · Koleksiyonlar ve erişim': 'Administration · Collections and access',
   'Yönetim bölümleri': 'Administration sections',
+  'Koleksiyon düzenleme: oluşturma, yeniden adlandırma ve eser ekleme/çıkarma açık. Grant’ler otomatik değişmez.': 'Collection editing: create, rename, add/remove works is open. Grants do not change automatically.',
+  'Koleksiyon oluştur': 'Create collection',
+  'Koleksiyon oluşturuldu.': 'Collection created.',
+  'Koleksiyon güncellendi.': 'Collection updated.',
+  'Koleksiyon adı': 'Collection name',
+  'Adı kaydet': 'Save name',
+  'Koleksiyon seç': 'Choose collection',
+  'Eser koleksiyona eklendi.': 'Work added to collection.',
+  'Eser koleksiyondan çıkarıldı; eser silinmedi.': 'Work removed from collection; the work was not deleted.',
+  'Format etiketi yalnız gerçek asset kaydını gösterir; her eser için iki format zorunlu değildir.': 'Format badges reflect actual asset rows only; both formats are not required for every work.',
+  'yok': 'absent',
+  'açılabilir': 'openable',
+  'erişim kısıtlı': 'access restricted',
+  'kayıtlı · dosya bağlı değil': 'registered · file not linked',
+  'var · erişim kısıtlı': 'present · access restricted',
+  'var · açılabilir': 'present · openable',
+  'Kurum sınırı: yalnız bu kurum ve global eserler. Global katalog sahipliği değiştirilemez.': 'Tenant boundary: this institution and global works only. Global catalogue ownership cannot be changed.',
+  'Koleksiyondan çıkarmak eseri veya dosyayı silmez. Koleksiyon kapsamlı grant’ler bu değişiklikten etkilenebilir; grant kaydı otomatik değişmez.': 'Removing from a collection does not delete the work or file. Collection-scoped grants may be affected; the grant record is not changed automatically.',
+  'Koleksiyon düzenleme henüz kullanıma açık değil': 'Collection editing is not available yet',
+  'İşlem tamamlanamadı': 'The operation could not be completed',
   'Belgelerim': 'My documents',
   'Belgelerim (yerel belgeler) açık': 'My documents (local documents) on',
   'Belgelerim — bu cihazda': 'My documents — on this device',
@@ -753,4 +773,6 @@ export function translateDom(root = document.body) {
     }
   }
 }
+
+
 

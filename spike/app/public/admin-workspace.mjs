@@ -1,6 +1,6 @@
-// Read-only first admin workspace for collections, work formats and access diagnosis.
-// Mutations are intentionally disabled until the catalogue role grants and write APIs
-// are designed; this panel does not bypass the existing auth/tenant rules.
+// Admin workspace: collections, work formats and access diagnosis.
+// All reads/writes go through the existing authenticated admin routes; access
+// diagnosis uses the same diagnoseAccess() result the reader enforces.
 const REASONS = {
   OK: ['Açılabilir', 'Openable'],
   NO_ACTIVE_GRANT: ['Aktif grant yok', 'No active grant'],
@@ -26,7 +26,13 @@ export function createAdminWorkspace({ t, openModal, closeModal, toast }) {
   let loading = false;
 
   const reason = (code) => REASONS[code]?.[document.documentElement.lang === 'en' ? 1 : 0] || code;
-  const text = (value) => String(value ?? '');
+
+  async function api(path, options = {}) {
+    const response = await fetch(path, { cache: 'no-store', ...options });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error || t('İşlem tamamlanamadı'));
+    return body;
+  }
 
   function setTab(name) {
     for (const button of modal.querySelectorAll('[data-aw-tab]')) {
@@ -34,15 +40,42 @@ export function createAdminWorkspace({ t, openModal, closeModal, toast }) {
       button.classList.toggle('active', active);
       button.setAttribute('aria-selected', String(active));
     }
-    for (const panel of [collectionsEl, worksEl, accessEl]) panel.hidden = panel.id !== `aw${name[0].toUpperCase()}${name.slice(1)}`;
+    for (const panel of [collectionsEl, worksEl, accessEl]) {
+      panel.hidden = panel.id !== `aw${name[0].toUpperCase()}${name.slice(1)}`;
+    }
+  }
+
+  function collectionName(id) {
+    return (data.collections || []).find((collection) => String(collection.id) === String(id))?.title || String(id);
   }
 
   function renderCollections() {
     collectionsEl.replaceChildren();
     const note = document.createElement('p');
     note.className = 'login-hint';
-    note.textContent = t('Salt okunur: koleksiyon oluşturma ve eser ekleme/çıkarma API’si henüz yok.');
+    note.textContent = t('Koleksiyon düzenleme: oluşturma, yeniden adlandırma ve eser ekleme/çıkarma açık. Grant’ler otomatik değişmez.');
     collectionsEl.appendChild(note);
+
+    const create = document.createElement('form');
+    create.className = 'form-row';
+    create.innerHTML = '<label>Yeni koleksiyon<input data-aw-new-title maxlength="160" placeholder="Örn. Tıp Fakültesi" /></label>';
+    const createButton = document.createElement('button');
+    createButton.className = 'primary'; createButton.type = 'submit'; createButton.textContent = t('Koleksiyon oluştur');
+    create.appendChild(createButton);
+    create.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const input = create.querySelector('[data-aw-new-title]');
+      try {
+        await api('/api/admin/collections', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ title: input.value.trim() }),
+        });
+        toast(t('Koleksiyon oluşturuldu.'));
+        await load();
+      } catch (error) { toast(error.message); }
+    });
+    collectionsEl.appendChild(create);
+
     if (!data.collections.length) {
       collectionsEl.appendChild(Object.assign(document.createElement('p'), { textContent: t('Koleksiyon yok.') }));
       return;
@@ -50,21 +83,45 @@ export function createAdminWorkspace({ t, openModal, closeModal, toast }) {
     for (const collection of data.collections) {
       const row = document.createElement('div');
       row.className = 'grant-row';
-      const label = document.createElement('span');
-      label.textContent = `${collection.title} · ${collection.visibility || 'tenant'} · ${collection.item_count} ${t('eser')}`;
-      const add = document.createElement('button');
-      add.className = 'mini-btn'; add.type = 'button'; add.disabled = true;
-      add.textContent = t('Eser ekle'); add.title = t('Yazma API’si yok');
-      const remove = document.createElement('button');
-      remove.className = 'mini-btn'; remove.type = 'button'; remove.disabled = true;
-      remove.textContent = t('Eser çıkar'); remove.title = t('Yazma API’si yok');
-      row.append(label, add, remove);
+      const input = document.createElement('input');
+      input.value = collection.title; input.setAttribute('aria-label', t('Koleksiyon adı'));
+      const save = document.createElement('button');
+      save.className = 'mini-btn'; save.type = 'button'; save.textContent = t('Adı kaydet');
+      save.addEventListener('click', async () => {
+        try {
+          await api(`/api/admin/collections/${encodeURIComponent(collection.id)}`, {
+            method: 'PATCH', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ title: input.value.trim() }),
+          });
+          toast(t('Koleksiyon güncellendi.'));
+          await load();
+        } catch (error) { toast(error.message); }
+      });
+      const count = document.createElement('span');
+      count.textContent = `${collection.item_count} ${t('eser')} · ${collection.visibility || 'tenant'}`;
+      row.append(input, save, count);
       collectionsEl.appendChild(row);
     }
   }
 
+  function assetState(work, format) {
+    const asset = (work.assets || []).find((item) => String(item.format).toLowerCase() === format);
+    if (!asset) return { present: false, label: `${format.toUpperCase()} ${t('yok')}`, cls: 'missing' };
+    if (!asset.storage_key) {
+      return { present: true, label: `${format.toUpperCase()} ${t('kayıtlı · dosya bağlı değil')}`, cls: 'limited' };
+    }
+    if (asset.access_status !== 'open') {
+      return { present: true, label: `${format.toUpperCase()} ${t('var · erişim kısıtlı')}`, cls: 'limited' };
+    }
+    return { present: true, label: `${format.toUpperCase()} ${t('var · açılabilir')}`, cls: 'ok' };
+  }
+
   function renderWorks() {
     worksEl.replaceChildren();
+    const note = document.createElement('p');
+    note.className = 'login-hint';
+    note.textContent = t('Format etiketi yalnız gerçek asset kaydını gösterir; her eser için iki format zorunlu değildir.');
+    worksEl.appendChild(note);
     const table = document.createElement('div');
     table.className = 'admin-table';
     for (const work of data.works) {
@@ -74,37 +131,55 @@ export function createAdminWorkspace({ t, openModal, closeModal, toast }) {
       title.textContent = work.title;
       const formats = document.createElement('span');
       formats.className = 'format-tags';
-      const present = new Set((work.assets || []).map((asset) => String(asset.format).toLowerCase()));
       for (const format of ['pdf', 'epub']) {
+        const state = assetState(work, format);
         const badge = document.createElement('span');
-        badge.className = `format-tag ${present.has(format) ? 'ok' : 'missing'}`;
-        badge.textContent = present.has(format) ? format.toUpperCase() : `${format.toUpperCase()} ${t('eksik')}`;
+        badge.className = `format-tag ${state.cls}`;
+        badge.textContent = state.label;
         formats.appendChild(badge);
       }
       const collections = document.createElement('span');
-      const names = new Map(data.collections.map((collection) => [String(collection.id), collection.title]));
-      collections.textContent = (work.collection_ids || []).map((id) => names.get(String(id)) || String(id)).join(', ') || t('Koleksiyonsuz');
+      collections.textContent = (work.collection_ids || []).map(collectionName).join(', ') || t('Koleksiyonsuz');
       const actions = document.createElement('span');
+      const select = document.createElement('select');
+      select.setAttribute('aria-label', t('Koleksiyon seç'));
+      for (const collection of data.collections) select.appendChild(new Option(collection.title, String(collection.id)));
       const add = document.createElement('button');
-      add.className = 'mini-btn'; add.type = 'button'; add.disabled = true;
-      add.textContent = t('Koleksiyona ekle'); add.title = t('Yazma API’si yok');
+      add.className = 'mini-btn'; add.type = 'button'; add.textContent = t('Koleksiyona ekle');
+      add.addEventListener('click', async () => {
+        try {
+          await api(`/api/admin/collections/${encodeURIComponent(select.value)}/items`, {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ workId: work.id }),
+          });
+          toast(t('Eser koleksiyona eklendi.'));
+          await load();
+        } catch (error) { toast(error.message); }
+      });
       const remove = document.createElement('button');
-      remove.className = 'mini-btn'; remove.type = 'button'; remove.disabled = true;
-      remove.textContent = t('Koleksiyondan çıkar'); remove.title = t('Yazma API’si yok');
-      actions.append(add, remove);
+      remove.className = 'mini-btn'; remove.type = 'button'; remove.textContent = t('Koleksiyondan çıkar');
+      remove.addEventListener('click', async () => {
+        try {
+          await api(`/api/admin/collections/${encodeURIComponent(select.value)}/items/${encodeURIComponent(work.id)}`, { method: 'DELETE' });
+          toast(t('Eser koleksiyondan çıkarıldı; eser silinmedi.'));
+          await load();
+        } catch (error) { toast(error.message); }
+      });
+      actions.append(select, add, remove);
       row.append(title, formats, collections, actions);
       table.appendChild(row);
     }
     worksEl.appendChild(table);
+    const warning = document.createElement('p');
+    warning.className = 'login-hint';
+    warning.textContent = t('Koleksiyondan çıkarmak eseri veya dosyayı silmez. Koleksiyon kapsamlı grant’ler bu değişiklikten etkilenebilir; grant kaydı otomatik değişmez.');
+    worksEl.appendChild(warning);
   }
 
   function fillSelect(select, rows, label) {
     const previous = select.value;
     select.replaceChildren();
-    for (const row of rows) {
-      const option = new Option(label(row), String(row.id));
-      select.appendChild(option);
-    }
+    for (const row of rows) select.appendChild(new Option(label(row), String(row.id)));
     if (previous && [...select.options].some((option) => option.value === previous)) select.value = previous;
   }
 
@@ -119,14 +194,11 @@ export function createAdminWorkspace({ t, openModal, closeModal, toast }) {
     loading = true;
     status.textContent = t('Yükleniyor…');
     try {
-      const response = await fetch('/api/admin/workspace', { cache: 'no-store' });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error || 'Yönetim verisi yüklenemedi');
-      data = body;
+      data = await api('/api/admin/workspace');
       renderCollections();
       renderWorks();
       renderAccess();
-      status.textContent = t('Salt okunur görünüm. Kurum sınırı: yalnız bu kurum ve global eserler.');
+      status.textContent = t('Kurum sınırı: yalnız bu kurum ve global eserler. Global katalog sahipliği değiştirilemez.');
     } catch (error) {
       status.textContent = error.message;
       toast(t('Yönetim verisi yüklenemedi.'));
@@ -138,10 +210,7 @@ export function createAdminWorkspace({ t, openModal, closeModal, toast }) {
     resultEl.textContent = t('Hesaplanıyor…');
     try {
       const params = new URLSearchParams({ userId: userSelect.value, workId: workSelect.value });
-      const response = await fetch(`/api/admin/access-diagnosis?${params}`, { cache: 'no-store' });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error || 'Teşhis alınamadı');
-      renderDiagnosis(body);
+      renderDiagnosis(await api(`/api/admin/access-diagnosis?${params}`));
     } catch (error) { resultEl.textContent = error.message; }
   }
 
@@ -184,7 +253,5 @@ export function createAdminWorkspace({ t, openModal, closeModal, toast }) {
   document.getElementById('awRefresh').addEventListener('click', load);
   setTab('collections');
 
-  return {
-    open: async () => { openModal(modal, document.getElementById('closeAdminWorkspace')); await load(); },
-  };
+  return { open: async () => { openModal(modal, document.getElementById('closeAdminWorkspace')); await load(); } };
 }

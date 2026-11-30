@@ -162,6 +162,8 @@ const demoGrants = [{
 const demoGrantAudit = [];
 const demoGroups = [];
 const demoGroupMembers = [];
+const demoCollections = [{ id: 'demo-collection', tenant_id: TENANT_ID, title: 'Demo koleksiyonu', slug: 'demo-koleksiyonu', visibility: 'tenant', description: null, created_at: new Date().toISOString() }];
+const demoCollectionItems = [{ collection_id: 'demo-collection', work_id: demoBooks[0].id, tenant_id: TENANT_ID, position: 0 }];
 const demoUsage = [];
 const demoProgress = new Map();
 const demoHashes = new Set();
@@ -883,7 +885,10 @@ async function logGrantAudit(client, auth, grantId, action, detail) {
 }
 
 async function listCollections() {
-  if (!pool) return [{ id: 'demo-collection', title: 'Demo koleksiyonu', item_count: 0 }];
+  if (!pool) return demoCollections.map((collection) => ({
+    id: collection.id, title: collection.title,
+    item_count: demoCollectionItems.filter((item) => item.collection_id === collection.id).length,
+  }));
   return withTenant(async (client) => {
     const { rows } = await client.query(
       `select c.id, c.title, count(ci.work_id)::int as item_count
@@ -907,10 +912,14 @@ async function adminWorkspace() {
     const demoUser = { id: USER_ID, email: 'reader@example.edu.tr', display_name: 'Demo Okuyucu', role: 'reader' };
     return {
       tenant: { id: tenantId, status: 'active' },
-      collections: [{ id: 'demo-collection', title: 'Demo koleksiyonu', visibility: 'tenant', item_count: demoBooks.length }],
+      collections: demoCollections.map((collection) => ({
+        id: collection.id, title: collection.title, visibility: collection.visibility,
+        item_count: demoCollectionItems.filter((item) => item.collection_id === collection.id).length,
+      })),
       works: demoBooks.map((book) => ({
         id: book.id, title: book.title, language: book.language, publisher: book.publisher,
-        subjects: book.subjects || [], collection_ids: ['demo-collection'],
+        subjects: book.subjects || [],
+        collection_ids: demoCollectionItems.filter((item) => item.work_id === book.id).map((item) => item.collection_id),
         assets: [{ id: book.asset_id, format: book.format || 'pdf', storage_key: book.storage_key, access_status: 'open' }],
       })),
       users: [demoUser],
@@ -965,8 +974,117 @@ async function adminWorkspace() {
   });
 }
 
-async function adminAccessDiagnosis(userId, workId) {
-  const tenantId = requestTenant();
+function collectionSlug(title) {
+  const base = String(title || '').toLocaleLowerCase('tr').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+  return base || `koleksiyon-${randomUUID().slice(0, 8)}`;
+}
+
+async function auditCollection(client, auth, collectionId, action, detail) {
+  await client.query(
+    `insert into audit_events (tenant_id, actor_id, action, object_type, object_id, payload)
+     values ($1, $2, $3, 'collection', $4, $5::jsonb)`,
+    [requestTenant(), auth.userId, action, collectionId, JSON.stringify(detail || {})],
+  );
+}
+
+async function createAdminCollection(auth, body) {
+  const title = String(body?.title || '').trim();
+  if (!title) throw Object.assign(new Error('title required'), { statusCode: 400 });
+  const visibility = ['public', 'tenant', 'private'].includes(body?.visibility) ? body.visibility : 'tenant';
+  if (!pool) {
+    const collection = {
+      id: randomUUID(), tenant_id: requestTenant(), title, slug: collectionSlug(title),
+      description: body?.description || null, visibility, created_at: new Date().toISOString(),
+    };
+    demoCollections.push(collection);
+    return collection;
+  }
+  return withTenant(async (client) => {
+    const { rows } = await client.query(
+      `insert into collections (tenant_id, title, slug, description, visibility)
+       values ($1, $2, $3, $4, $5)
+       returning id, title, slug, description, visibility, created_at`,
+      [requestTenant(), title, collectionSlug(title), body?.description || null, visibility],
+    );
+    const collection = rows[0];
+    await auditCollection(client, auth, collection.id, 'collection.create', { title, visibility });
+    return collection;
+  });
+}
+
+async function updateAdminCollection(auth, collectionId, body) {
+  const title = String(body?.title || '').trim();
+  if (!title) throw Object.assign(new Error('title required'), { statusCode: 400 });
+  const visibility = ['public', 'tenant', 'private'].includes(body?.visibility) ? body.visibility : 'tenant';
+  if (!pool) {
+    const collection = demoCollections.find((row) => row.id === collectionId && row.tenant_id === requestTenant());
+    if (!collection) throw Object.assign(new Error('collection not found'), { statusCode: 404 });
+    Object.assign(collection, { title, description: body?.description || null, visibility });
+    return collection;
+  }
+  return withTenant(async (client) => {
+    const { rows } = await client.query(
+      `update collections set title = $1, description = $2, visibility = $3, slug = $4
+        where id = $5 and tenant_id = $6
+        returning id, title, slug, description, visibility, created_at`,
+      [title, body?.description || null, visibility, collectionSlug(title), collectionId, requestTenant()],
+    );
+    if (!rows[0]) throw Object.assign(new Error('collection not found'), { statusCode: 404 });
+    await auditCollection(client, auth, collectionId, 'collection.update', { title, visibility });
+    return rows[0];
+  });
+}
+
+async function addAdminCollectionWork(auth, collectionId, workId) {
+  if (!collectionId || !workId) throw Object.assign(new Error('collection and work required'), { statusCode: 400 });
+  if (!pool) {
+    const collection = demoCollections.find((row) => row.id === collectionId);
+    const work = demoBooks.find((book) => book.id === workId || book.asset_id === workId);
+    if (!collection || !work) throw Object.assign(new Error('not found'), { statusCode: 404 });
+    if (!demoCollectionItems.some((item) => item.collection_id === collectionId && item.work_id === work.id)) {
+      demoCollectionItems.push({ collection_id: collectionId, work_id: work.id, tenant_id: requestTenant(), position: 0 });
+    }
+    return { ok: true };
+  }
+  return withTenant(async (client) => {
+    const collection = (await client.query('select id from collections where id = $1 and tenant_id = $2', [collectionId, requestTenant()])).rows[0];
+    if (!collection) throw Object.assign(new Error('collection not found'), { statusCode: 404 });
+    const work = (await client.query(
+      'select id from works where id = $1 and (tenant_id is null or tenant_id = $2) and withdrawn_at is null',
+      [workId, requestTenant()],
+    )).rows[0];
+    if (!work) throw Object.assign(new Error('work not found'), { statusCode: 404 });
+    await client.query(
+      `insert into collection_items (collection_id, work_id, tenant_id, position)
+       values ($1, $2, $3, 0) on conflict (collection_id, work_id) do nothing`,
+      [collectionId, workId, requestTenant()],
+    );
+    await auditCollection(client, auth, collectionId, 'collection.item.add', { work_id: workId });
+    return { ok: true };
+  });
+}
+
+async function removeAdminCollectionWork(auth, collectionId, workId) {
+  if (!collectionId || !workId) throw Object.assign(new Error('collection and work required'), { statusCode: 400 });
+  if (!pool) {
+    const index = demoCollectionItems.findIndex((item) => item.collection_id === collectionId && (item.work_id === workId));
+    if (index < 0) throw Object.assign(new Error('item not found'), { statusCode: 404 });
+    demoCollectionItems.splice(index, 1);
+    return { ok: true };
+  }
+  return withTenant(async (client) => {
+    const result = await client.query(
+      'delete from collection_items where collection_id = $1 and work_id = $2 and tenant_id = $3',
+      [collectionId, workId, requestTenant()],
+    );
+    if (!result.rowCount) throw Object.assign(new Error('item not found'), { statusCode: 404 });
+    await auditCollection(client, auth, collectionId, 'collection.item.remove', { work_id: workId });
+    return { ok: true };
+  });
+}
+
+async function adminAccessDiagnosis(userId, workId) {  const tenantId = requestTenant();
   if (!pool) {
     const user = { id: USER_ID, email: 'reader@example.edu.tr', display_name: 'Demo Okuyucu', role: 'reader' };
     const work = demoBooks.find((book) => book.id === workId || book.asset_id === workId);
@@ -3278,6 +3396,58 @@ async function handleRequest(req, res) {
       }
       const book = await handleUpload(req, auth);
       json(res, 201, book);
+      return;
+    }
+    if (pathname === '/api/admin/collections' && req.method === 'POST') {
+      if (!canManageAccess(auth.role)) {
+        json(res, 403, { error: 'yetkiniz yok' });
+        return;
+      }
+      try {
+        json(res, 201, await createAdminCollection(auth, await readJson(req, 10_000)));
+      } catch (error) {
+        json(res, error.statusCode || 400, { error: error.message });
+      }
+      return;
+    }
+    if (pathname.startsWith('/api/admin/collections/') && req.method === 'PATCH') {
+      if (!canManageAccess(auth.role)) {
+        json(res, 403, { error: 'yetkiniz yok' });
+        return;
+      }
+      const collectionId = decodeURIComponent(pathname.slice('/api/admin/collections/'.length));
+      try {
+        json(res, 200, await updateAdminCollection(auth, collectionId, await readJson(req, 10_000)));
+      } catch (error) {
+        json(res, error.statusCode || 400, { error: error.message });
+      }
+      return;
+    }
+    if (pathname.startsWith('/api/admin/collections/') && pathname.endsWith('/items') && req.method === 'POST') {
+      if (!canManageAccess(auth.role)) {
+        json(res, 403, { error: 'yetkiniz yok' });
+        return;
+      }
+      const collectionId = decodeURIComponent(pathname.slice('/api/admin/collections/'.length, -'/items'.length));
+      try {
+        json(res, 201, await addAdminCollectionWork(auth, collectionId, String((await readJson(req, 10_000))?.workId || '').trim()));
+      } catch (error) {
+        json(res, error.statusCode || 400, { error: error.message });
+      }
+      return;
+    }
+    if (pathname.startsWith('/api/admin/collections/') && pathname.includes('/items/') && req.method === 'DELETE') {
+      if (!canManageAccess(auth.role)) {
+        json(res, 403, { error: 'yetkiniz yok' });
+        return;
+      }
+      const match = pathname.match(/^\/api\/admin\/collections\/([^/]+)\/items\/([^/]+)$/);
+      if (!match) { json(res, 400, { error: 'invalid path' }); return; }
+      try {
+        json(res, 200, await removeAdminCollectionWork(auth, decodeURIComponent(match[1]), decodeURIComponent(match[2])));
+      } catch (error) {
+        json(res, error.statusCode || 400, { error: error.message });
+      }
       return;
     }
     if (pathname === '/api/admin/workspace' && req.method === 'GET') {
