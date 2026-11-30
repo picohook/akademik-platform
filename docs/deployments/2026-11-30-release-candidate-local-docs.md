@@ -48,24 +48,70 @@ secret values were not read or recorded.
   - `/home/ubuntu/libedge-oracle-v136/data/uploads` → `/app/public/uploads` (RW)
   - `/home/ubuntu/libedge-oracle-v136/data/ocr` → `/app/public/ocr` (RW)
 
-A normalized comparison of current vs rollback container (restart policy, network,
-ports, mount set, unique environment-key set) was **empty**.
+The normalized comparison above proves only the **shape** (restart policy, network,
+ports, mount set, unique environment-key names). It does **not** prove that secret or
+environment **values** match. New releases must inherit the actual values from the
+existing protected production configuration; key matching alone is insufficient.
 
-## Rollback target
+## Primary rollback target: the running v157 container
+
+The current v157 container is the primary rollback target. Preserve it, with its
+configuration, before replacing it.
 
 | Item | Value |
 | --- | --- |
-| Rollback container | `libedge-oracle-v136-web-before-session-20261105T213329Z` |
-| Rollback image tag | `libedge-oracle-v156:public-1f051ee-arm64` |
-| Rollback image ID | `sha256:5d37eb1865b6bb734ce4e1e393c47fabf8b8e7629b279fa0582c3b51ab238376` |
-| State | `exited (137)` |
+| Primary rollback container | `libedge-oracle-v136-web` (before release) |
+| Primary rollback image tag | `libedge-oracle-v157:session-76bef4b-20261105t213329z` |
+| Primary rollback image ID | `sha256:20f0c37f793574d5821615d8e77318a6dc70b8f59ff8d91624d65dfb2fc39e67` |
 | Restart policy | `unless-stopped` |
+| Network | `libedge-oracle-v136` |
+| Ports | `127.0.0.1:3001`, `127.0.0.1:3004` → `3000` |
+| State | running at verification time |
 
-**Rollback plan:** stop and uniquely rename the current container, rename the rollback
-container to the expected traffic name if needed, and start the retained rollback
-container. Keep the DB, network, mounts, credentials and tunnel unchanged. The current
-container image remains the rollback for the next release. Do not run this while
-preparing the candidate.
+```text
+secure release sequence:
+1. Create the new image/container but bind a temporary/alternate port first.
+2. Reuse the existing protected env files; never print, copy to logs, or commit values.
+3. Validate new container health/config/reader before touching the traffic container.
+4. Stop and rename the running v157 container to a unique preserved name, e.g.
+   libedge-oracle-v136-web-before-release-<candidate-sha>.
+5. Attach the new container to the same network/mounts/ports and start it.
+6. If validation fails: stop/remove the new container, rename the preserved v157
+   container back to libedge-oracle-v136-web, and start it.
+```
+
+The v157 image and preserved container must not be removed or overwritten during the
+release. No secret values may appear in logs, shell traces, PR text or evidence.
+
+### Protected production configuration sources
+
+Only paths, owners and modes were checked; contents were not read or recorded.
+
+```text
+/home/ubuntu/libedge-oracle-v136/config/web-runtime.env                         0600 ubuntu:ubuntu
+/home/ubuntu/libedge-oracle-v137/config/production-integration/reader-integration.env  0600 ubuntu:ubuntu
+/home/ubuntu/libedge-oracle-v137/releases/b12a6e4-20261103T1038Z/config/web-release.env 0600 ubuntu:ubuntu
+```
+
+The new container must use the protected files that produced the current production
+environment (or an equivalent root/owner-only snapshot), via `--env-file`/protected
+runtime configuration. Do not reconstruct values from environment-key names. Do not
+use `set -x`, echo environment values, or pipe `docker inspect` env values to logs.
+
+## Old backup only
+
+The previous v156 container is retained only as an older fallback, not the primary
+rollback:
+
+| Item | Value |
+| --- | --- |
+| Old backup container | `libedge-oracle-v136-web-before-session-20261105T213329Z` |
+| Old backup image tag | `libedge-oracle-v156:public-1f051ee-arm64` |
+| Old backup image ID | `sha256:5d37eb1865b6bb734ce4e1e393c47fabf8b8e7629b279fa0582c3b51ab238376` |
+| State | `exited (137)` |
+
+Keep DB, network, mounts, credentials and tunnel unchanged. No rollback was executed
+while preparing this record.
 
 ## Post-deploy gate
 
