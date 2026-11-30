@@ -3,7 +3,7 @@ import { sortBooks } from './public/library-model.mjs';
 import { createStorage, serveStoredAsset } from './storage.mjs';
 import { updateGlobalWork, writeGlobalCover } from './catalog-edit.mjs';
 import { APP_CSP, appCsp } from './security-headers.mjs';
-import { grantAllows } from './access-rules.mjs';
+import { grantAllows, diagnoseAccess } from './access-rules.mjs';
 import { assetVersionToken, versionShellAssets } from './asset-version.mjs';
 import { normalizeBookVariant } from './public/book-variants.mjs';
 import { mutateAnnotation, memoryAnnotationMutations, purgeAnnotationReceipts } from './annotation-sync.mjs';
@@ -895,6 +895,118 @@ async function listCollections() {
       [requestTenant()],
     );
     return rows;
+  });
+}
+
+// Read-only admin workspace. It deliberately does not write catalogue rows: the app
+// role has SELECT on collections/collection_items but not INSERT/DELETE, so collection
+// mutations remain a separate schema/role decision.
+async function adminWorkspace() {
+  const tenantId = requestTenant();
+  if (!pool) {
+    const demoUser = { id: USER_ID, email: 'reader@example.edu.tr', display_name: 'Demo Okuyucu', role: 'reader' };
+    return {
+      tenant: { id: tenantId, status: 'active' },
+      collections: [{ id: 'demo-collection', title: 'Demo koleksiyonu', visibility: 'tenant', item_count: demoBooks.length }],
+      works: demoBooks.map((book) => ({
+        id: book.id, title: book.title, language: book.language, publisher: book.publisher,
+        subjects: book.subjects || [], collection_ids: ['demo-collection'],
+        assets: [{ id: book.asset_id, format: book.format || 'pdf', storage_key: book.storage_key, access_status: 'open' }],
+      })),
+      users: [demoUser],
+    };
+  }
+  return withTenant(async (client) => {
+    const works = (await client.query(
+      `select w.id as work_id, w.title, w.language, w.subjects,
+              e.publisher, e.publication_year,
+              a.id as asset_id, a.format, a.storage_key, a.access_status,
+              coalesce((select array_agg(distinct ci.collection_id::text)
+                          from collection_items ci where ci.work_id = w.id), '{}') as collection_ids
+         from works w
+         left join editions e on e.work_id = w.id
+         left join assets a on a.edition_id = e.id
+        where (w.tenant_id is null or w.tenant_id = $1)
+          and w.withdrawn_at is null
+        order by w.title, e.created_at, a.format`,
+      [tenantId],
+    )).rows;
+    const grouped = new Map();
+    for (const row of works) {
+      if (!grouped.has(row.work_id)) {
+        grouped.set(row.work_id, {
+          id: row.work_id, title: row.title, language: row.language,
+          publisher: row.publisher, publication_year: row.publication_year,
+          subjects: row.subjects || [], collection_ids: row.collection_ids || [], assets: [],
+        });
+      }
+      if (row.asset_id) {
+        grouped.get(row.work_id).assets.push({
+          id: row.asset_id, format: row.format, storage_key: row.storage_key,
+          access_status: row.access_status,
+        });
+      }
+    }
+    const collections = (await client.query(
+      `select c.id, c.title, c.visibility, count(ci.work_id)::int as item_count
+         from collections c
+         left join collection_items ci on ci.collection_id = c.id
+        where c.tenant_id = $1
+        group by c.id, c.title, c.visibility
+        order by c.title`,
+      [tenantId],
+    )).rows;
+    const users = (await client.query(
+      `select id, email, display_name, role
+         from users where tenant_id = $1 order by display_name, email limit 200`,
+      [tenantId],
+    )).rows;
+    return { tenant: { id: tenantId, status: 'active' }, collections, works: [...grouped.values()], users };
+  });
+}
+
+async function adminAccessDiagnosis(userId, workId) {
+  const tenantId = requestTenant();
+  if (!pool) {
+    const user = { id: USER_ID, email: 'reader@example.edu.tr', display_name: 'Demo Okuyucu', role: 'reader' };
+    const work = demoBooks.find((book) => book.id === workId || book.asset_id === workId);
+    if (!user || !work) throw Object.assign(new Error('not found'), { statusCode: 404 });
+    const { decision, grants } = diagnoseAccess({
+      now: new Date(), tenant: { id: tenantId, status: 'active' }, account: null, membership: null,
+      readerUser: user, grants: demoGrants, sync: [], workAsked: true,
+      work: { id: work.id, title: work.title, publisher: work.publisher, subjects: work.subjects || [], collection_ids: ['demo-collection'] },
+    });
+    return { user, work: { id: work.id, title: work.title }, decision, grants };
+  }
+  return withTenant(async (client) => {
+    const user = (await client.query(
+      'select id, email, display_name, role from users where tenant_id = $1 and id = $2',
+      [tenantId, userId],
+    )).rows[0];
+    if (!user) throw Object.assign(new Error('user not found'), { statusCode: 404 });
+    const work = (await client.query(
+      `select w.id, w.title, w.subjects, w.withdrawn_at,
+              (select e.publisher from editions e where e.work_id = w.id order by e.created_at limit 1) as publisher,
+              coalesce((select array_agg(ci.collection_id::text) from collection_items ci where ci.work_id = w.id), '{}') as collection_ids
+         from works w where w.id = $1 and (w.tenant_id is null or w.tenant_id = $2)`,
+      [workId, tenantId],
+    )).rows[0];
+    if (!work) throw Object.assign(new Error('work not found'), { statusCode: 404 });
+    const grants = (await client.query(
+      `select id, subject_type, scope_type, scope_id, scope_key, valid_from, valid_to, source, status, subscription_source_id
+         from grants
+        where tenant_id = $1
+          and ((subject_type = 'tenant' and subject_id = $1)
+            or (subject_type = 'user' and subject_id = $2)
+            or (subject_type = 'group' and subject_id in (select group_id from user_group_members where user_id = $2)))
+        order by created_at desc limit 200`,
+      [tenantId, user.id],
+    )).rows;
+    const { decision, grants: grantRows } = diagnoseAccess({
+      now: new Date(), tenant: { id: tenantId, status: 'active' }, account: null, membership: null,
+      readerUser: user, grants, sync: [], workAsked: true, work,
+    });
+    return { user, work: { id: work.id, title: work.title }, decision, grants: grantRows };
   });
 }
 
@@ -2330,7 +2442,7 @@ async function serveStatic(req, res, pathname) {
   const allowedFiles = new Set([
     '/book-variants.mjs', '/board-clip.mjs', '/book-links.mjs', '/library.mjs', '/library-model.mjs', '/library.css', '/library-designs.mjs', '/library-covers.mjs','/reader-appearance.mjs','/subject-groups.mjs','/library-designs.css', '/design-init.js',
     '/index.html', '/app.js', '/styles.css', '/i18n.mjs', '/citations.mjs', '/pdf-structure.mjs',
-    '/search.mjs', '/epub-engine.mjs', '/offline.mjs', '/downloads.mjs', '/ocr-layer.mjs', '/read-aloud.mjs', '/read-aloud-sources.mjs', '/local-documents.mjs', '/sw.js', '/manifest.webmanifest',
+    '/search.mjs', '/epub-engine.mjs', '/offline.mjs', '/downloads.mjs', '/ocr-layer.mjs', '/read-aloud.mjs', '/read-aloud-sources.mjs', '/local-documents.mjs', '/admin-workspace.mjs', '/sw.js', '/manifest.webmanifest',
     // Browsers request /favicon.ico on their own when a page declares no icon,
     // and Safari still prefers it over <link rel="icon">. It is the only file at
     // the root that is not a module, so it is listed explicitly.
@@ -3166,6 +3278,32 @@ async function handleRequest(req, res) {
       }
       const book = await handleUpload(req, auth);
       json(res, 201, book);
+      return;
+    }
+    if (pathname === '/api/admin/workspace' && req.method === 'GET') {
+      if (!canManageAccess(auth.role)) {
+        json(res, 403, { error: 'yetkiniz yok' });
+        return;
+      }
+      json(res, 200, await adminWorkspace());
+      return;
+    }
+    if (pathname === '/api/admin/access-diagnosis' && req.method === 'GET') {
+      if (!canManageAccess(auth.role)) {
+        json(res, 403, { error: 'yetkiniz yok' });
+        return;
+      }
+      const userId = String(url.searchParams.get('userId') || '').trim();
+      const workId = String(url.searchParams.get('workId') || '').trim();
+      if (!userId || !workId) {
+        json(res, 400, { error: 'userId and workId are required' });
+        return;
+      }
+      try {
+        json(res, 200, await adminAccessDiagnosis(userId, workId));
+      } catch (error) {
+        json(res, error.statusCode || 400, { error: error.message });
+      }
       return;
     }
     if (pathname === '/api/collections' && req.method === 'GET') {

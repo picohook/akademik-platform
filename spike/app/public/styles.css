@@ -997,3 +997,19 @@ body.ra-open .ai-panel { bottom: 108px; }
 .product-number{font-size:12px;letter-spacing:2px;color:#6b8975}.product-features h2{font-size:19px;margin:16px 0 10px}.product-features p{font-size:14px;line-height:1.8;color:#52675b}
 .product-footer{display:flex;justify-content:space-between;gap:20px;padding:24px 0 32px;font-size:12px;color:#617466;border-top:1px solid #d8dfd7}
 @media(max-width:760px){.product-intro{grid-template-columns:1fr;padding:40px 0;gap:32px}.product-copy h1{max-width:600px}.product-features{grid-template-columns:1fr;gap:18px}.product-features article{max-width:500px}.product-footer{flex-direction:column;gap:8px}.product-screen .login-card{max-width:520px}.product-screen .login-logo{width:100px}}
+
+/* Admin workspace: read-only collections, formats and access diagnosis */
+.admin-workspace-card{max-width:980px;width:min(96vw,980px)}
+.admin-workspace-tabs{display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid #d8dfd7;margin:8px 0 14px;padding-bottom:8px}
+.admin-workspace-tabs .ghost-btn.active{background:#e8f0eb;border-color:#9db7a8;color:#173d32}
+.admin-table{display:flex;flex-direction:column;border:1px solid #d8dfd7;border-radius:10px;overflow:hidden}
+.admin-table-row{display:grid;grid-template-columns:minmax(180px,2fr) minmax(120px,1fr) minmax(120px,1fr) auto;gap:12px;align-items:center;padding:10px 12px;border-bottom:1px solid #edf0ec;font-size:13px}
+.admin-table-row:last-child{border-bottom:0}
+.format-tags{display:flex;gap:4px;flex-wrap:wrap}
+.format-tag{border:1px solid #9db7a8;border-radius:4px;padding:2px 5px;font-size:10px;letter-spacing:.04em}
+.format-tag.ok{background:#e8f0eb;color:#173d32}.format-tag.missing{border-color:#c58b6e;background:#fff1e9;color:#8b3f20}
+.admin-diagnosis{margin-top:14px;display:flex;flex-direction:column;gap:8px}
+.admin-verdict{display:flex;flex-direction:column;gap:3px;padding:10px 12px;border-radius:8px;background:#fff1e9;border:1px solid #c58b6e}
+.admin-verdict.ok{background:#e8f0eb;border-color:#9db7a8}
+.admin-workspace-card select{max-width:100%}
+@media(max-width:720px){.admin-table-row{grid-template-columns:1fr 1fr;gap:6px}.admin-table-row> :last-child{grid-column:1/-1}}
