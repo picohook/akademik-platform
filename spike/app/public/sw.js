@@ -51,7 +51,9 @@
 // v50: hide the public sign-in screen after restoring an authenticated session.
 // v51: the sign-in box fields/labels and the product footer colour changed (index.html, styles.css); a cached v50 shell
 // would keep the old markup.
-const CACHE = 'akademik-shell-v51';
+// v52: the library sort select is 16px on phones so iOS stops zooming the page on focus (library-designs.css); a
+// cached v51 shell would keep the 12.5px rule.
+const CACHE = 'akademik-shell-v52';
 const SHELL = [
   '/',
   '/styles.css',

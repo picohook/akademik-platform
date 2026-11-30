@@ -342,6 +342,8 @@ html[data-design="salon"] .lr-workspace .card-title { font-size: 17px; }
   .lr-workspace .card-title { font-size: 13.5px; min-height: 56px; }
   .library-facets { grid-template-columns: 1fr; }
   .library-facets select, .library-facets input { font-size: 16px; }
+  /* iOS Safari zooms the page when a control under 16px takes focus, so the sort select matches the other fields here. */
+  .library-sort select { font-size: 16px; padding-block: 4.5px; }
   .lr-workspace .search input { font-size: 16px; }
   .lr-design-dialog { padding: 20px 16px; width: min(430px, calc(100vw - 24px)); }
   .lr-design-heading h2 { font-size: 24px; max-width: 250px; }
