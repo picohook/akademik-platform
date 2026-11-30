@@ -100,10 +100,14 @@ a { color: inherit; text-decoration: none; }
   border-radius: 999px; padding: 3px 8px; font: inherit; font-size: 10.5px; cursor: pointer;
 }
 .login-card h2 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
-.login-card label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); }
+.login-card label { display: block; font-size: 12px; color: var(--muted); }
 .login-card input {
   padding: 10px 11px; border: 1px solid var(--line); border-radius: 8px;
   background: #fff; color: var(--ink); font: inherit;
+  /* 16px: iOS Safari 16px altındaki alana odaklanınca sayfayı otomatik
+     yakınlaştırır. 'font: inherit' 12px'lik label'dan miras aldığı için
+     burada açıkça veriliyor; yükseklik padding ile aynı kalıyor. */
+  font-size: 16px;
 }
 .login-card input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(31, 92, 74, 0.12); }
 .login-card .primary { margin-top: 4px; padding: 10px; }
@@ -113,12 +117,15 @@ a { color: inherit; text-decoration: none; }
   display: block; box-sizing: border-box; text-align: center; text-decoration: none;
   padding: 12px; font-weight: 600; margin-top: 2px;
 }
-.admin-login { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 10px; }
-.admin-login[open] { gap: 10px; }
+.admin-login { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 0; }
+.admin-login[open] { gap: 0; }
 .admin-login > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; padding: 4px 0; }
 .admin-login > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.admin-login > label, .admin-login > .primary { margin-top: 10px; }
-.admin-login > .primary { width: 100%; }
+/* Etiket, alanın hemen üstünde dursun: gap kapalı, boşluklar aşağıda
+   açıkça veriliyor (etiket/alan çifti arası 15px, alan→düğme 15px). */
+.admin-login > label { margin-top: 15px; margin-bottom: 5px; }
+.admin-login > input { margin: 0; }
+.admin-login > .primary { margin-top: 15px; width: 100%; }
 .login-hint { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
 .login-hint code { background: #f1ebdd; padding: 1px 4px; border-radius: 4px; }
 .login-error { color: #a33; font-size: 12px; }
@@ -988,5 +995,5 @@ body.ra-open .ai-panel { bottom: 108px; }
 .product-screen .sso-btn{text-align:center;padding:14px 18px;font-size:15px;white-space:normal}
 .product-features{display:grid;grid-template-columns:repeat(3,1fr);gap:32px;padding:35px 0 55px;border-top:1px solid #d8dfd7}
 .product-number{font-size:12px;letter-spacing:2px;color:#6b8975}.product-features h2{font-size:19px;margin:16px 0 10px}.product-features p{font-size:14px;line-height:1.8;color:#52675b}
-.product-footer{display:flex;justify-content:space-between;gap:20px;padding:24px 0 32px;font-size:12px;color:#6b7d70;border-top:1px solid #d8dfd7}
+.product-footer{display:flex;justify-content:space-between;gap:20px;padding:24px 0 32px;font-size:12px;color:#617466;border-top:1px solid #d8dfd7}
 @media(max-width:760px){.product-intro{grid-template-columns:1fr;padding:40px 0;gap:32px}.product-copy h1{max-width:600px}.product-features{grid-template-columns:1fr;gap:18px}.product-features article{max-width:500px}.product-footer{flex-direction:column;gap:8px}.product-screen .login-card{max-width:520px}.product-screen .login-logo{width:100px}}

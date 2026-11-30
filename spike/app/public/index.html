@@ -39,8 +39,10 @@
       <div class="login-error" id="loginError" role="alert" hidden></div>
       <details class="admin-login" id="adminLogin">
         <summary>Yönetici girişi</summary>
-        <label>E-posta<input id="loginEmail" type="email" autocomplete="username" placeholder="E-posta" required /></label>
-        <label>Parola<input id="loginPassword" type="password" autocomplete="current-password" placeholder="Parola" required /></label>
+        <label for="loginEmail">E-posta</label>
+        <input id="loginEmail" type="email" autocomplete="username" placeholder="E-posta" required />
+        <label for="loginPassword">Parola</label>
+        <input id="loginPassword" type="password" autocomplete="current-password" placeholder="Parola" required />
         <button class="primary" type="submit">Giriş yap</button>
       </details>
       <button class="footer-link" type="button" data-open-messages aria-haspopup="dialog" aria-controls="messagesModal">Bildirimler</button>
