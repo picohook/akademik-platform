@@ -40,6 +40,21 @@ const port = await freePort();
 const base = `http://127.0.0.1:${port}`;
 const env = { ...process.env, PORT: String(port), NODE_ENV: 'development', APP_ENV: 'development' };
 delete env.DATABASE_URL;
+// The sign-in button sends the browser to the live LibEdge site
+// (server.mjs: LIBEDGE_SSO_HANDOFF_URL || 'https://libedge.com/elibrary/handoff').
+// Left on that default, the tab leaves 127.0.0.1 and the live login page keeps
+// navigating on its own (`/login.html` -> `/?login=1&next=...`); when that redirect
+// lands after the next `page.goto(base)` it wins the race and the tab stays on
+// www.libedge.com, where `#loginScreen` does not exist. Point the handoff at our own
+// demo server instead, so the click stays inside the sandbox and is deterministic.
+env.LIBEDGE_SSO_HANDOFF_URL = `${base}/elibrary/handoff`;
+// app.js registers /sw.js whenever the page is a secure context - and 127.0.0.1
+// counts as one - so the worker starts caching /app.js and /i18n.mjs from the very
+// first visit. On a later reload the page can be served by the worker while a fresh
+// copy is still installing, and initializeLanguage() then reads a stale document:
+// `localStorage.uiLang` stays "en" but the page renders in Turkish. The test checks
+// the shipped server, not the offline cache (library-ui.browser.mjs blocks it too).
+const contextOptions = { serviceWorkers: 'block' };
 const server = spawn(process.execPath, ['server.mjs'], { cwd: appDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
 let serverLog = '';
 server.stdout.on('data', (chunk) => { serverLog += chunk; });
@@ -61,7 +76,7 @@ try {
   };
 
   // --- not signed in -------------------------------------------------------------
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const context = await browser.newContext({ ...contextOptions, viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
   await page.goto(base);
   await page.locator('#loginScreen').waitFor({ state: 'visible' });
@@ -120,7 +135,7 @@ try {
   await shoot(page, 'desktop-catalog-opening-text');
   await context.close();
 
-  const readerContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const readerContext = await browser.newContext({ ...contextOptions, viewport: { width: 1280, height: 800 } });
   const reader = await readerContext.newPage();
   await reader.goto(base);
   await reader.locator('#adminLogin > summary').click();
@@ -132,7 +147,7 @@ try {
   await readerContext.close();
 
   // --- phone width ---------------------------------------------------------------
-  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true });
+  const phone = await browser.newContext({ ...contextOptions, viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true });
   const mobile = await phone.newPage();
   await mobile.goto(base);
   await mobile.locator('#ssoLogin').waitFor({ state: 'visible' });
