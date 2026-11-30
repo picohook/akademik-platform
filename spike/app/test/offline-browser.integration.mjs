@@ -71,7 +71,10 @@ async function setup() {
   const adminUrl = `postgres://browser_admin:${dbPassword}@127.0.0.1:${port}/browser_test`;
   await until('PostgreSQL ready', async () => { const client = new pg.Client({ connectionString: adminUrl, connectionTimeoutMillis: 1000 }); try { await client.connect(); return true; } finally { await client.end().catch(() => {}); } });
   admin = new pg.Client({ connectionString: adminUrl }); await admin.connect();
-  for (const file of ['db/schema.sql', 'db/seed.sql']) { const bytes = await readFile(path.join(repoDir, file)); report.source[file] = sha(bytes); await admin.query(bytes.toString('utf8')); }
+  for (const file of ['db/schema.sql']) { const bytes = await readFile(path.join(repoDir, file)); report.source[file] = sha(bytes); await admin.query(bytes.toString('utf8')); }
+  { const bytes = await readFile(path.join(repoDir, 'db/seed.sql')); report.source['db/seed.sql'] = sha(bytes); await admin.query(bytes.toString('utf8')); }
+  // The offline library calls the same favourites API as the live catalog.
+  { const file = '031-book-favorites.sql'; const bytes = await readFile(path.join(repoDir, 'db/migrations', file)); report.source[`db/migrations/${file}`] = sha(bytes); await admin.query(bytes.toString('utf8')); }
   await admin.query(`alter role akademik_app password '${appPassword}'`);
   const role = (await admin.query("select rolsuper, rolbypassrls from pg_roles where rolname='akademik_app'")).rows[0]; assert.equal(role.rolsuper, false); assert.equal(role.rolbypassrls, false); report.databaseRole = role;
   const salt = randomBytes(16).toString('hex'); const hash = `scrypt$${salt}$${scryptSync(password, salt, 64).toString('hex')}`;
@@ -97,9 +100,9 @@ async function setup() {
 async function databaseBooks() { return page.evaluate(async () => { const offline = await import('/offline.mjs'); const entries = await offline.listOfflineBooks(); const result = []; for (const entry of entries) { const stored = await offline.getOfflineBook(entry.id); const bytes = new Uint8Array(await stored.blob.arrayBuffer()); const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), byte => byte.toString(16).padStart(2, '0')).join(''); result.push({ id: entry.id, size: stored.blob.size, type: stored.blob.type, isBlob: stored.blob instanceof Blob, downloadProvenance: stored.downloadProvenance, sha256: digest, metadata: JSON.stringify({ ...stored, blob: undefined }) }); } return result; }); }
 async function captureBook(fixture) {
   const card = page.locator('#grid .card').filter({ hasText: fixture.title }); await card.locator('.offline-card-btn').click();
-  await until('native IndexedDB save', async () => (await databaseBooks()).some(entry => entry.id === fixture.id)); await Promise.all(pending);
-  const stored = (await databaseBooks()).find(entry => entry.id === fixture.id); assert.ok(stored.isBlob); assert.equal(stored.downloadProvenance, 'ticketed-download-v1');
-  const delivered = deliveryBodies.get(fixture.id); assert.ok(delivered); assert.equal(stored.sha256, sha(delivered));
+  await until('native IndexedDB save', async () => (await databaseBooks()).some(entry => entry.id === fixture.asset)); await Promise.all(pending);
+  const stored = (await databaseBooks()).find(entry => entry.id === fixture.asset); assert.ok(stored.isBlob); assert.equal(stored.downloadProvenance, 'ticketed-download-v1');
+  const delivered = deliveryBodies.get(fixture.asset); assert.ok(delivered); assert.equal(stored.sha256, sha(delivered));
   assert.ok(tickets.length > 0, 'observed ticket values exist only in test process memory');
   assert.ok(![...secrets, ...tickets].some(secret => stored.metadata.includes(secret)));
   assert.equal(/[0-9a-f]{64}/.test(stored.metadata), false, 'native IndexedDB metadata contains no ticket/hash');
@@ -124,7 +127,7 @@ async function nativeQuota() {
   await page.goto(base + '/'); await page.locator('#loginScreen').waitFor({ state: 'hidden' }); await page.locator('#grid .card').first().waitFor();
   await shellReady();
   await page.locator('#grid .card').filter({ hasText: fixtures[0].title }).locator('.offline-card-btn').click();
-  await until('controlled browser native IndexedDB seed', async () => (await databaseBooks()).some(entry => entry.id === fixtures[0].id));
+  await until('controlled browser native IndexedDB seed', async () => (await databaseBooks()).some(entry => entry.id === fixtures[0].asset));
   cdp = await context.newCDPSession(page);
   const baseline = await page.evaluate(() => navigator.storage.estimate());
   const requestedQuota = Math.ceil(baseline.usage || 0) + 1024;
@@ -139,7 +142,7 @@ async function nativeQuota() {
     await page.waitForFunction(() => /Çevrimdışı alan yetersiz/.test(document.querySelector('#toast')?.textContent || ''));
     const after = await databaseBooks();
     assert.deepEqual(after.map(entry => ({ id: entry.id, sha256: entry.sha256 })), before.map(entry => ({ id: entry.id, sha256: entry.sha256 })));
-    assert.ok(!after.some(entry => entry.id === fixtures[2].id));
+    assert.ok(!after.some(entry => entry.id === fixtures[2].asset));
     const toast = await page.locator('#toast').innerText();
     await page.screenshot({ path: path.join(output, 'controlled-native-quota-admission.png') });
     return { browser: browser.version(), browserArgs: ['--disable-features=StaticStorageQuota'], baseline, requestedQuota, observed, observedNative, toast, unchangedBooks: after.map(entry => ({ id: entry.id, sha256: entry.sha256 })), nativeOverride: true, mockedStorage: false, coverage: 'native quota estimate admission guard; not an IndexedDB transaction QuotaExceededError or physical disk-full test' };
@@ -147,8 +150,8 @@ async function nativeQuota() {
 }
 async function rateLimit() {
   await admin.query('delete from download_ticket_limits where tenant_id=$1 and user_id=$2', [tenantId, userId]);
-  const issued = await page.evaluate(async bookId => { const statuses = []; for (let n = 0; n < 10; n++) { const response = await fetch(`/api/books/${bookId}/download-ticket`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); statuses.push(response.status); await response.text(); } return statuses; }, fixtures[2].id); assert.deepEqual(issued, Array(10).fill(201));
-  const before = await databaseBooks(); const responsePromise = page.waitForResponse(response => response.url().endsWith(`/api/books/${fixtures[2].id}/download-ticket`) && response.status() === 429);
+  const issued = await page.evaluate(async bookId => { const statuses = []; for (let n = 0; n < 10; n++) { const response = await fetch(`/api/books/${bookId}/download-ticket`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); statuses.push(response.status); await response.text(); } return statuses; }, fixtures[2].asset); assert.deepEqual(issued, Array(10).fill(201));
+  const before = await databaseBooks(); const responsePromise = page.waitForResponse(response => response.url().endsWith(`/api/books/${fixtures[2].asset}/download-ticket`) && response.status() === 429);
   await page.locator('#grid .card').filter({ hasText: fixtures[2].title }).locator('.offline-card-btn').click(); const response = await responsePromise; const payload = await response.json(); assert.ok(Number(response.headers()['retry-after']) > 0); assert.ok(payload.retryAfter > 0); await page.waitForFunction(() => /Çok fazla indirme isteği; \d+ saniye sonra tekrar deneyin\./.test(document.querySelector('#toast')?.textContent || '')); const after = await databaseBooks(); assert.deepEqual(after.map(entry => ({ id: entry.id, sha256: entry.sha256 })), before.map(entry => ({ id: entry.id, sha256: entry.sha256 }))); const toast = await page.locator('#toast').innerText(); await page.screenshot({ path: path.join(output, 'real-rate-limit.png') }); return { prefillStatuses: issued, httpStatus: response.status(), retryAfter: Number(response.headers()['retry-after']), toast, unchangedBookCount: after.length };
 }
 async function shellReady() {
@@ -196,3 +199,6 @@ try {
   await writeFile(path.join(output, 'manifest.json'), JSON.stringify({ runId, source: report.source, artifacts, cleanup: report.cleanup }, null, 2));
   console.log(JSON.stringify({ status: report.status, passed: report.cases.filter(item => item.status === 'PASS').length, total: report.cases.length, cleanup: report.cleanup, evidence: output }));
 }
+
+
+
