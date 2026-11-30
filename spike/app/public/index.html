@@ -96,6 +96,7 @@
     <button class="ghost-btn" id="localDocsBtn" type="button" hidden>Belgelerim</button>
     <button class="ghost-btn" id="grantsBtn" type="button" hidden>Erişim</button>
     <button class="ghost-btn" id="adminBtn" type="button" hidden>Yönetim</button>
+    <button class="ghost-btn" id="adminWorkspaceBtn" type="button" hidden>Koleksiyonlar</button>
     <button class="ghost-btn" id="passwordBtn" type="button" hidden>Parola</button>
     <button class="ghost-btn" id="logoutBtn" type="button" hidden>Çıkış</button>
   </header>
@@ -436,6 +437,33 @@
       <div class="grant-list" id="adminTop" role="region" aria-label="Bugün en çok kullananlar" tabindex="0"></div>
       <p class="login-hint">Son değişiklikler</p>
       <div class="grant-list" id="adminAudit" role="region" aria-label="Ayar değişiklik geçmişi" tabindex="0"></div>
+    </div>
+  </div>
+
+  <div class="modal" id="adminWorkspaceModal" hidden>
+    <div class="modal-card admin-workspace-card" role="dialog" aria-modal="true" aria-labelledby="adminWorkspaceHeading">
+      <div class="modal-head">
+        <strong id="adminWorkspaceHeading">Yönetim · Koleksiyonlar ve erişim</strong>
+        <button class="icon-btn" id="closeAdminWorkspace" type="button" aria-label="Kapat">✕</button>
+      </div>
+      <div class="admin-workspace-tabs" role="tablist" aria-label="Yönetim bölümleri">
+        <button class="ghost-btn active" type="button" data-aw-tab="collections" role="tab" aria-selected="true" aria-controls="awCollections">Koleksiyonlar</button>
+        <button class="ghost-btn" type="button" data-aw-tab="works" role="tab" aria-selected="false" aria-controls="awWorks">Eserler ve formatlar</button>
+        <button class="ghost-btn" type="button" data-aw-tab="access" role="tab" aria-selected="false" aria-controls="awAccess">Erişim teşhisi</button>
+      </div>
+      <div class="login-hint" id="awStatus" role="status"></div>
+      <div class="form-row"><button class="ghost-btn" id="awRefresh" type="button">Yenile</button></div>
+      <section id="awCollections" role="tabpanel"></section>
+      <section id="awWorks" role="tabpanel" hidden></section>
+      <section id="awAccess" role="tabpanel" hidden>
+        <div class="form-row">
+          <label>Kullanıcı<select id="awUser"></select></label>
+          <label>Eser<select id="awWork"></select></label>
+          <button class="primary" id="awDiagnose" type="button">Teşhis et</button>
+        </div>
+        <div id="awDiagnosis" class="admin-diagnosis"></div>
+      </section>
+      <div class="modal-actions"><button class="ghost-btn" id="adminWorkspaceClose" type="button">Kapat</button></div>
     </div>
   </div>
 

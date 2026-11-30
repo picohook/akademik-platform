@@ -13,6 +13,7 @@ import { formatCitation, normalizePdfPageLabels, pdfPageLabel, pdfPageDescriptio
 import { EpubEngine } from '/epub-engine.mjs';
 import { initializeLanguage, toggleLanguage, setLanguage, t, translateDom, getLang, libraryText } from '/i18n.mjs?v=23';
 import { fetchDownloadBlob, saveOfflineDownload } from '/downloads.mjs';
+import { createAdminWorkspace } from '/admin-workspace.mjs';
 import {
   listLocalDocuments, saveLocalDocument, findLocalDocumentByHash, getLocalDocument,
   relinkLocalDocument, deleteLocalDocument, listLocalDocumentNotes, saveLocalDocumentNote,
@@ -2162,6 +2163,7 @@ function applyRoleUi() {
   $('openUpload').hidden = !canManage();
   $('grantsBtn').hidden = !canManageAccess();
   $('adminBtn').hidden = state.user?.role !== 'admin' || state.offlineLibrary;
+  $('adminWorkspaceBtn').hidden = !canManageAccess() || state.offlineLibrary;
   $('localDocsBtn').hidden = !state.user || !state.localDocsEnabled || state.offlineLibrary;
 }
 
@@ -6079,6 +6081,8 @@ window.addEventListener('resize', () => {
 
 window.__readerPerf = readerPerf;
 window.__readerStress = stressPages;
+const adminWorkspace = createAdminWorkspace({ t, openModal, closeModal, toast });
+$('adminWorkspaceBtn').addEventListener('click', () => adminWorkspace.open());
 $('readerLangBtn').addEventListener('click', toggleReaderLanguage);
 bindLocalDocs();
 
@@ -6133,3 +6137,4 @@ bindLocalDocs();
     showLogin('Sunucuya ulaşılamadı.');
   }
 })();
+
