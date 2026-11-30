@@ -1,10 +1,29 @@
 # Oracle production — otomatik yedek ve geri yükleme
 
-Durum (2026-11-01): script'ler ve systemd birimleri **hazır, sunucuya kurulmadı**. Yerelde
-sahte bir Postgres fixture'ına karşı uçtan uca denendi (yedek → age şifreleme → ayrı
-Postgres'e restore; yanlış anahtar ve eksik veri doğru reddedildi). **Gerçek production
-yedeği henüz alınmadı ve gerçek bir production yedeği henüz restore edilmedi**; kurulumdan
-sonra §4'teki prova yapılana kadar yedek "doğrulanmış" sayılmaz.
+## 0. Tarihli durum ve kanıt
+
+- **2026-11-01:** script'ler ve systemd birimleri sunucuya kuruldu; ilk başarılı yedek
+  `libread-oracle-20261101T080816Z.tar.gz.age` (88.437 bayt) R2'ye yüklendi, geri indirildi
+  ve SHA-256 eşleşti. R2'den indirilen kopya throwaway PostgreSQL'e restore edildi:
+  **RESULT: PASS**, registry **27** / `027-reader-sso.sql`, 12 global eser, OA koleksiyonu
+  12 üye, individual collection grant, `all` grant yok.
+- **2026-11-30:** production `schema_migrations` salt okunur sorgusu **31** /
+  **`031-book-favorites.sql`** verdi; yedek saatinden (03:21:05Z) sonra migration yok.
+  `libread-oracle-20261130T032105Z.tar.gz.age` (103.315 bayt, SHA-256
+  `d4d018af41f668dcf77102c3c4fafb1d39b2734c3d5bd375a7fb310a08c1c084`) aynı gün
+  throwaway PostgreSQL'e restore edildi: **RESULT: PASS**, çıkış kodu **0**.
+  Registry, 12 global eser, 12 OA üyesi, collection grant, `all` grant yokluğu,
+  uygulama rolleri, `seed/sample.pdf` ve üç env dosyası doğrulandı.
+- **30 Kasım kaynak ve R2 kanıtı:** ilk prova arşivi sunucudaki
+  `/home/ubuntu/libedge-backups` dizininden **salt okunur SCP** ile aldı. Aynı nesne
+  daha sonra mevcut R2 kimlik bilgileriyle **doğrudan R2'den**
+  (`s3://libedge-backups/oracle/...`) indirildi; SHA-256 eşleşti ve restore yeniden
+  **RESULT: PASS** verdi. **30 Kasım'da R2 upload yolu yeniden sınanmadı**; doğrulanan
+  şey R2 nesnesinin doğrudan indirilebildiğidir. 1 Kasım'da R2 upload/download round-trip'i
+  ayrıca doğrulanmıştı.
+- **Uygulama sınırı:** bu restore betiği DB, dosya ve config bütünlüğünü doğrular;
+  HTTP uygulama testi değildir. Uygulama/erişim testleri `db/023-app.test.mjs` ve
+  canlı reader kontrolleriyle ayrı yürür.
 
 Ortam değerleri: `docs/deployments/2026-11-01-libread-production.md`.
 
@@ -171,13 +190,14 @@ scripts/restore-test-oracle.sh libread-oracle-<damga>.tar.gz.age /güvenli/yol/l
 ```
 
 Betik: sha256 → çözme → manifest → throwaway Postgres → roller → `pg_restore --exit-on-error`
-→ kontroller (registry **27** / `027-reader-sso.sql`, 12 global eser, OA koleksiyonunda
+→ kontroller (registry **31** / `031-book-favorites.sql`, 12 global eser, OA koleksiyonunda
 12 üye, individual grant `collection`, individual için `all` grant yok, uygulama
 rollerinde superuser/BYPASSRLS yok, arşivde zorunlu `seed/sample.pdf` ve üç env dosyası; boş `uploads/` tek başına hata sayılmaz, kitaplar R2'de olabilir). Son satır
 `RESULT: PASS` olmalı; aksi halde çıkış kodu 1.
 
 Kayıt: tarih, arşiv adı, boyut ve `RESULT` satırını `docs/deployments/2026-11-01-libread-production.md`
-§5'e ekle. **Bu kayıt yapılana kadar yedek doğrulanmış sayılmaz.**
+§5'e ekle. **Bu kayıt yapılana kadar yedek doğrulanmış sayılmaz.** 30 Kasım 2026 kaydı
+yukarıdaki §0'dadır; SCP kaynağı ve R2/uygulama sınırları orada belirtilmiştir.
 
 ## 5. Günlük bakım
 
@@ -199,8 +219,13 @@ DB ağında `disconnect`/`connect` yapma.
 
 ## 7. Bilinen sınırlar
 
-- Henüz gerçek production yedeği alınmadı; §3.0 varsayımları (parolasız socket, `rolsuper`,
-  `sudo -n docker`) sunucuda doğrulanmadı.
+- **30 Kasım 2026 provası** DB, rol, dosya ve config bütünlüğünü doğruladı; HTTP uygulama
+  akışını çalıştırmadı. Uygulama/erişim testleri ayrı kapsamdadır (`db/023-app.test.mjs`
+  ve canlı reader kontrolleri).
+- **R2'den restore:** 1 Kasım'da upload/download round-trip doğrulandı. 30 Kasım'da
+  arşiv önce **salt okunur SCP** ile, sonra aynı nesne **doğrudan R2'den** indirildi ve
+  ikisi de restore edildi; iki SHA-256 eşleşti ve sonuç **PASS** oldu. 30 Kasım'da R2
+  **upload** yolu yeniden sınanmadı.
 - Dış başarısızlık alarmı yok (yalnız journal + `last-success`).
 - Yedek uploads/ocr'ı çalışırken tar'ladığı için o anda yazılan tek bir dosya yarım
   olabilir; R2 asıl içerik kaynağıdır ve bir sonraki gün tam kopya alınır.

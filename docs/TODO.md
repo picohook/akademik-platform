@@ -1,12 +1,12 @@
 ﻿# E-Kütüphane — yapılacaklar
 
-Son güncelleme: 2026-10-28. Canlı: elibrary.libedge.com **v136** (`96cc270`), mode `db`, tenant LibEdge `5799f2a5-…`. Trafik: **cloudflared tunnel → `127.0.0.1:3001`**, nginx kapalı.
+Son güncelleme: 2026-11-30. Canlı: elibrary.libedge.com **v157**, mode `db`, tenant LibEdge `5799f2a5-…`. Trafik: **cloudflared tunnel → `127.0.0.1:3001`**, nginx kapalı.
 Önce `docs/HANDOFF-2026-10-27.md` ve `docs/DEPLOY.md` okunmalı. Bir madde bitince buradan silinir veya "tamamlandı" altına taşınır.
 
-> **Güncel durum (2026-11-01):** canlı ortam **Oracle**, v137 (`d85e3fb`); aşağıdaki
-> 2026-10-27/28 maddeleri AWS dönemine aittir. Güncel kayıt:
-> `docs/deployments/2026-11-01-libread-production.md`. Aşağıdaki §3 (migration 024/025/026
-> "henüz uygulanmadı") ve §4 (SSO) maddeleri bu tarihte **tamamlanmıştır**.
+> **Güncel durum (2026-11-30):** canlı ortam **Oracle**; 30 Kasım yedeği gerçek restore provasından geçti.
+> Production `schema_migrations` salt okunur doğrulaması: **31**, son **`031-book-favorites.sql`**.
+> Backup/restore kanıtı `docs/runbooks/oracle-backup-restore.md` §0 ve §4'te; tarihsel
+> 2026-10-27/28 maddeleri AWS dönemine aittir.
 
 ## Tamamlandı (2026-11-01)
 
@@ -19,10 +19,18 @@ Son güncelleme: 2026-10-28. Canlı: elibrary.libedge.com **v136** (`96cc270`), 
 
 ## Açık işler (2026-11-01 sonrası, ayrı ayrı)
 
-- [ ] **Otomatik yedek** (operasyon): `scripts/backup-oracle.sh` + `docs/runbooks/oracle-backup-restore.md`; günlük, şifreli, sunucu dışı (R2). Henüz kurulmadı; ilk restore testi bekliyor.
 - [ ] **Ürün geliştirmesi:** seçili metni açıklama/özetleme (izin denetimi, maliyet/rate sınırı, açık hata davranışı); sonra sayfa kaynaklı soru-cevap.
 - [ ] OA eser ekleme / koleksiyon yönetimini kolaylaştırmak.
 - [ ] Rollback dönemi sonunda (en erken 6 Kasım) kullanım dışı AWS kaynaklarının doğrulanarak temizlenmesi. Staging ve Research korunur.
+
+## Tamamlandı (2026-11-30) — Oracle backup/restore kanıtı
+
+- **Otomatik yedek kurulu ve çalışıyor.** `scripts/backup-oracle.sh`, `libread-backup.timer`, sunucu dışı R2 kopyası ve `last-success` kontrolü 2026-11-01'den beri etkin.
+- **Son yedek:** `libread-oracle-20261130T032105Z.tar.gz.age` (103.315 bayt), SHA-256 `d4d018af41f668dcf77102c3c4fafb1d39b2734c3d5bd375a7fb310a08c1c084`.
+- **Bağımsız production registry kontrolü (2026-11-30, salt okunur):** `schema_migrations` = **31**, son migration **`031-book-favorites.sql`**. Yedek saatinden (03:21:05Z) sonra uygulanmış migration yok.
+- **Restore provası:** throwaway PostgreSQL container'ında, production DB/volume'a bağlanmadan **RESULT: PASS**, çıkış kodu **0**. Arşiv SHA-256, 31/031 registry, 12 global eser, OA koleksiyonunda 12 üye, individual collection grant, `all` grant yok, uygulama rolleri superuser/BYPASSRLS değil, `seed/sample.pdf` ve üç env dosyası doğrulandı.
+- **Kaynak ve R2 kanıtı:** 30 Kasım'daki ilk prova arşivi sunucudaki `/home/ubuntu/libedge-backups` dizininden **salt okunur SCP** ile aldı. Aynı arşiv daha sonra mevcut R2 kimlik bilgileriyle **doğrudan R2'den** (`s3://libedge-backups/oracle/...`) indirildi; SHA-256 eşleşti ve restore yeniden **PASS** verdi. 1 Kasım'da R2'ye yükleme/geri indirme de doğrulanmıştı. 30 Kasım'da R2 **upload** yolu yeniden sınanmadı; doğrulanan şey R2 nesnesinin doğrudan indirilebildiğidir.
+- **Uygulama sınırı:** restore betiği DB, dosya ve config bütünlüğünü kontrol eder; HTTP uygulama testi değildir. Uygulama erişimi `db/023-app.test.mjs` ve canlı reader kontrolleriyle ayrı kapsamdadır.
 
 ## Tamamlandı (2026-10-29)
 
