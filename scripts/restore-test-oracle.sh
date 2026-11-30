@@ -7,9 +7,10 @@
 #
 #   scripts/restore-test-oracle.sh <archive.tar.gz.age> <age-identity-file>
 #
-# Expected values default to the production state recorded in
-# docs/deployments/2026-11-01-libread-production.md; override them for a fixture:
-#   EXPECT_MIGRATIONS=27 EXPECT_LAST_MIGRATION=027-reader-sso.sql EXPECT_GLOBAL_WORKS=12
+# Expected values default to the independently verified production registry state
+# (31 migrations, last 031-book-favorites.sql), confirmed read-only on 2026-11-30.
+# Override them only for a fixture:
+#   EXPECT_MIGRATIONS=31 EXPECT_LAST_MIGRATION=031-book-favorites.sql EXPECT_GLOBAL_WORKS=12
 #   RESTORE_SKIP_PROD_CHECKS=1   only the generic checks (restore ran, registry readable)
 #   RESTORE_PG_IMAGE=...         default: the image recorded in the manifest
 #   KEEP_WORKDIR=1               leave the decrypted files for inspection (they hold secrets)
@@ -18,8 +19,8 @@ umask 077
 
 archive="${1:?usage: restore-test-oracle.sh <archive.tar.gz.age> <age-identity-file>}"
 identity="${2:?usage: restore-test-oracle.sh <archive.tar.gz.age> <age-identity-file>}"
-EXPECT_MIGRATIONS="${EXPECT_MIGRATIONS:-27}"
-EXPECT_LAST_MIGRATION="${EXPECT_LAST_MIGRATION:-027-reader-sso.sql}"
+EXPECT_MIGRATIONS="${EXPECT_MIGRATIONS:-31}"
+EXPECT_LAST_MIGRATION="${EXPECT_LAST_MIGRATION:-031-book-favorites.sql}"
 EXPECT_GLOBAL_WORKS="${EXPECT_GLOBAL_WORKS:-12}"
 OA_COLLECTION="74149e93-39dd-50ba-b120-a75415d9b0ca"
 INDIVIDUAL_GRANT="b2c00000-0000-4000-8000-000000000002"
