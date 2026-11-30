@@ -1,7 +1,45 @@
 # 2026-11-30 — Release candidate: local documents + reader language
 
-Read-only production verification for PR #100. No merge, image push or production
-deploy was performed while preparing this record.
+This record began as a read-only pre-release verification. The candidate was later
+merged and deployed; the deployment and live-acceptance result is appended below.
+
+## Released result
+
+| Item | Value |
+| --- | --- |
+| Released code `main` | `3737852c95fb65235100221e3be1764491d8c44e` |
+| Running image | `libedge-oracle-v158:3737852-arm64` |
+| Running image ID | `sha256:79f33115a2d77fe07e62ade1d6a313dbc470653fd0626ffb9274a9ed24486199` |
+| Live build | `158` / `3737852c95fb65235100221e3be1764491d8c44e` |
+| Preserved v157 rollback | `libedge-oracle-v136-web-before-release-3737852` |
+| Old v156 backup | `libedge-oracle-v136-web-before-session-20261105T213329Z` |
+
+Merge order included #101/#102 target changes that arrived while #100 was open; the
+released application tree therefore differs from the original `2a1a664` candidate in
+`public/index.html`, `public/styles.css` and `public/sw.js`. The final `main` tree was
+tested before release.
+
+## Live acceptance — 2026-11-30
+
+Real production browser session (`reader`) through LibEdge SSO:
+
+- `GET /api/config`: `version=158`, `buildSha=3737852c95fb65235100221e3be1764491d8c44e`,
+  **`localDocumentsEnabled:false`**
+- `/api/health`: `ok`, `db`
+- SSO login: **PASS** (role `reader`)
+- Catalog: 12 accessible books, 11 PDF + **1 EPUB** (`Scientific Writing for Health Research`)
+- Live PDF: `A Guide to Responsible Research · PDF`, canvas rendered
+- Live EPUB: `Scientific Writing for Health Research · EPUB`, iframe rendered
+- Both formats: `Görünüm` → `Appearance` → `Görünüm`
+- Document text and EPUB position unchanged across the language switch
+- `Belgelerim` menu hidden; **not opened**
+- Page errors: none; 31 acceptance checks passed
+
+The temporary validation container was demo-mode only (no `DATABASE_URL`), stopped and
+removed before traffic switch. The protected env snapshot was mode 0600 and deleted;
+no secret values were read or recorded.
+
+For the pre-release details below, “no deploy” reflects that earlier phase.
 
 ## Candidate
 
