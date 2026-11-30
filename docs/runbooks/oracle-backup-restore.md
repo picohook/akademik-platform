@@ -14,10 +14,13 @@
   throwaway PostgreSQL'e restore edildi: **RESULT: PASS**, çıkış kodu **0**.
   Registry, 12 global eser, 12 OA üyesi, collection grant, `all` grant yokluğu,
   uygulama rolleri, `seed/sample.pdf` ve üç env dosyası doğrulandı.
-- **30 Kasım kaynak sınırı:** arşiv R2'den değil, sunucudaki
-  `/home/ubuntu/libedge-backups` dizininden **salt okunur SCP** ile alındı; test
-  makinesinde `rclone` yoktu. **R2'den kurtarma 30 Kasım'da yeniden sınanmadı**;
-  R2 round-trip kanıtı 1 Kasım kaydıdır.
+- **30 Kasım kaynak ve R2 kanıtı:** ilk prova arşivi sunucudaki
+  `/home/ubuntu/libedge-backups` dizininden **salt okunur SCP** ile aldı. Aynı nesne
+  daha sonra mevcut R2 kimlik bilgileriyle **doğrudan R2'den**
+  (`s3://libedge-backups/oracle/...`) indirildi; SHA-256 eşleşti ve restore yeniden
+  **RESULT: PASS** verdi. **30 Kasım'da R2 upload yolu yeniden sınanmadı**; doğrulanan
+  şey R2 nesnesinin doğrudan indirilebildiğidir. 1 Kasım'da R2 upload/download round-trip'i
+  ayrıca doğrulanmıştı.
 - **Uygulama sınırı:** bu restore betiği DB, dosya ve config bütünlüğünü doğrular;
   HTTP uygulama testi değildir. Uygulama/erişim testleri `db/023-app.test.mjs` ve
   canlı reader kontrolleriyle ayrı yürür.
@@ -219,9 +222,10 @@ DB ağında `disconnect`/`connect` yapma.
 - **30 Kasım 2026 provası** DB, rol, dosya ve config bütünlüğünü doğruladı; HTTP uygulama
   akışını çalıştırmadı. Uygulama/erişim testleri ayrı kapsamdadır (`db/023-app.test.mjs`
   ve canlı reader kontrolleri).
-- **R2'den restore** 1 Kasım 2026'da doğrulandı; 30 Kasım provasında test makinesinde
-  `rclone` olmadığı için arşiv **salt okunur SCP** ile alındı. 30 Kasım R2 round-trip'i
-  yeniden sınanmadı.
+- **R2'den restore:** 1 Kasım'da upload/download round-trip doğrulandı. 30 Kasım'da
+  arşiv önce **salt okunur SCP** ile, sonra aynı nesne **doğrudan R2'den** indirildi ve
+  ikisi de restore edildi; iki SHA-256 eşleşti ve sonuç **PASS** oldu. 30 Kasım'da R2
+  **upload** yolu yeniden sınanmadı.
 - Dış başarısızlık alarmı yok (yalnız journal + `last-success`).
 - Yedek uploads/ocr'ı çalışırken tar'ladığı için o anda yazılan tek bir dosya yarım
   olabilir; R2 asıl içerik kaynağıdır ve bir sonraki gün tam kopya alınır.
