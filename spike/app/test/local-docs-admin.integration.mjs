@@ -89,6 +89,9 @@ async function main() {
   const reader = await login(base, 'reader@libedge.test');
   const other = await login(base, 'admin@other.test');
   same((await request(base, '/api/admin/local-documents', boss)).data, { enabled: false, prototype: false }, 'default is off');
+  // Not signed in is authentication (401); signed in without platform-admin authority is 403.
+  same((await request(base, '/api/admin/local-documents', null)).status, 401, 'anonymous read is 401');
+  same((await request(base, '/api/admin/local-documents', null, { method: 'PUT', body: { enabled: true }, csrf: false })).status, 401, 'anonymous write is 401');
   for (const [who, session] of [['librarian', librarian], ['reader', reader], ['other tenant admin', other]]) {
     same((await request(base, '/api/admin/local-documents', session)).status, 403, `${who} cannot read`);
     same((await request(base, '/api/admin/local-documents', session, { method: 'PUT', body: { enabled: true } })).status, 403, `${who} cannot write`);
