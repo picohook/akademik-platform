@@ -2162,6 +2162,14 @@ function setAppInert(inert) {
 }
 
 function setUser(user) {
+  const previousUserId = state.user?.id || null;
+  const nextUserId = user?.id || null;
+  if (previousUserId && previousUserId !== nextUserId) {
+    // An account change must not leave the previous account's document or notes on screen.
+    closeReader();
+    notesPanel.hidden = true;
+    $('localDocsModal').hidden = true;
+  }
   if (state.user?.id !== user?.id) {
     clearMessageHistory();
   }
@@ -4348,6 +4356,26 @@ function labelEpubFrames() {
   }
 }
 
+// Local EPUBs are device files, so their publisher-supplied external images,
+// stylesheets and media must not turn into requests to third-party hosts. Rewrite
+// the package before epub.js sees it; relative package resources stay untouched.
+async function sanitizeLocalEpub(source) {
+  const zip = await window.JSZip.loadAsync(source);
+  const externalTag = /<(?:img|source|video|audio|link|object|embed)\b[^>]*(?:src|href|poster|data-src|srcset)\s*=\s*["']\s*(?:https?:)?\/\/[^>]*>/gi;
+  const externalCss = /url\(\s*(['"]?)\s*(?:https?:)?\/\/[^)'"]*\1\s*\)/gi;
+  for (const [name, entry] of Object.entries(zip.files)) {
+    if (entry.dir || !/\.(?:x?html?|css)$/i.test(name)) continue;
+    let text = await entry.async('string');
+    if (/\.css$/i.test(name)) text = text.replace(externalCss, 'url("")');
+    else {
+      text = text.replace(externalTag, '')
+        .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, block => block.replace(externalCss, 'url("")'));
+    }
+    zip.file(name, text);
+  }
+  return zip.generateAsync({ type: 'arraybuffer' });
+}
+
 async function openEpubBook(book, options = {}) {
   raReset();
   book = normalizeBookVariant(book);
@@ -4458,7 +4486,8 @@ async function openEpubBook(book, options = {}) {
       onSwipe: (delta) => changePage(delta),
     });
     state.epubEngine = engine;
-    const source = offlineBlob ? await offlineBlob.arrayBuffer() : `/api/books/${encodeURIComponent(bookRequestId(book))}/book.epub`;
+    let source = offlineBlob ? await offlineBlob.arrayBuffer() : `/api/books/${encodeURIComponent(bookRequestId(book))}/book.epub`;
+    if (localDocument) source = await sanitizeLocalEpub(source);
     await engine.open(source, initialCfi || undefined);
     const frame = epubView.querySelector('iframe');
     const frameRect = frame?.getBoundingClientRect();

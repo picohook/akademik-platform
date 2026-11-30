@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { copyFile, mkdir } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import JSZip from 'jszip';
 
 const pw = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const chromium = pw.chromium || pw.default?.chromium;
@@ -14,6 +15,13 @@ const temp = path.join(appDir, 'tmp', `local-docs-browser-${process.pid}`);
 await mkdir(temp, { recursive: true });
 const sessionPdf = path.join(temp, 'session-only.pdf');
 await copyFile(samplePdf, sessionPdf);
+const externalEpub = path.join(temp, 'external-resource.epub');
+{
+  const zip = await JSZip.loadAsync(await readFile(sampleEpub));
+  const chapter = await zip.file('OEBPS/ch1.xhtml').async('string');
+  zip.file('OEBPS/ch1.xhtml', chapter.replace('</body>', '<img src="https://example.com/tracker.png" alt="external" /></body>'));
+  await writeFile(externalEpub, await zip.generateAsync({ type: 'nodebuffer' }));
+}
 const freePort = () => new Promise((resolve, reject) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); s.on('error', reject); });
 const port = await freePort();
 const base = `http://127.0.0.1:${port}`;
@@ -54,6 +62,7 @@ try {
   const page = await context.newPage({ viewport: { width: 1280, height: 900 } });
   const requests = [];
   page.on('request', r => requests.push(r.url()));
+  await context.route('https://**', route => route.abort());
   await login(page, 'librarian@example.edu.tr');
   const label = await page.locator('#localDocsBtn').textContent();
   same(label.trim(), 'My documents', 'local menu is translated');
@@ -63,12 +72,12 @@ try {
   check(await page.locator('#reader').isVisible(), 'PDF reader opened');
   check(await page.locator('#pageWrap canvas').count() > 0, 'PDF rendered a canvas');
   // A real selection creates a local note.
+  await page.waitForSelector('#textLayer span', { timeout: 15000 });
   const line = page.locator('#textLayer span').first();
-  if (await line.count()) {
-    await line.click({ clickCount: 3, delay: 80 });
-    await page.locator('#hlSave').click();
-    await page.waitForTimeout(500);
-  }
+  await line.click({ clickCount: 3, delay: 80 });
+  await page.waitForSelector('#hlBar:not([hidden])', { timeout: 10000 });
+  await page.locator('#hlSave').click();
+  await page.waitForTimeout(700);
   const noteCount = await page.locator('#noteCount').textContent();
   check(Number(noteCount) >= 1, 'a local note was created from a real selection: ' + noteCount);
   await page.locator('#closeReader').click();
@@ -96,11 +105,24 @@ try {
   // EPUB opens in the real engine.
   await addFile(page, sampleEpub, 'session');
   check(await page.locator('#reader').isVisible(), 'EPUB reader opened');
+  await page.waitForTimeout(1500);
   check(await page.locator('#epubView iframe').count() > 0, 'EPUB rendered an iframe');
   await page.locator('#closeReader').click();
 
-  // Account isolation: another demo user must not see the first user's record.
-  await logout(page);
+  // A local EPUB with an external image must not contact that address.
+  await addFile(page, externalEpub, 'session');
+  check(await page.locator('#reader').isVisible(), 'external-resource EPUB opened');
+  await page.waitForTimeout(1000);
+  const externalEpubRequests = requests.filter(url => !url.startsWith(base));
+  same(externalEpubRequests, [], 'local EPUB made no external resource requests');
+  await page.locator('#toggleNotes').click();
+  check(await page.locator('#notesPanel').isVisible(), 'notes panel is open before account change');
+
+  // Account change must close the open document and notes panel.
+  await page.evaluate(() => document.querySelector('#logoutBtn').click());
+  await page.waitForFunction(() => document.querySelector('#loginScreen')?.hidden === false, { timeout: 15000 });
+  check(!(await page.locator('#reader').isVisible()), 'account change closes the open reader');
+  check(!(await page.locator('#notesPanel').isVisible()), 'account change closes the notes panel');
   await login(page, 'reader@example.edu.tr');
   await panel(page);
   const otherUserRows = (await page.locator('#localDocsList').innerText()).replace(/\s+/g, ' ');
@@ -108,6 +130,7 @@ try {
 
   const localDataRequests = [...new Set(requests.filter(u => /\/api\/(upload|books\/[^/]+\/file|annotations|progress|ai|translate|board)/.test(u)))];
   same(localDataRequests, [], 'no local document/note API requests left the browser');
+  same([...new Set(requests.filter(url => !url.startsWith(base)))], [], 'no external address was contacted during local operations');
   await context.close();
 
   // A failed config read is fail-closed for the menu, while local data management stays.
@@ -143,6 +166,8 @@ try {
   server.kill();
   await new Promise(r => setTimeout(r, 200));
 }
+
+
 
 
 
