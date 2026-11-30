@@ -175,3 +175,34 @@ The integration admin test now asserts both cases: 20/20 PASS.
 No application code changed after the candidate tests. Only the auth integration test
 was changed and rerun. Other previously passed suites were not rerun for this
 documentation record.
+
+## Belgelerim enabled — live acceptance (2026-11-30)
+
+Platform admin setting was enabled through the existing admin API, not SQL:
+
+- `GET /api/admin/local-documents` before: `{ enabled:false }`
+- `PUT /api/admin/local-documents` body `{ "enabled": true }` → 200 `{ ok:true, enabled:true }`
+- `/api/config` after: **`localDocumentsEnabled:true`** (version 158 / buildSha 3737852c95fb65235100221e3be1764491d8c44e)
+- Audit row: `local_documents.settings.update`, actor `8e6abd5f-...`, before `null`, after `{ enabled:true }`, at `2026-11-30T17:57:47Z`
+
+Live local-document acceptance used safe sample PDF/EPUB files in the admin browser:
+
+| Check | Result |
+| --- | --- |
+| Belgelerim visible after enable | PASS |
+| Initial local document list | empty on this admin profile |
+| Persistent PDF `live-acceptance-persistent.pdf · PDF` | PASS |
+| Highlight/note saved | PASS — 2 annotations |
+| TR→EN→TR with open draft | PASS — title, document text, draft and page preserved |
+| Persistent reload | PASS — document and 2 notes reopened |
+| Session-only PDF after reload | PASS — not persistently stored |
+| Local EPUB `live-acceptance.epub · EPUB` | PASS |
+| EPUB advance and TR→EN→TR | PASS — title, text and position preserved |
+| Backup export with files | PASS |
+| Restore in separate browser profile | PASS — 4 checks; note count 2 |
+| Local document/note API requests | none |
+| External HTTP(S) requests from local operations | none (only same-origin `blob:` URL observed) |
+
+The feature remains **enabled**. No existing user local records were cleared, and
+“Belgelerim” was not used to remove records. The preserved v157 rollback container
+remains untouched.
