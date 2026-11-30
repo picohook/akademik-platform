@@ -11,7 +11,7 @@ import { buildPdfStructure } from '/pdf-structure.mjs';
 import { renderHocrText } from '/ocr-layer.mjs';
 import { formatCitation, normalizePdfPageLabels, pdfPageLabel, pdfPageDescription, pdfCitationPage, formatCopiedSelection } from '/citations.mjs';
 import { EpubEngine } from '/epub-engine.mjs';
-import { initializeLanguage, toggleLanguage, t, translateDom, getLang, libraryText } from '/i18n.mjs?v=23';
+import { initializeLanguage, toggleLanguage, setLanguage, t, translateDom, getLang, libraryText } from '/i18n.mjs?v=23';
 import { fetchDownloadBlob, saveOfflineDownload } from '/downloads.mjs';
 import { RATES, createBrowserSpeech, createReadAloud, voicesFor } from '/read-aloud.mjs';
 import { createEpubSource, createPdfSource } from '/read-aloud-sources.mjs';
@@ -217,6 +217,12 @@ const scrollPages = $('scrollPages');
 const pageLabel = $('pageLabel');
 const readerTitle = $('readerTitle');
 const readerMeta = $('readerMeta');
+
+// The heading says which source is actually open; the format is not translated.
+function readerHeading(book, format = book?.format) {
+  const suffix = String(format || '').toLowerCase() === 'epub' ? 'EPUB' : format ? String(format).toUpperCase() : '';
+  return suffix ? `${book?.title || ''} · ${suffix}` : String(book?.title || '');
+}
 const readerVariants = $('readerVariants');
 const variantSelections = new Map();
 const zoomLabel = $('zoomLabel');
@@ -1819,7 +1825,7 @@ async function saveEdit(event) {
     if (state.book?.id === updated.id) {
       const selected = state.books.find(book => book.asset_id === state.book.asset_id);
       if (selected) state.book = selected;
-      readerTitle.textContent = state.book.title;
+      readerTitle.textContent = readerHeading(state.book);
       readerMeta.textContent = `${state.book.publisher || ''}${state.book.publication_year ? ` · ${state.book.publication_year}` : ''}`;
       renderReaderVariants(state.book);
     }
@@ -2278,7 +2284,7 @@ function applyTheme(theme) {
     document.getElementById('readerWorkspace').value = reader.dataset.workspace;
     syncSwatches('workspaceSwatches', reader.dataset.workspace);
   } catch {}
-  themeBtn.textContent = 'Görünüm';
+  themeBtn.textContent = t('Görünüm');
   const picker = document.getElementById('readerTheme');
   if (picker) picker.value = preference;
   syncSwatches('themeSwatches', preference);
@@ -2288,6 +2294,20 @@ function applyTheme(theme) {
     localStorage.setItem(themeStorageKey(), preference);
   } catch {
     // Private mode may block storage.
+  }
+}
+
+function toggleReaderLanguage() {
+  setLanguage(getLang() === 'en' ? 'tr' : 'en');
+  themeBtn.textContent = t('Görünüm');
+  raLabels();
+  updateCopyControls();
+  try {
+    if (state.book && !state.epubMode) updatePageUi();
+  } catch { /* keep the current page untouched */ }
+  // A draft owns the composer; otherwise refresh labels without touching note text.
+  if (!hlNote.value.trim()) {
+    try { renderNotes(); } catch { /* note list is optional */ }
   }
 }
 
@@ -4185,7 +4205,7 @@ async function openEpubBook(book, options = {}) {
   notesPanel.hidden = true;
   syncPanelA11y();
   document.body.style.overflow = 'hidden';
-  readerTitle.textContent = book.title;
+  readerTitle.textContent = readerHeading(book, 'epub');
   readerMeta.textContent = `${book.publisher || ''}${book.publication_year ? ` · ${book.publication_year}` : ''}`;
   downloadBtn.hidden = book.allow_download === false;
   document.body.classList.toggle('print-blocked', book.allow_print === false);
@@ -4387,7 +4407,7 @@ async function openBook(book, options = {}) {
   reader.hidden = false;
   setAppInert(true);
   document.body.style.overflow = 'hidden';
-  readerTitle.textContent = book.title;
+  readerTitle.textContent = readerHeading(book, 'pdf');
   readerMeta.textContent = `${book.publisher || ''}${book.publication_year ? ` · ${book.publication_year}` : ''}`;
   downloadBtn.hidden = book.allow_download === false;
   document.body.classList.toggle('print-blocked', book.allow_print === false);
@@ -5783,6 +5803,7 @@ window.addEventListener('resize', () => {
 
 window.__readerPerf = readerPerf;
 window.__readerStress = stressPages;
+$('readerLangBtn').addEventListener('click', toggleReaderLanguage);
 
 (async function init() {
   try {

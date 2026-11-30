@@ -112,6 +112,7 @@ const DICT = {
   'Bölüm': 'Chapter',
   'Sayfaya sığdır': 'Fit page',
   'İçeriğe atla': 'Skip to content',
+  'Görünüm': 'Appearance',
   'Okuyucu': 'Reader',
   'EPUB içeriği': 'EPUB content',
   'Katalogda ara': 'Search catalog',
@@ -191,6 +192,8 @@ const DICT = {
   'Tüm cihazlardan çıkış': 'Sign out everywhere',
   'İçindekiler': 'Contents',
   'Genişliğe sığdır': 'Fit width',
+  'Dışa aktar': 'Export',
+  'Not': 'Note',
   'Döndür': 'Rotate',
   'Tam ekran': 'Fullscreen',
   'Tema': 'Theme',
@@ -503,13 +506,22 @@ const PATTERNS = [
   [/^Kurumun eşzamanlı oturum limiti \((\d+)\) dolu\. Önce bir cihazdan çıkış yapın\.$/, 'The institution seat limit ($1) is full. Sign out on one device first.'],
   [/^EPUB yüklenemedi: (.+)$/, 'Could not load EPUB: $1'],
   [/^Dışa aktarma: (.+)$/, 'Export: $1'],
+  [/^⟳ Döndür$/, '⟳ Rotate'],
+  [/^⛶ Tam ekran$/, '⛶ Fullscreen'],
   [/^Oluşturuldu: (.+) · Düzenlendi: (.+)$/, 'Created: $1 · Edited: $2'],
   [/^Oluşturuldu: (.+)$/, 'Created: $1'],
   [/^(.+) kitabını oku$/, 'Read $1'],
   [/^“(.+)” kalıcı olarak silinsin mi\? Notlar ve ilerleme de silinir\.$/, 'Delete “$1” permanently? Notes and progress will also be deleted.'],
 ];
 
-const SKIP = 'script, style, code, .book-title, .book-meta, .note-text, .cite-output, .card-title, .card-author, .card-sub, .card-subject, .cover .title, .cover .author, [data-no-i18n]';
+const SKIP = 'script, style, code, .book-title, .book-meta, .note-text, .cite-output, .card-title, .card-author, .card-sub, .card-subject, .cover .title, .cover .author, .textLayer, .pdfViewer, .epub-view, iframe, textarea, #readerTitle, #readerMeta, [data-no-i18n]';
+
+// Keep the Turkish source for in-place TR/EN switching. Text nodes and attributes
+// created before the first translation are restorable; changing language must not
+// reload the page, the open document, its position or a note draft.
+const ORIGINAL_TEXT = new WeakMap();
+const ORIGINAL_ATTR = new WeakMap();
+const ORIGINAL_HTML = new WeakMap();
 
 const HTML_STRINGS = {
   heroEyebrow: {
@@ -560,10 +572,58 @@ export function initializeLanguage() {
   document.documentElement.lang = lang;
   translateDom(document.body);
   document.title = lang === 'en' ? 'E-Library' : 'E-Kütüphane';
+  updateLanguageControls();
+}
+
+function updateLanguageControls() {
   for (const button of document.querySelectorAll('[data-lang-toggle]')) {
     button.textContent = lang === 'en' ? 'TR' : 'EN';
     button.setAttribute('aria-label', lang === 'en' ? 'Türkçeye geç' : 'Switch to English');
   }
+  for (const button of document.querySelectorAll('[data-reader-lang-toggle]')) {
+    button.textContent = lang === 'en' ? 'TR' : 'EN';
+    button.setAttribute('aria-label', lang === 'en' ? 'Türkçeye geç' : 'Switch to English');
+    button.title = lang === 'en' ? 'Türkçeye geç' : 'Switch to English';
+  }
+}
+
+function restoreDom(root) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node) {
+    const original = ORIGINAL_TEXT.get(node);
+    if (original !== undefined) {
+      const translated = translateString(original.trim(), 'en');
+      if (node.nodeValue.trim() === translated) node.nodeValue = original;
+    }
+    node = walker.nextNode();
+  }
+  for (const element of root.querySelectorAll('[placeholder], [title], [aria-label]')) {
+    const originals = ORIGINAL_ATTR.get(element);
+    if (!originals) continue;
+    for (const [attr, original] of Object.entries(originals)) {
+      if (element.getAttribute(attr) === translateString(original, 'en')) element.setAttribute(attr, original);
+    }
+  }
+  for (const element of root.querySelectorAll('[data-i18n]')) {
+    const original = ORIGINAL_HTML.get(element);
+    if (original !== undefined) element.innerHTML = original;
+  }
+}
+
+// In-place language change for the open reader. It updates controls only and never
+// touches PDF text layers, EPUB iframes, notes, textareas or the current URL.
+export function setLanguage(next) {
+  const target = next === 'en' ? 'en' : 'tr';
+  if (target === lang) return lang;
+  restoreDom(document.body);
+  lang = target;
+  document.documentElement.lang = lang;
+  try { localStorage.setItem('uiLang', lang); } catch { /* private mode */ }
+  if (lang === 'en') translateDom(document.body);
+  document.title = lang === 'en' ? 'E-Library' : 'E-Kütüphane';
+  updateLanguageControls();
+  return lang;
 }
 
 export function toggleLanguage() {
@@ -589,7 +649,9 @@ export function translateDom(root = document.body) {
   if (!root) return;
   for (const element of root.querySelectorAll('[data-i18n]')) {
     const entry = HTML_STRINGS[element.dataset.i18n];
-    if (entry && lang === 'en') element.innerHTML = entry.en;
+    if (!entry || lang !== 'en') continue;
+    if (!ORIGINAL_HTML.has(element)) ORIGINAL_HTML.set(element, element.innerHTML);
+    element.innerHTML = entry.en;
   }
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const nodes = [];
@@ -601,21 +663,28 @@ export function translateDom(root = document.body) {
   for (const textNode of nodes) {
     const parent = textNode.parentElement;
     if (!parent || parent.closest(SKIP)) continue;
-    const original = textNode.nodeValue;
-    const trimmed = original.trim();
+    const source = ORIGINAL_TEXT.get(textNode) ?? textNode.nodeValue;
+    if (!ORIGINAL_TEXT.has(textNode)) ORIGINAL_TEXT.set(textNode, source);
+    const trimmed = source.trim();
     const translated = translateString(trimmed);
     if (translated !== trimmed) {
-      const start = original.indexOf(trimmed);
-      textNode.nodeValue = original.slice(0, start) + translated + original.slice(start + trimmed.length);
+      const start = source.indexOf(trimmed);
+      textNode.nodeValue = source.slice(0, start) + translated + source.slice(start + trimmed.length);
     }
   }
   for (const element of root.querySelectorAll('[placeholder], [title], [aria-label]')) {
     if (element.closest(SKIP)) continue;
+    let originals = ORIGINAL_ATTR.get(element);
+    if (!originals) { originals = {}; ORIGINAL_ATTR.set(element, originals); }
     for (const attr of ['placeholder', 'title', 'aria-label']) {
-      const value = element.getAttribute(attr);
-      if (!value) continue;
+      const current = element.getAttribute(attr);
+      if (!current) continue;
+      if (!(attr in originals)) originals[attr] = current;
+      const value = originals[attr];
       const translated = translateString(value);
       if (translated !== value) element.setAttribute(attr, translated);
     }
   }
 }
+
+
