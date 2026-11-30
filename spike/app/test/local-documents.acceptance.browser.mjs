@@ -19,7 +19,9 @@ const externalEpub = path.join(temp, 'external-resource.epub');
 {
   const zip = await JSZip.loadAsync(await readFile(sampleEpub));
   const chapter = await zip.file('OEBPS/ch1.xhtml').async('string');
-  zip.file('OEBPS/ch1.xhtml', chapter.replace('</body>', '<img src="https://example.com/tracker.png" alt="external" /></body>'));
+  zip.file('OEBPS/ch1.xhtml', chapter
+    .replace('</head>', '<link rel="stylesheet" href="https://example.com/tracker.css" /></head>')
+    .replace('</body>', '<img src="https://example.com/tracker.png" alt="external" /><img src="http://example.com/insecure.png" alt="external-http" /></body>'));
   await writeFile(externalEpub, await zip.generateAsync({ type: 'nodebuffer' }));
 }
 const freePort = () => new Promise((resolve, reject) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); s.on('error', reject); });
