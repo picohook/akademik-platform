@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes, randomUUID, scryptSync } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +47,7 @@ async function setup() {
   tempDir = await mkdtemp(path.join(parent, 'admin-ws-'));
   const sandbox = path.join(tempDir, 'app'); await mkdir(sandbox, { recursive: true });
   await copyServerFiles(appDir, sandbox);
+  await cp(path.join(appDir, 'public'), path.join(sandbox, 'public'), { recursive: true });
   await docker('run', '--detach', '--rm', '--name', container, '--tmpfs', '/var/lib/postgresql/data',
     '--publish', '127.0.0.1::5432', '--env', 'POSTGRES_USER=admin_ws', '--env', 'POSTGRES_DB=admin_ws', '--env', `POSTGRES_PASSWORD=${dbPassword}`, 'postgres:16-alpine');
   const port = Number((await docker('port', container, '5432/tcp')).match(/:(\d+)\s*$/)?.[1]);
@@ -79,7 +80,7 @@ async function setup() {
   await admin.query(`insert into editions(id,tenant_id,work_id,publisher) values ($1,null,$2,'Global Publisher'),($3,$4,$5,'A Publisher'),($6,$7,$8,'B Publisher')`, [editions.global, works.global, editions.privateA, A, works.privateA, editions.privateB, B, works.privateB]);
   await admin.query(`insert into assets(id,tenant_id,edition_id,format,storage_key,access_status) values ($1,null,$2,'pdf','test/global.pdf','open'),($3,$4,$5,'pdf','test/a.pdf','open'),($6,$7,$8,'epub','test/b.epub','open')`, [randomUUID(), editions.global, randomUUID(), A, editions.privateA, randomUUID(), B, editions.privateB]);
   await admin.query(`insert into collections(id,tenant_id,title,slug) values ($1,$2,'A Collection','a-collection'),($3,$4,'B Collection','b-collection'),($5,null,'Global Collection','global-collection')`, [collections.a, A, collections.b, B, collections.global]);
-  await admin.query("insert into grants(tenant_id,subject_type,subject_id,scope_type,source,status) values ($1,'user',$2,'all','manual','active')", [A, users.readerA]);
+  await admin.query("insert into grants(tenant_id,subject_type,subject_id,scope_type,scope_id,source,status) values ($1,'user',$2,'collection',$3,'manual','active')", [A, users.readerA, collections.a]);
   const appPort = await freePort();
   child = spawn(process.execPath, ['server.mjs'], { cwd: sandbox, env: { ...process.env, DATABASE_URL: `postgres://akademik_app:${appPassword}@127.0.0.1:${port}/admin_ws`, PORT: String(appPort), DEMO_TENANT_ID: A, SESSION_SECRET: randomBytes(32).toString('hex') }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   let log = ''; for (const s of [child.stdout, child.stderr]) s.on('data', c => { log += c; });
@@ -112,15 +113,23 @@ async function main() {
   same((await request(base, `/api/admin/access-diagnosis?userId=${users.adminB}&workId=${works.privateA}`, adminA)).status, 404, 'A cannot diagnose B user');
   same((await request(base, `/api/admin/access-diagnosis?userId=${users.readerA}&workId=${works.privateB}`, adminA)).status, 404, 'A diagnoses B work as 404');
   same((await request(base, `/api/admin/collections/${collections.global}`, adminA, { method: 'PATCH', body: { title: 'Hijack' } })).status, 404, 'A cannot rename global collection');
-  const diagAResponse = await request(base, `/api/admin/access-diagnosis?userId=${users.readerA}&workId=${works.privateA}`, adminA);
-  const diagA = diagAResponse.data;
-  check(diagA.decision?.can_open === true, 'granted reader diagnosis opens');
-  const diagNoResponse = await request(base, `/api/admin/access-diagnosis?userId=${users.readerNoGrant}&workId=${works.privateA}`, adminA);
-  const diagNo = diagNoResponse.data;
+  const diagBefore = (await request(base, `/api/admin/access-diagnosis?userId=${users.readerA}&workId=${works.privateA}`, adminA)).data;
+  check(diagBefore.decision?.can_open === false, 'collection grant holder cannot open work before item add');
+  const booksBefore = (await request(base, '/api/books', readerA)).data;
+  check(!booksBefore.some(b => b.id === works.privateA), 'reader cannot see work before collection add');
+  same((await request(base, `/api/admin/collections/${collections.a}/items`, adminA, { method: 'POST', body: { workId: works.privateA } })).status, 201, 'add work to granted collection');
+  const diagAfterAdd = (await request(base, `/api/admin/access-diagnosis?userId=${users.readerA}&workId=${works.privateA}`, adminA)).data;
+  check(diagAfterAdd.decision?.can_open === true, 'collection grant holder opens after item add');
+  const booksAfterAdd = (await request(base, '/api/books', readerA)).data;
+  check(booksAfterAdd.some(b => b.id === works.privateA), 'reader sees work after collection add');
+  same((await request(base, `/api/admin/collections/${collections.a}/items/${works.privateA}`, adminA, { method: 'DELETE' })).status, 200, 'remove work from granted collection');
+  const diagAfterRemove = (await request(base, `/api/admin/access-diagnosis?userId=${users.readerA}&workId=${works.privateA}`, adminA)).data;
+  check(diagAfterRemove.decision?.can_open === false, 'collection grant holder loses access after item remove');
+  const booksAfterRemove = (await request(base, '/api/books', readerA)).data;
+  check(!booksAfterRemove.some(b => b.id === works.privateA), 'reader loses work after collection remove');
+  const diagNo = (await request(base, `/api/admin/access-diagnosis?userId=${users.readerNoGrant}&workId=${works.privateA}`, adminA)).data;
   check(diagNo.decision?.can_open === false, 'ungranted reader diagnosis blocks');
-  const booksA = (await request(base, '/api/books', readerA)).data;
   const booksNo = (await request(base, '/api/books', readerNo)).data;
-  same(diagA.decision.can_open, booksA.some(b => b.id === works.privateA), 'diagnosis matches reader access');
   same(diagNo.decision.can_open, booksNo.some(b => b.id === works.privateA), 'diagnosis matches unprivileged reader access');
   // Collection writes: CSRF, create, rename, add/remove, no work deletion.
   same((await request(base, '/api/admin/collections', adminA, { method: 'POST', body: { title: 'New A' }, csrf: false })).status, 403, 'collection write needs CSRF');
@@ -136,10 +145,95 @@ async function main() {
   same((await request(base, `/api/admin/collections/${cid}`, adminB, { method: 'PATCH', body: { title: 'Hijack' } })).status, 404, 'B cannot rename A collection');
   const audit = (await admin.query("select count(*)::int as n from audit_events where action like 'collection.%' and tenant_id=$1", [A])).rows[0].n;
   check(audit >= 4, 'collection audit rows written');
+
+  if (process.env.PLAYWRIGHT_MODULE) {
+    const pw = await import(process.env.PLAYWRIGHT_MODULE);
+    const chromium = pw.chromium || pw.default?.chromium;
+    const browser = await chromium.launch({ headless: true, ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}) });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    const pageErrors = [];
+    page.on('pageerror', error => pageErrors.push(String(error).slice(0, 200)));
+    try {
+      await page.goto(base + '/?lang=tr', { waitUntil: 'domcontentloaded' });
+      const loginStatus = await page.evaluate(async ({ email, password }) => (await fetch('/api/login', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
+      })).status, { email: 'admin-a@test', password: userPassword });
+      same(loginStatus, 200, 'browser admin login');
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => document.querySelector('#loginScreen')?.hidden === true, { timeout: 20_000 });
+      check(await page.locator('#adminWorkspaceBtn').isVisible(), 'browser workspace button');
+      await page.locator('#adminWorkspaceBtn').click();
+      await page.waitForSelector('#adminWorkspaceModal:not([hidden])');
+      await page.waitForTimeout(500);
+      await page.locator('[data-aw-new-title]').fill(' ');
+      await page.locator('#awCollections form button[type=submit]').click();
+      await page.waitForTimeout(500);
+      check((await page.locator('#toast').innerText()).includes('Koleksiyon adı gerekli'), 'browser empty-create error');
+      await page.locator('[data-aw-new-title]').fill('Browser Flow');
+      await page.locator('#awCollections form button[type=submit]').click();
+      await page.waitForTimeout(700);
+      check(await page.locator('#awCollections .grant-row input').evaluateAll(inputs => inputs.some(input => input.value === 'Browser Flow')), 'browser collection created');
+      const collectionRows = page.locator('#awCollections .grant-row');
+      let collectionIndex = -1;
+      for (let i = 0; i < await collectionRows.count(); i += 1) { if (await collectionRows.nth(i).locator('input').inputValue() === 'Browser Flow') { collectionIndex = i; break; } }
+      check(collectionIndex >= 0, 'browser created collection row found');
+      const collectionRow = collectionRows.nth(collectionIndex);
+      await collectionRow.locator('input').fill('Browser Flow Renamed');
+      await collectionRow.locator('button').filter({ hasText: 'Adı kaydet' }).click();
+      await page.waitForTimeout(700);
+      check(await page.locator('#awCollections .grant-row input').evaluateAll(inputs => inputs.some(input => input.value === 'Browser Flow Renamed')), 'browser collection renamed');
+      await page.locator('[data-aw-tab="works"]').click();
+      await page.waitForTimeout(200);
+      const initialWorks = await page.locator('#awWorks').innerText();
+      check(initialWorks.includes('PDF var · dosya bağlı'), 'browser PDF file state');
+      check(initialWorks.includes('EPUB yok'), 'browser absent EPUB is not an error');
+      check(!initialWorks.includes('açılabilir'), 'browser format does not claim openable');
+      const workRow = page.locator('#awWorks .admin-table-row').filter({ hasText: 'Private A' });
+      await workRow.locator('select').selectOption({ label: 'Browser Flow Renamed' });
+      await workRow.locator('button').filter({ hasText: 'Koleksiyona ekle' }).click();
+      await page.waitForTimeout(700);
+      check((await page.locator('#awWorks').innerText()).includes('Browser Flow Renamed'), 'browser work added');
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => document.querySelector('#loginScreen')?.hidden === true, { timeout: 20_000 });
+      await page.locator('#adminWorkspaceBtn').click();
+      await page.waitForSelector('#adminWorkspaceModal:not([hidden])');
+      await page.locator('[data-aw-tab="works"]').click();
+      await page.waitForTimeout(500);
+      check(await page.locator('#awCollections .grant-row input').evaluateAll(inputs => inputs.some(input => input.value === 'Browser Flow Renamed')), 'browser collection survives reload');
+      check((await page.locator('#awWorks .admin-table-row').filter({ hasText: 'Private A' }).innerText()).includes('Browser Flow Renamed'), 'browser membership survives reload');
+      const workRow2 = page.locator('#awWorks .admin-table-row').filter({ hasText: 'Private A' });
+      await workRow2.locator('select').selectOption({ label: 'Browser Flow Renamed' });
+      await workRow2.locator('button').filter({ hasText: 'Koleksiyondan çıkar' }).click();
+      await page.waitForTimeout(700);
+      check((await page.locator('#awWorks').innerText()).includes('Private A'), 'browser work remains after remove');
+      await page.locator('#closeAdminWorkspace').click();
+      await page.locator('[data-lang-toggle]:visible').first().click();
+      await page.waitForTimeout(1000);
+      await page.waitForFunction(() => document.querySelector('#loginScreen')?.hidden === true, { timeout: 20_000 });
+      await page.locator('#adminWorkspaceBtn').click();
+      await page.waitForSelector('#adminWorkspaceModal:not([hidden])');
+      check((await page.locator('[data-aw-tab="collections"]').innerText()).includes('Collections'), 'browser EN tabs');
+      check((await page.locator('[data-aw-tab="works"]').innerText()).includes('Works and formats'), 'browser EN works tab');
+      await page.locator('[data-aw-tab="works"]').click();
+      check((await page.locator('#awWorks').innerText()).includes('Private A'), 'browser work name unchanged in EN');
+      await page.locator('#closeAdminWorkspace').click();
+      await page.locator('[data-lang-toggle]:visible').first().click();
+      await page.waitForTimeout(1000);
+      await page.waitForFunction(() => document.querySelector('#loginScreen')?.hidden === true, { timeout: 20_000 });
+      check(pageErrors.length === 0, 'browser page errors none');
+    } finally { await browser.close(); }
+  }
   console.log(JSON.stringify({ passed: true, checks }, null, 2));
 }
 try { await main(); }
 finally { if (child) child.kill(); if (admin) await admin.end().catch(() => {}); await docker('stop', container).catch(() => {}); await docker('rm', '--force', container).catch(() => {}); if (tempDir) await rm(tempDir, { recursive: true, force: true }); }
+
+
+
+
+
+
+
 
 
 

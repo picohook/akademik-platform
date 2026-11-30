@@ -34,6 +34,13 @@ export function createAdminWorkspace({ t, openModal, closeModal, toast }) {
     return body;
   }
 
+  function errorText(error) {
+    const message = String(error?.message || '');
+    if (message === 'title required') return t('Koleksiyon adı gerekli.');
+    if (/not found/i.test(message)) return t('Koleksiyon veya eser bulunamadı.');
+    return message;
+  }
+
   function setTab(name) {
     for (const button of modal.querySelectorAll('[data-aw-tab]')) {
       const active = button.dataset.awTab === name;
@@ -72,7 +79,7 @@ export function createAdminWorkspace({ t, openModal, closeModal, toast }) {
         });
         toast(t('Koleksiyon oluşturuldu.'));
         await load();
-      } catch (error) { toast(error.message); }
+      } catch (error) { toast(errorText(error)); }
     });
     collectionsEl.appendChild(create);
 
@@ -95,7 +102,7 @@ export function createAdminWorkspace({ t, openModal, closeModal, toast }) {
           });
           toast(t('Koleksiyon güncellendi.'));
           await load();
-        } catch (error) { toast(error.message); }
+        } catch (error) { toast(errorText(error)); }
       });
       const count = document.createElement('span');
       count.textContent = `${collection.item_count} ${t('eser')} · ${collection.visibility || 'tenant'}`;
@@ -108,19 +115,21 @@ export function createAdminWorkspace({ t, openModal, closeModal, toast }) {
     const asset = (work.assets || []).find((item) => String(item.format).toLowerCase() === format);
     if (!asset) return { present: false, label: `${format.toUpperCase()} ${t('yok')}`, cls: 'missing' };
     if (!asset.storage_key) {
-      return { present: true, label: `${format.toUpperCase()} ${t('kayıtlı · dosya bağlı değil')}`, cls: 'limited' };
+      return { present: true, label: `${format.toUpperCase()} ${t('var · dosya bağlı değil')}`, cls: 'limited' };
     }
-    if (asset.access_status !== 'open') {
-      return { present: true, label: `${format.toUpperCase()} ${t('var · erişim kısıtlı')}`, cls: 'limited' };
-    }
-    return { present: true, label: `${format.toUpperCase()} ${t('var · açılabilir')}`, cls: 'ok' };
+    return {
+      present: true,
+      label: `${format.toUpperCase()} ${t('var · dosya bağlı')}`,
+      cls: 'ok',
+      access: asset.access_status === 'open' ? t('içerik erişimi açık') : t('içerik erişimi kısıtlı'),
+    };
   }
 
   function renderWorks() {
     worksEl.replaceChildren();
     const note = document.createElement('p');
     note.className = 'login-hint';
-    note.textContent = t('Format etiketi yalnız gerçek asset kaydını gösterir; her eser için iki format zorunlu değildir.');
+    note.textContent = t('Format etiketi yalnız gerçek asset kaydını gösterir; her eser için iki format zorunlu değildir. Kullanıcı erişimi ayrı teşhis sekmesinde gösterilir.');
     worksEl.appendChild(note);
     const table = document.createElement('div');
     table.className = 'admin-table';
@@ -138,6 +147,13 @@ export function createAdminWorkspace({ t, openModal, closeModal, toast }) {
         badge.textContent = state.label;
         formats.appendChild(badge);
       }
+      const accessValues = ['pdf', 'epub'].map((format) => assetState(work, format).access).filter(Boolean);
+      if (accessValues.length) {
+        const access = document.createElement('span');
+        access.className = 'format-access';
+        access.textContent = accessValues.join(' · ');
+        formats.appendChild(access);
+      }
       const collections = document.createElement('span');
       collections.textContent = (work.collection_ids || []).map(collectionName).join(', ') || t('Koleksiyonsuz');
       const actions = document.createElement('span');
@@ -154,7 +170,7 @@ export function createAdminWorkspace({ t, openModal, closeModal, toast }) {
           });
           toast(t('Eser koleksiyona eklendi.'));
           await load();
-        } catch (error) { toast(error.message); }
+        } catch (error) { toast(errorText(error)); }
       });
       const remove = document.createElement('button');
       remove.className = 'mini-btn'; remove.type = 'button'; remove.textContent = t('Koleksiyondan çıkar');
@@ -163,7 +179,7 @@ export function createAdminWorkspace({ t, openModal, closeModal, toast }) {
           await api(`/api/admin/collections/${encodeURIComponent(select.value)}/items/${encodeURIComponent(work.id)}`, { method: 'DELETE' });
           toast(t('Eser koleksiyondan çıkarıldı; eser silinmedi.'));
           await load();
-        } catch (error) { toast(error.message); }
+        } catch (error) { toast(errorText(error)); }
       });
       actions.append(select, add, remove);
       row.append(title, formats, collections, actions);
@@ -255,3 +271,5 @@ export function createAdminWorkspace({ t, openModal, closeModal, toast }) {
 
   return { open: async () => { openModal(modal, document.getElementById('closeAdminWorkspace')); await load(); } };
 }
+
+

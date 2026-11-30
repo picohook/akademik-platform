@@ -504,6 +504,8 @@ const DICT = {
   'Koleksiyon düzenleme: oluşturma, yeniden adlandırma ve eser ekleme/çıkarma açık. Grant’ler otomatik değişmez.': 'Collection editing: create, rename, add/remove works is open. Grants do not change automatically.',
   'Koleksiyon oluştur': 'Create collection',
   'Koleksiyon oluşturuldu.': 'Collection created.',
+  'Koleksiyon adı gerekli.': 'Collection name is required.',
+  'Koleksiyon veya eser bulunamadı.': 'Collection or work was not found.',
   'Koleksiyon güncellendi.': 'Collection updated.',
   'Koleksiyon adı': 'Collection name',
   'Adı kaydet': 'Save name',
@@ -517,6 +519,11 @@ const DICT = {
   'kayıtlı · dosya bağlı değil': 'registered · file not linked',
   'var · erişim kısıtlı': 'present · access restricted',
   'var · açılabilir': 'present · openable',
+  'var · dosya bağlı': 'present · file linked',
+  'içerik erişimi açık': 'content access open',
+  'içerik erişimi kısıtlı': 'content access restricted',
+  'Kullanıcı erişimi ayrı teşhis sekmesinde gösterilir.': 'User access is shown separately in the diagnosis tab.',
+  'Format etiketi yalnız gerçek asset kaydını gösterir; her eser için iki format zorunlu değildir. Kullanıcı erişimi ayrı teşhis sekmesinde gösterilir.': 'Format badges reflect actual asset rows only; both formats are not required for every work. User access is shown separately in the diagnosis tab.',
   'Kurum sınırı: yalnız bu kurum ve global eserler. Global katalog sahipliği değiştirilemez.': 'Tenant boundary: this institution and global works only. Global catalogue ownership cannot be changed.',
   'Koleksiyondan çıkarmak eseri veya dosyayı silmez. Koleksiyon kapsamlı grant’ler bu değişiklikten etkilenebilir; grant kaydı otomatik değişmez.': 'Removing from a collection does not delete the work or file. Collection-scoped grants may be affected; the grant record is not changed automatically.',
   'Koleksiyon düzenleme henüz kullanıma açık değil': 'Collection editing is not available yet',
@@ -773,6 +780,8 @@ export function translateDom(root = document.body) {
     }
   }
 }
+
+
 
 
 
