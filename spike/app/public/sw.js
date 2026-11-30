@@ -49,7 +49,9 @@
 // markup with the new script.
 // v49: public product page and bilingual sign-in introduction.
 // v50: hide the public sign-in screen after restoring an authenticated session.
-const CACHE = 'akademik-shell-v50';
+// v51: the sign-in box fields/labels and the product footer colour changed (index.html, styles.css); a cached v50 shell
+// would keep the old markup.
+const CACHE = 'akademik-shell-v51';
 const SHELL = [
   '/',
   '/styles.css',
