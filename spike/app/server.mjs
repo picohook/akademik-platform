@@ -24,6 +24,7 @@ import { createDownloadService, startDownloadMaintenance } from './download-tick
 import { watermarkDownload, inspectWatermarkable } from './social-watermark.mjs';
 import { createAiSelection } from './ai-selection.mjs';
 import { CEILINGS as AI_CEILINGS, createSettingsStore, validateSettings } from './ai-settings.mjs';
+import { createLocalDocsSettings, normalizeLocalDocsSetting } from './local-docs-settings.mjs';
 import {
   buildSnippet,
   catalogMatches,
@@ -88,6 +89,9 @@ const BUILD_SHA = process.env.BUILD_SHA || '';
 const BUILD_DATE = process.env.BUILD_DATE || '';
 const ASSET_VERSION = assetVersionToken(BUILD_SHA, APP_VERSION);
 const APP_ENV = process.env.APP_ENV || (process.env.NODE_ENV === 'production' ? 'production' : 'development');
+// Prototype-only local switch. Production default remains off until the stored platform
+// setting is enabled by an admin. Never enables local content in production by accident.
+const LOCAL_DOCS_PROTOTYPE = process.env.LOCAL_DOCUMENTS_PROTOTYPE === '1' && APP_ENV !== 'production';
 const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL || '';
 function integerEnv(name, fallback, min, max) {
   const value = Number(process.env[name]);
@@ -1475,6 +1479,12 @@ async function withPlainClient(fn) {
 }
 const libraryApi = createLibraryApi({ withDb: pool ? withTenant : null, listBooks, getBook, canAccessBook, demoProgress });
 const aiSettings = pool ? createSettingsStore({ withDb: withTenant, withPlain: withPlainClient }) : null;
+const localDocsSettings = pool ? createLocalDocsSettings({ withDb: withTenant, withPlain: withPlainClient }) : null;
+async function localDocumentsEnabled() {
+  if (LOCAL_DOCS_PROTOTYPE) return true;
+  if (!localDocsSettings) return false;
+  return (await localDocsSettings.get()).enabled === true;
+}
 const aiSelection = createAiSelection({ withDb: pool ? withTenant : null, settings: aiSettings });
 
 const downloadService = createDownloadService({
@@ -2320,7 +2330,7 @@ async function serveStatic(req, res, pathname) {
   const allowedFiles = new Set([
     '/book-variants.mjs', '/board-clip.mjs', '/book-links.mjs', '/library.mjs', '/library-model.mjs', '/library.css', '/library-designs.mjs', '/library-covers.mjs','/reader-appearance.mjs','/subject-groups.mjs','/library-designs.css', '/design-init.js',
     '/index.html', '/app.js', '/styles.css', '/i18n.mjs', '/citations.mjs', '/pdf-structure.mjs',
-    '/search.mjs', '/epub-engine.mjs', '/offline.mjs', '/downloads.mjs', '/ocr-layer.mjs', '/read-aloud.mjs', '/read-aloud-sources.mjs', '/sw.js', '/manifest.webmanifest',
+    '/search.mjs', '/epub-engine.mjs', '/offline.mjs', '/downloads.mjs', '/ocr-layer.mjs', '/read-aloud.mjs', '/read-aloud-sources.mjs', '/local-documents.mjs', '/sw.js', '/manifest.webmanifest',
     // Browsers request /favicon.ico on their own when a page declares no icon,
     // and Safari still prefers it over <link rel="icon">. It is the only file at
     // the root that is not a module, so it is listed explicitly.
@@ -2853,6 +2863,7 @@ async function handleRequest(req, res) {
         environment: APP_ENV,
         supportEmail: SUPPORT_EMAIL,
         aiSelection: await aiSelection.isEnabled(),
+        localDocumentsEnabled: await localDocumentsEnabled(),
         boardInbox: BOARD_INBOX_URL,
       });
       return;
@@ -3628,6 +3639,29 @@ async function handleRequest(req, res) {
       }
       if (pathname === '/api/admin/audit' && req.method === 'GET') {
         json(res, 200, await aiSettings.audit(50));
+        return;
+      }
+      json(res, 405, { error: 'method not allowed' });
+      return;
+    }
+    if (pathname === '/api/admin/local-documents') {
+      if (!localDocsSettings || auth.role !== 'admin' || auth.tenantId !== TENANT_ID) {
+        json(res, 403, { error: 'yetkiniz yok' });
+        return;
+      }
+      res.setHeader('cache-control', 'no-store');
+      if (req.method === 'GET') {
+        json(res, 200, { ...(await localDocsSettings.get()), prototype: LOCAL_DOCS_PROTOTYPE });
+        return;
+      }
+      if (req.method === 'PUT') {
+        const body = await readJson(req, 1000);
+        if (typeof body?.enabled !== 'boolean') {
+          json(res, 400, { error: 'invalid_field', field: 'enabled' });
+          return;
+        }
+        await localDocsSettings.save(auth.userId, normalizeLocalDocsSetting(body));
+        json(res, 200, { ok: true, ...normalizeLocalDocsSetting(body) });
         return;
       }
       json(res, 405, { error: 'method not allowed' });

@@ -13,6 +13,12 @@ import { formatCitation, normalizePdfPageLabels, pdfPageLabel, pdfPageDescriptio
 import { EpubEngine } from '/epub-engine.mjs';
 import { initializeLanguage, toggleLanguage, t, translateDom, getLang, libraryText } from '/i18n.mjs?v=23';
 import { fetchDownloadBlob, saveOfflineDownload } from '/downloads.mjs';
+import {
+  listLocalDocuments, saveLocalDocument, findLocalDocumentByHash, getLocalDocument,
+  relinkLocalDocument, deleteLocalDocument, listLocalDocumentNotes, saveLocalDocumentNote,
+  deleteLocalDocumentNote, saveLocalDocumentProgress, getLocalDocumentProgress,
+  exportLocalData, importLocalData, hashFile,
+} from '/local-documents.mjs';
 import { RATES, createBrowserSpeech, createReadAloud, voicesFor } from '/read-aloud.mjs';
 import { createEpubSource, createPdfSource } from '/read-aloud-sources.mjs';
 
@@ -148,6 +154,9 @@ const state = {
   offlineMode: false,
   offlineLibrary: false,
   offlineBlob: null,
+  localDocument: null,
+  localDocsEnabled: false,
+  localDocsManagingOnly: false,
   annotationSyncing: false,
   viewport: null,
   annotations: [],
@@ -502,6 +511,7 @@ function renderReaderVariants(book, loading = false) {
 }
 
 async function loadOfflineProgress(book) {
+  if (state.localDocument?.id) return getLocalDocumentProgress(state.localDocument.id, localOwnerId());
   let saved = localStorage.getItem(`offlineProgress:${offlineBookKey(book)}`);
   if (saved === null) {
     const legacy = await getOfflineBook(book.id);
@@ -1024,6 +1034,18 @@ async function loadAdmin() {
   }
   if (!response.ok) throw new Error('admin load failed');
   renderAdmin(await response.json());
+  const localDocs = await fetch('/api/admin/local-documents', { cache: 'no-store' });
+  if (localDocs.ok) {
+    const setting = await localDocs.json();
+    $('adminLocalDocsEnabled').checked = setting.enabled === true;
+    $('adminLocalDocsStatus').textContent = setting.enabled
+      ? t('Belgelerim açık; cihazdaki belgeler ve notlar yerel kalır.')
+      : t('Belgelerim kapalı. Kapatmak cihazdaki belge ve notları silmez.');
+  } else {
+    $('adminLocalDocsEnabled').checked = false;
+    $('adminLocalDocsEnabled').disabled = true;
+    $('adminLocalDocsStatus').textContent = t('Belgelerim ayarı okunamadı; güvenli varsayılan kapalı.');
+  }
   $('adminAiForm').hidden = false;
   adminReady = true;
   $('saveAdmin').disabled = adminSaving;
@@ -1069,6 +1091,18 @@ async function saveAdmin(event) {
       error.hidden = false;
       return;
     }
+    const localDocsToggle = $('adminLocalDocsEnabled');
+    if (!localDocsToggle.disabled) {
+      const localDocsResponse = await fetch('/api/admin/local-documents', {
+        method: 'PUT', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ enabled: localDocsToggle.checked }),
+      });
+      if (!localDocsResponse.ok) {
+        error.textContent = t('Belgelerim ayarı kaydedilemedi.');
+        error.hidden = false;
+        return;
+      }
+    }
     toast(t('Kaydedildi'));
     try {
       await loadAdmin();
@@ -1077,7 +1111,11 @@ async function saveAdmin(event) {
     }
     // the reader's own buttons follow the switch without a reload
     try {
-      state.aiSelection = (await (await fetch('/api/config', { cache: 'no-store' })).json()).aiSelection === true;
+      const config = await (await fetch('/api/config', { cache: 'no-store' })).json();
+      state.aiSelection = config.aiSelection === true;
+      state.localDocsEnabled = config.localDocumentsEnabled === true;
+      try { localStorage.setItem('localDocsEnabled', String(state.localDocsEnabled)); } catch { /* storage disabled */ }
+      applyRoleUi();
       updateCopyControls();
     } catch { /* the next page load picks it up */ }
   } catch {
@@ -1361,18 +1399,16 @@ async function copyCitation() {
 
 function updateCopyControls() {
   const blocked = state.book?.allow_copy === false;
+  const local = Boolean(state.localDocument);
   for (const button of [hlCopy, hlCopyCite]) {
     button.disabled = blocked;
     button.title = blocked ? t('Bu kitapta kopyalama kapalı') : t(button.dataset.hint || button.textContent.trim());
   }
-  // The AI buttons exist only when the server says the feature is on, and follow the
-  // same copy policy: a passage the reader may not copy is not sent anywhere either.
-  // Adding a passage to the research board follows the same copy policy as the AI buttons.
-  hlBoard.hidden = !state.boardInbox;
+  hlBoard.hidden = local || !state.boardInbox;
   hlBoard.disabled = blocked || state.boardBusy === true;
   hlBoard.title = blocked ? t('Bu kitapta kopyalama kapalı') : t("Araştırma Panosu'nun gelen kutusuna gönder");
   for (const button of [hlExplain, hlSummarize]) {
-    button.hidden = !state.aiSelection;
+    button.hidden = local || !state.aiSelection;
     button.disabled = blocked || state.aiBusy;
     button.title = blocked ? t('Bu kitapta kopyalama kapalı') : t(button.dataset.hint || button.textContent.trim());
   }
@@ -1397,7 +1433,7 @@ function closeAiPanel() {
 }
 
 async function askAi(mode) {
-  if (!state.book || !state.aiSelection || state.aiBusy) return;
+  if (!state.book || state.localDocument || !state.aiSelection || state.aiBusy) return;
   if (state.book.allow_copy === false) { toast('Bu kitapta kopyalama kapalı'); return; }
   const selected = state.epubMode ? state.epubSelection : state.pending;
   const text = String(selected?.text || '').trim();
@@ -1681,7 +1717,7 @@ if ('mediaSession' in navigator) {
 }
 
 async function sendSelectionToBoard() {
-  if (!state.boardInbox || !state.book || reader.hidden || hlBar.hidden || state.boardBusy) return;
+  if (state.localDocument || !state.boardInbox || !state.book || reader.hidden || hlBar.hidden || state.boardBusy) return;
   if (state.book.allow_copy === false) {
     toast(t('Bu kitapta kopyalama kapalı'));
     return;
@@ -1905,6 +1941,164 @@ async function submitUpload(event) {
 
 const PRODUCT_NAME = 'LibRead';
 
+// ---- Belgelerim: client-only local PDF/EPUB. No upload, catalogue or sync call. ----
+function localOwnerId() {
+  return state.user?.id || '';
+}
+
+function localDocsMessage(message) {
+  $('localDocsError').textContent = t(message);
+  $('localDocsError').hidden = false;
+}
+
+function localBook(row) {
+  return {
+    id: `local:${row.id}`, asset_id: `local:${row.id}`, title: row.title || row.filename || 'Belge',
+    format: row.format, language: 'tr', source: 'local', localDocumentId: row.id,
+    allow_copy: true, allow_download: false, allow_print: true,
+    publisher: null, publication_year: null, metadata: {},
+  };
+}
+
+async function refreshLocalDocs() {
+  const ownerId = localOwnerId();
+  const list = $('localDocsList');
+  list.replaceChildren();
+  if (!ownerId) return;
+  let rows = [];
+  try { rows = await listLocalDocuments(ownerId); }
+  catch (error) { localDocsMessage(error.message === 'LOCAL_STORAGE_FULL' ? 'Yerel depolama dolu.' : 'Yerel belgeler okunamadı.'); return; }
+  if (!rows.length) { list.textContent = t('Bu cihazda kayıtlı yerel belge yok.'); return; }
+  for (const row of rows) {
+    const item = document.createElement('div');
+    item.className = 'grant-row';
+    const label = document.createElement('span');
+    label.textContent = `${row.title} · ${String(row.format).toUpperCase()} · ${t(row.mode === 'session' ? 'Bu oturumda' : 'Bu cihazda')}${row.hasFile ? '' : ` · ${t('dosya yeniden bağlanmalı')}`}`;
+    const open = document.createElement('button');
+    open.className = 'mini-btn'; open.type = 'button'; open.textContent = t('Aç');
+    open.addEventListener('click', () => openLocalRow(row));
+    const relink = document.createElement('button');
+    relink.className = 'mini-btn'; relink.type = 'button'; relink.textContent = t('Yeniden bağla');
+    relink.addEventListener('click', () => {
+      if (!ensureLocalDocs()) return;
+      state.localRelinkId = row.id;
+      $('localDocsRelinkFile').click();
+    });
+    const remove = document.createElement('button');
+    remove.className = 'mini-btn'; remove.type = 'button'; remove.textContent = t('Kaydı kaldır');
+    remove.addEventListener('click', async () => {
+      if (!confirm(t('Yerel kayıt kaldırılsın mı? Kaynak dosyanız silinmez.'))) return;
+      await deleteLocalDocument(row.id, localOwnerId());
+      await refreshLocalDocs();
+    });
+    item.append(label, open, relink, remove);
+    list.appendChild(item);
+  }
+}
+
+function ensureLocalDocs() {
+  if (state.localDocsEnabled) return true;
+  localDocsMessage('Belgelerim şu anda platform yöneticisi tarafından kapalı.');
+  return false;
+}
+
+async function openLocalRow(row) {
+  if (!ensureLocalDocs()) return;
+  const ownerId = localOwnerId();
+  const full = await getLocalDocument(row.id, ownerId);
+  if (!full?.blob) {
+    localDocsMessage('Dosya bu cihazda bulunamadı; “Yeniden bağla” ile aynı dosyayı seçin.');
+    return;
+  }
+  $('localDocsModal').hidden = true;
+  const book = localBook(row);
+  if (book.format === 'epub') await openEpubBook(book, { offlineBlob: full.blob, localDocument: row });
+  else await openBook(book, { offlineBlob: full.blob, localDocument: row });
+}
+
+async function openLocalDocs(manageOnly = false) {
+  state.localDocsManagingOnly = manageOnly;
+  $('localDocsError').hidden = true;
+  const allowed = state.localDocsEnabled;
+  $('localDocsOpenArea').hidden = manageOnly || !allowed;
+  $('localDocsStatus').textContent = allowed
+    ? t('Belgeler bu cihazda kalır. Notlar tarayıcı verisiyle birlikte silinebilir; yedek alın.')
+    : t('Belgelerim kapalı. Kayıtlı belgelerinizi dışa aktarabilir veya kaldırabilirsiniz.');
+  await refreshLocalDocs();
+  openModal($('localDocsModal'), $('closeLocalDocs'));
+}
+
+async function openLocalPickedFile() {
+  if (!ensureLocalDocs()) return;
+  const file = $('localDocsFile').files?.[0];
+  if (!file) { localDocsMessage('Önce bir PDF veya EPUB seçin.'); return; }
+  try {
+    const ownerId = localOwnerId();
+    const hash = await hashFile(file);
+    const existing = await findLocalDocumentByHash(ownerId, hash);
+    if (existing) {
+      const stored = await getLocalDocument(existing.id, ownerId);
+      await openLocalRow({ ...existing, hasFile: Boolean(stored?.blob) });
+      return;
+    }
+    const row = await saveLocalDocument({ ownerId, file, mode: $('localDocsMode').value });
+    $('localDocsFile').value = '';
+    await openLocalRow(row);
+  } catch (error) {
+    console.error(error);
+    localDocsMessage(error.message === 'UNSUPPORTED_FORMAT' ? 'Yalnızca PDF veya EPUB açılabilir.'
+      : error.message === 'LOCAL_STORAGE_FULL' ? 'Yerel depolama dolu; belge kaydedilemedi.'
+        : 'Belge açılamadı.');
+  }
+}
+
+async function exportLocalBackup() {
+  try {
+    const payload = await exportLocalData(localOwnerId(), { includeFiles: $('localDocsIncludeFiles').checked });
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url; anchor.download = `libread-yerel-yedek-${new Date().toISOString().slice(0, 10)}.json`;
+    anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(t('Yerel yedek dışa aktarıldı.'));
+  } catch (error) { console.error(error); localDocsMessage('Yerel yedek oluşturulamadı.'); }
+}
+
+async function importLocalBackup(file) {
+  if (!file) return;
+  try {
+    const payload = JSON.parse(await file.text());
+    await importLocalData(localOwnerId(), payload);
+    await refreshLocalDocs();
+    toast(t('Yerel yedek geri yüklendi. Dosyalar pakette değilse yeniden bağlayın.'));
+  } catch (error) { console.error(error); localDocsMessage('Yedek geçersiz veya içe aktarılamadı.'); }
+}
+
+function bindLocalDocs() {
+  $('localDocsBtn').addEventListener('click', () => openLocalDocs(false));
+  $('localDataBtn').addEventListener('click', () => openLocalDocs(true));
+  $('closeLocalDocs').addEventListener('click', () => closeModal($('localDocsModal')));
+  $('localDocsClose').addEventListener('click', () => closeModal($('localDocsModal')));
+  $('localDocsOpen').addEventListener('click', openLocalPickedFile);
+  $('localDocsExport').addEventListener('click', exportLocalBackup);
+  $('localDocsImport').addEventListener('change', () => importLocalBackup($('localDocsImport').files?.[0]));
+  $('localDocsRelinkFile').addEventListener('change', async () => {
+    const file = $('localDocsRelinkFile').files?.[0];
+    if (!file || !state.localRelinkId) return;
+    try {
+      const existing = await getLocalDocument(state.localRelinkId, localOwnerId());
+      await relinkLocalDocument(state.localRelinkId, localOwnerId(), file);
+      await refreshLocalDocs();
+      await openLocalRow({ ...existing, hasFile: true });
+    } catch (error) {
+      console.error(error);
+      localDocsMessage(error.message === 'FILE_HASH_MISMATCH'
+        ? 'Seçilen dosya farklı; eski notlar uygulanmadı.' : 'Dosya yeniden bağlanamadı.');
+    } finally { $('localDocsRelinkFile').value = ''; }
+  });
+}
+
+
 function applyBrand(name, tagline) {
   const title = String(name || 'Akademik Platform').trim();
   const tag = String(tagline || '').trim();
@@ -1950,6 +2144,7 @@ function applyRoleUi() {
   $('openUpload').hidden = !canManage();
   $('grantsBtn').hidden = !canManageAccess();
   $('adminBtn').hidden = state.user?.role !== 'admin' || state.offlineLibrary;
+  $('localDocsBtn').hidden = !state.user || !state.localDocsEnabled || state.offlineLibrary;
 }
 
 function setAppInert(inert) {
@@ -4058,6 +4253,20 @@ function renderNotes() {
 
 async function saveProgress() {
   if (!state.book) return;
+  if (state.localDocument?.id) {
+    try {
+      const anchor = state.epubMode
+        ? (() => {
+          const progress = state.epubEngine?.getProgress();
+          return progress?.cfi ? { type: 'epub', cfi: progress.cfi, href: progress.href, percent: progress.percent } : null;
+        })()
+        : { type: 'pdf', page: state.page };
+      if (anchor) await saveLocalDocumentProgress(state.localDocument.id, localOwnerId(), anchor);
+    } catch (error) {
+      if (error?.message === 'LOCAL_STORAGE_FULL') toast(t('Yerel depolama dolu; konum kaydedilemedi.'));
+    }
+    return;
+  }
   if (state.offlineMode) {
     try {
       const anchor = state.epubMode
@@ -4142,6 +4351,8 @@ function labelEpubFrames() {
 async function openEpubBook(book, options = {}) {
   raReset();
   book = normalizeBookVariant(book);
+  const localDocument = options.localDocument || null;
+  state.localDocument = localDocument;
   const offlineBlob = options.offlineBlob || null;
   renderReaderVariants(book, true);
   state.offlineMode = Boolean(offlineBlob) || !navigator.onLine;
@@ -4196,7 +4407,11 @@ async function openEpubBook(book, options = {}) {
     await loadScript('/vendor/epubjs/jszip.min.js');
     await loadScript('/vendor/epubjs/epub.min.js');
     let progress = null;
-    if (offlineBlob) {
+    if (localDocument) {
+      const saved = await loadOfflineProgress(book).catch(() => null);
+      progress = saved ? { anchor: saved } : null;
+      state.annotations = await listLocalDocumentNotes(localDocument.id, localOwnerId()).catch(() => []);
+    } else if (offlineBlob) {
       try {
         const saved = await loadOfflineProgress(book);
         progress = saved ? { anchor: saved } : null;
@@ -4297,6 +4512,8 @@ async function openBook(book, options = {}) {
     await openEpubBook(book, options);
     return;
   }
+  const localDocument = options.localDocument || null;
+  state.localDocument = localDocument;
   const offlineBlob = options.offlineBlob || null;
   renderReaderVariants(book, true);
   state.offlineMode = Boolean(offlineBlob) || !navigator.onLine;
@@ -4385,7 +4602,11 @@ async function openBook(book, options = {}) {
 
   try {
     let progress = null;
-    if (offlineBlob) {
+    if (localDocument) {
+      const saved = await loadOfflineProgress(book).catch(() => null);
+      progress = saved ? { anchor: saved } : null;
+      state.annotations = await listLocalDocumentNotes(localDocument.id, localOwnerId()).catch(() => []);
+    } else if (offlineBlob) {
       try {
         const saved = await loadOfflineProgress(book);
         progress = saved ? { anchor: saved } : null;
@@ -4480,6 +4701,7 @@ async function closeReader() {
   }
   state.offlineMode = false;
   state.offlineBlob = null;
+  state.localDocument = null;
   state.activeBookmarkId = null;
   state.bookmarkJump = false;
   resetSearch();
@@ -4897,6 +5119,16 @@ async function loadAnnotationsFor(assetId, offline) {
 
 async function saveLocalReaderAnnotation({ assetId, anchor, color, selectedText, note = hlNote.value.trim() || null }) {
   if (!annotationOwnerId()) throw new Error('annotation owner required');
+  if (state.localDocument?.id) {
+    const annotation = await saveLocalDocumentNote({
+      ownerId: localOwnerId(), docId: state.localDocument.id, anchor, color, note, selectedText,
+    });
+    state.annotations.push(annotation);
+    if (color === 'bookmark' && state.epubMode) state.activeBookmarkId = annotation.id;
+    renderNotes();
+    toast(t(color === 'bookmark' ? 'Yer imi bu cihazda kaydedildi' : 'Vurgu bu cihazda kaydedildi'));
+    return annotation;
+  }
   const id = `offline-${crypto.randomUUID()}`;
   const now = new Date().toISOString();
   let annotation = {
@@ -4957,6 +5189,17 @@ async function saveHighlight() {
 async function deleteAnnotation(id, options = {}) {
   const annotation = state.annotations.find(item => item.id === id);
   if (!annotation) return false;
+  if (state.localDocument?.id) {
+    try {
+      await deleteLocalDocumentNote(id, localOwnerId());
+      if (state.activeBookmarkId === id) state.activeBookmarkId = null;
+      state.annotations = state.annotations.filter(item => item.id !== id);
+      if (state.epubMode) state.epubEngine?.removeAnnotation(id);
+      renderNotes(); if (!state.epubMode) renderHighlights();
+      if (!options.silent) toast(t('Yerel not kaldırıldı'));
+      return true;
+    } catch (error) { console.error(error); toast(t('Yerel not kaldırılamadı')); return false; }
+  }
   try {
     const ownerId = annotationOwnerId();
     const result = await removeLocalAnnotationWithOperation(annotation, ownerId);
@@ -5771,6 +6014,7 @@ window.addEventListener('resize', () => {
 
 window.__readerPerf = readerPerf;
 window.__readerStress = stressPages;
+bindLocalDocs();
 
 (async function init() {
   try {
@@ -5779,6 +6023,8 @@ window.__readerStress = stressPages;
       applyBrand(config.brandName, config.brandTagline);
       applyFooter(config);
       state.aiSelection = config.aiSelection === true;
+      state.localDocsEnabled = config.localDocumentsEnabled === true;
+      try { localStorage.setItem('localDocsEnabled', String(state.localDocsEnabled)); } catch { /* storage disabled */ }
       state.boardInbox = typeof config.boardInbox === 'string' ? config.boardInbox : null;
       mode.textContent = t(config.mode === 'db' ? 'DB modu' : 'Demo modu');
       mode.classList.toggle('db', config.mode === 'db');
@@ -5786,9 +6032,11 @@ window.__readerStress = stressPages;
       const health = await fetch('/api/health').then((response) => response.json());
       mode.textContent = t(health.mode === 'db' ? 'DB modu' : 'Demo modu');
       mode.classList.toggle('db', health.mode === 'db');
+      try { state.localDocsEnabled = localStorage.getItem('localDocsEnabled') === 'true'; } catch { state.localDocsEnabled = false; }
     }
   } catch {
     mode.textContent = t('bağlantı yok');
+    try { state.localDocsEnabled = localStorage.getItem('localDocsEnabled') === 'true'; } catch { state.localDocsEnabled = false; }
   }
   if (new URLSearchParams(window.location.search).get('perf') === '1') {
     perfPanel.hidden = false;
