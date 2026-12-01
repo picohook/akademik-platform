@@ -1,7 +1,7 @@
 # Project state — 2026-10-28
 
 Bu dosya yeni bir oturumda bağlam taşımak için kısa hafızadır. Uzun konuşma geçmişini tekrar okumayın.
-## Full-page admin and Belgelerim — 2026-12-01 (live v160)
+## Full-page admin and Belgelerim — 2026-12-01 (live v160; v161 local OCR fix)
 
 The admin dialogs and the local-documents dialog became two full-page areas with real
 addresses (/admin/*, /documents, /favorites, /notes, /history); the server answers
@@ -34,7 +34,7 @@ Native folder linking was checked by hand in headed Chrome (grant, reload, resta
 permission loss, re-grant); it is not a deterministic CI test, see
 docs/LOCAL-DOCUMENTS-PROTOTYPE.md. offline-bookmarks.browser.mjs fails with "native IndexedDB save timed out"
 on this machine on main as well. Negative controls: removing the activity role guard fails "reader activity
-403"; bypassing tenant_id fails "B cannot read A activity through an id". Merged as `49f3a4c` (tested candidate `e321f47`, identical tree) and deployed as **v160**; `localDocumentsEnabled:true`. Primary rollback is the stopped v159 container. See `docs/deployments/2026-12-01-v160-fullpage.md`. Authenticated live acceptance passed for admin pages, panel upload, form back/forward, catalogue PDF/EPUB TR→EN→TR, and isolated local folder notes/highlights after close/open and F5. One labelled test work (`TEST v160 kabul 1796144117787`) remains; no existing local documents or notes were touched. The live check found a pre-existing `/api/ocr/local:<uuid>` request on local PDFs (local UUID only); `fix/local-ocr-network` removes it and adds a no-content-API request test. The v160 image keeps the old call until the next release.
+403"; bypassing tenant_id fails "B cannot read A activity through an id". Merged as `49f3a4c` (tested candidate `e321f47`, identical tree) and deployed as **v160**; `localDocumentsEnabled:true`. Primary rollback is the stopped v159 container. See `docs/deployments/2026-12-01-v160-fullpage.md`. Authenticated live acceptance passed for admin pages, panel upload, form back/forward, catalogue PDF/EPUB TR→EN→TR, and isolated local folder notes/highlights after close/open and F5. One labelled test work (`TEST v160 kabul 1796144117787`) remains; no existing local documents or notes were touched. The live check found a pre-existing `/api/ocr/local:<uuid>` request on local PDFs (local UUID only); `fix/local-ocr-network` removes it and adds a no-content-API request test. The v160 image kept the old call; **v161** (`8f0bd2c`, image `libedge-oracle-v161:8f0bd2c-arm64`) is live and skips it. The v161 image deliberately excludes the later translation merges (#109/#111/#113); primary rollback is the stopped v160 container.
 
 ## Sürümler
 - **v136 canlı ve doğrulandı (2026-10-28 ~16:27 TRT):** Prod: **v136**, kaynak **96cc270** (`main`, PR #33), buildDate **2026-10-28**. İmaj `libedge-v136`, LABEL `96cc270`/`136`. Kanıt: `/api/config` → `136`/`96cc270`/`2026-10-28`; `/api/health` → `ok`/`db`; `curl /` → **`/app.js?v=96cc270`**; R2 **PASS**; container `libedge-v136 Up 15 seconds (healthy)`, db healthy. Build öncesi `sudo docker rmi libedge-v134`. **Migration yok** (001–020). Rollback: **`libedge-v135`** + **`.env.r2.bak-v135`**. `docs/deployments/2026-10-28-v136.md`.
@@ -232,6 +232,7 @@ Verified live: image `libedge-v134` (ID `00bf4340bca2`, LABEL `b6aa81a`/`134`), 
 **The book itself was still broken at the time of this deploy.** v134 only built the correct failure path; the reader could not download it yet. **Repaired on 2026-10-28** — see the versions block at the top and `docs/runbooks/epub-repair-2026-10-27.md` §11.
 
 **Open:** `download-tickets` and `/opds` bound to the env tenant; SSO; offline-launch EPUB never exercised. Both follow-ups found during this deploy were closed in v135. docs/deployments/2026-10-28-v134.md.
+
 
 
 
