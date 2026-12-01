@@ -161,6 +161,9 @@ const state = {
   localDocument: null,
   localDocsEnabled: false,
   localDocsManagingOnly: false,
+  translationEnabled: false,
+  translationSelection: null,
+  translationBusy: false,
   annotationSyncing: false,
   viewport: null,
   annotations: [],
@@ -290,6 +293,18 @@ const hlCopyCite = $('hlCopyCite');
 const hlBoard = $('hlBoard');
 const hlExplain = $('hlExplain');
 const hlSummarize = $('hlSummarize');
+const hlTranslate = $('hlTranslate');
+const translationModal = $('translationModal');
+const translationSource = $('translationSource');
+const translationSourceLang = $('translationSourceLang');
+const translationTargetLang = $('translationTargetLang');
+const translationContextWarning = $('translationContextWarning');
+const translationConsent = $('translationConsent');
+const translationConsentCheck = $('translationConsentCheck');
+const translationStatus = $('translationStatus');
+const translationResultWrap = $('translationResultWrap');
+const translationResult = $('translationResult');
+const translationSubmit = $('translationSubmit');
 const aiPanel = $('aiPanel');
 const aiPanelTitle = $('aiPanelTitle');
 const aiPanelText = $('aiPanelText');
@@ -957,6 +972,9 @@ function updateCopyControls() {
     button.disabled = blocked || state.aiBusy;
     button.title = blocked ? t('Bu kitapta kopyalama kapalı') : t(button.dataset.hint || button.textContent.trim());
   }
+  hlTranslate.hidden = !state.translationEnabled;
+  hlTranslate.disabled = state.translationBusy;
+  hlTranslate.title = t('Seçili metni çevir');
 }
 
 const AI_MESSAGES = {
@@ -1006,6 +1024,89 @@ async function askAi(mode) {
   } finally {
     state.aiBusy = false;
     updateCopyControls();
+  }
+}
+
+// ---- Translation of a selected passage -------------------------------------
+// The request is made only when the reader presses Çevir. The source text is
+// shown in the panel; a local document additionally requires an explicit
+// transfer consent. The document text, notes and reading position are untouched.
+const TRANSLATION_MESSAGES = {
+  translation_disabled: 'Çeviri şu anda kullanılamıyor.',
+  selection_too_long: 'Seçim çok uzun; daha kısa bir bölüm seçin.',
+  unsupported_language: 'Bu dil çifti desteklenmiyor.',
+  rate_limited: 'Çok hızlı istek gönderdiniz; biraz bekleyin.',
+  busy: 'Önceki çeviri sürüyor; bitmesini bekleyin.',
+  daily_user_limit: 'Bugünkü çeviri hakkınız doldu. Yarın tekrar deneyin.',
+  attempt_user_limit: 'Bugünkü çeviri deneme hakkınız doldu. Yarın tekrar deneyin.',
+  daily_budget_exhausted: 'Çeviri özelliği bugün için kullanım sınırına ulaştı.',
+  attempt_global_limit: 'Çeviri özelliği bugün için deneme sınırına ulaştı.',
+  provider_error: 'Çeviri servisi yanıt veremedi. Biraz sonra tekrar deneyin.',
+  provider_timeout: 'Çeviri servisi zamanında yanıt vermedi. Biraz sonra tekrar deneyin.',
+  provider_truncated: 'Çeviri yanıtı tamamlanmadı; yeniden deneyin.',
+  translation_unavailable: 'Çeviri şu anda kullanılamıyor.',
+  consent_required: 'Yerel belge için aktarım onayı gerekiyor.',
+};
+
+function documentSourceLang() {
+  const raw = String(state.book?.language || state.localDocument?.language || getLang() || 'tr').toLowerCase().split('-')[0];
+  return raw === 'en' ? 'en' : 'tr';
+}
+
+function openTranslationPanel() {
+  if (!state.translationEnabled) return;
+  const selected = state.epubMode ? state.epubSelection : state.pending;
+  const text = String(selected?.text || '').trim();
+  if (!text) { toast('Önce metin seçin'); return; }
+  state.translationSelection = { text };
+  const source = documentSourceLang();
+  translationSource.value = text;
+  translationSourceLang.value = source;
+  translationTargetLang.value = source === 'tr' ? 'en' : 'tr';
+  translationContextWarning.hidden = text.split(/\s+/).filter(Boolean).length !== 1;
+  const local = Boolean(state.localDocument);
+  translationConsent.hidden = !local;
+  translationConsentCheck.checked = false;
+  translationSubmit.disabled = local;
+  translationStatus.textContent = '';
+  translationResult.textContent = '';
+  translationResultWrap.hidden = true;
+  openModal(translationModal, translationSubmit);
+}
+
+async function submitTranslation() {
+  if (!state.translationSelection || state.translationBusy) return;
+  if (state.localDocument && !translationConsentCheck.checked) {
+    translationStatus.textContent = t(TRANSLATION_MESSAGES.consent_required);
+    return;
+  }
+  state.translationBusy = true;
+  translationSubmit.disabled = true;
+  translationStatus.textContent = t('Çeviri hazırlanıyor…');
+  translationResultWrap.hidden = true;
+  try {
+    const response = await fetch('/api/translation', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        text: state.translationSelection.text,
+        sourceLang: translationSourceLang.value,
+        targetLang: translationTargetLang.value,
+      }),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || typeof payload.translation !== 'string') {
+      translationStatus.textContent = t(TRANSLATION_MESSAGES[payload.error] || 'Çeviri yapılamadı.');
+      return;
+    }
+    translationStatus.textContent = '';
+    translationResult.textContent = payload.translation;
+    translationResultWrap.hidden = false;
+  } catch {
+    translationStatus.textContent = t(TRANSLATION_MESSAGES.provider_error);
+  } finally {
+    state.translationBusy = false;
+    translationSubmit.disabled = !translationConsent.hidden && !translationConsentCheck.checked;
   }
 }
 
@@ -5233,6 +5334,12 @@ hlCopyCite.addEventListener('click', () => copySelectedText(true));
 hlExplain.addEventListener('click', () => askAi('explain'));
 hlBoard.addEventListener('click', sendSelectionToBoard);
 hlSummarize.addEventListener('click', () => askAi('summarize'));
+hlTranslate.addEventListener('click', openTranslationPanel);
+$('translationClose').addEventListener('click', () => closeModal(translationModal));
+translationConsentCheck.addEventListener('change', () => {
+  translationSubmit.disabled = !translationConsentCheck.checked;
+});
+translationSubmit.addEventListener('click', submitTranslation);
 $('aiPanelClose').addEventListener('click', closeAiPanel);
 hlColors.addEventListener('click', (event) => {
   const button = event.target.closest('.hl-color');
@@ -5573,6 +5680,7 @@ function startShell() {
       try {
         const config = await (await fetch('/api/config', { cache: 'no-store' })).json();
         state.aiSelection = config.aiSelection === true;
+        state.translationEnabled = config.translationEnabled === true;
         state.localDocsEnabled = config.localDocumentsEnabled === true;
         try { localStorage.setItem('localDocsEnabled', String(state.localDocsEnabled)); } catch { /* storage disabled */ }
         applyRoleUi();
@@ -5599,6 +5707,7 @@ function startShell() {
       applyBrand(config.brandName, config.brandTagline);
       applyFooter(config);
       state.aiSelection = config.aiSelection === true;
+      state.translationEnabled = config.translationEnabled === true;
       state.localDocsEnabled = config.localDocumentsEnabled === true;
       try { localStorage.setItem('localDocsEnabled', String(state.localDocsEnabled)); } catch { /* storage disabled */ }
       state.boardInbox = typeof config.boardInbox === 'string' ? config.boardInbox : null;
@@ -5644,3 +5753,5 @@ function startShell() {
     showLogin('Sunucuya ulaşılamadı.');
   }
 })();
+
+

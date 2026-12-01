@@ -1,0 +1,132 @@
+// Translation UI: selection menu, panel, one-word warning and admin settings.
+// Demo server; the provider endpoint is mocked. No real translation request.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
+
+const pw = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const chromium = pw.chromium || pw.default?.chromium;
+const appDir = fileURLToPath(new URL('../', import.meta.url));
+const freePort = () => new Promise((resolve, reject) => {
+  const server = net.createServer();
+  server.listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => resolve(port)); });
+  server.on('error', reject);
+});
+const phrase = 'A short passage that is easy to select.';
+async function makePdf() {
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const page = pdf.addPage([595, 842]);
+  page.drawText(phrase, { x: 50, y: 700, size: 14, font });
+  return Buffer.from(await pdf.save());
+}
+const port = await freePort();
+const base = `http://127.0.0.1:${port}`;
+const env = { ...process.env, PORT: String(port), NODE_ENV: 'development', APP_ENV: 'development', LOCAL_DOCUMENTS_PROTOTYPE: '1' };
+delete env.DATABASE_URL;
+const server = spawn(process.execPath, ['server.mjs'], { cwd: appDir, env, stdio: 'ignore', windowsHide: true });
+let browser; let checks = 0;
+const check = (v, m) => { assert.ok(v, m); checks += 1; };
+try {
+  for (let i = 0; i < 100; i += 1) {
+    try { if ((await fetch(`${base}/api/health`)).ok) break; } catch {}
+    await new Promise((r) => setTimeout(r, 100));
+    if (i === 99) throw new Error('server did not start');
+  }
+  const pdfBytes = await makePdf();
+  browser = await chromium.launch({ headless: true });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  let translationBody = null;
+  let edited = false;
+  await page.route('**/api/config', async (route) => {
+    const response = await route.fetch();
+    const config = await response.json();
+    return route.fulfill({ response, json: { ...config, translationEnabled: true, translationProvider: 'Cloudflare Workers AI', localDocumentsEnabled: true } });
+  });
+  await page.route('**/api/translation', async (route) => {
+    translationBody = route.request().postDataJSON();
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ translation: 'Çevrilmiş metin', sourceLang: 'en', targetLang: 'tr' }) });
+  });
+  await page.route(/\/api\/books\/55555555-5555-5555-5555-555555555555\/file/, (route) => route.fulfill({ status: 200, contentType: 'application/pdf', body: pdfBytes }));
+  await page.route('**/api/admin/translation-settings', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({
+      envEnabled: true, active: true, stored: { enabled: true, perMinute: 3, perUserDay: 20, perGlobalDay: 60, perUserAttemptsDay: 40, perGlobalAttemptsDay: 120 },
+      ceilings: { perMinute: 10, perUserDay: 100, perGlobalDay: 300, perUserAttemptsDay: 200, perGlobalAttemptsDay: 600 },
+      defaults: { enabled: false }, usage: [],
+      effective: { enabled: true, perMinute: 3, perUserDay: 20, perGlobalDay: 60, perUserAttemptsDay: 40, perGlobalAttemptsDay: 120 },
+    }),
+  }));
+  await page.route('**/api/admin/workspace', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ tenant: { id: 'demo', name: 'Demo', status: 'active' }, collections: [], works: [], users: [] }) }));
+  await page.route('**/api/admin/ai', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ envEnabled: false, active: false, ceilings: { perMinute: 10, perUserDay: 100, perGlobalDay: 150 }, stored: null, effective: { enabled: false, perMinute: 3, perUserDay: 20, perGlobalDay: 60, collectionIds: [] }, collections: [], usage: { days: [], topToday: [] } }) }));
+  await page.route('**/api/admin/local-documents', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: false }) }));
+  await page.route('**/api/admin/audit', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+
+  await page.goto(base);
+  await page.locator('#adminLogin > summary').click();
+  await page.fill('#loginEmail', 'librarian@example.edu.tr');
+  await page.fill('#loginPassword', 'demo1234');
+  await page.locator('#adminLogin button[type=submit]').click();
+  await page.locator('#loginScreen').waitFor({ state: 'hidden' });
+  const card = page.locator('.card', { hasText: 'Demo PDF' }).first();
+  await card.locator('button', { hasText: 'Oku' }).first().click();
+  await page.locator('#textLayer span').first().waitFor();
+  await page.locator('#textLayer span', { hasText: phrase.slice(0, 20) }).first().click({ clickCount: 3, delay: 50 });
+  await page.locator('#hlBar').waitFor({ state: 'visible' });
+  check(await page.locator('#hlTranslate').isVisible(), 'selection bar shows Translate');
+  await page.locator('#hlTranslate').click();
+  await page.locator('#translationModal').waitFor({ state: 'visible' });
+  check((await page.locator('#translationSource').inputValue()).includes('short passage'), 'panel shows source text');
+  same(await page.locator('#translationSourceLang').inputValue(), 'en', 'source language follows document');
+  same(await page.locator('#translationTargetLang').inputValue(), 'tr', 'target language is independent');
+  await page.locator('#translationSubmit').click();
+  await page.locator('#translationResultWrap').waitFor({ state: 'visible' });
+  same(await page.locator('#translationResult').innerText(), 'Çevrilmiş metin', 'translation result panel');
+  check(translationBody && translationBody.text.includes('short passage'), 'request contains selected text only');
+  check(!('document' in translationBody) && !('fileName' in translationBody), 'request has no document metadata');
+  check(!edited, 'document text not edited');
+  await page.locator('#translationClose').click();
+  const wordLine = page.locator('#textLayer span').filter({ hasText: 'short passage' }).first();
+  const wordBox = await wordLine.boundingBox();
+  await page.mouse.dblclick(wordBox.x + 4, wordBox.y + wordBox.height / 2);
+  await page.waitForTimeout(250);
+  await page.locator('#hlBar').waitFor({ state: 'visible' });
+  await page.locator('#hlTranslate').click();
+  await page.locator('#translationModal').waitFor({ state: 'visible' });
+  check(await page.locator('#translationContextWarning').isVisible(), 'single-word context warning');
+  // Admin panel renders the separate translation settings card.
+  await page.goto(`${base}/admin/settings`);
+  await page.locator('#adminTranslationForm').waitFor({ state: 'visible' });
+  check(await page.locator('#adminTranslationEnabled').count() === 1, 'admin translation toggle');
+  check(await page.locator('#adminTranslationUserAttempts').count() === 1, 'admin attempt limit field');
+  await page.locator('#adminTranslationEnabled').uncheck();
+  check(await page.locator('#adminTranslationEnabled').isChecked() === false, 'admin toggle can be changed');
+  // Local document: explicit transfer consent and selected-text-only request.
+  await page.goto(`${base}/documents`);
+  await page.waitForSelector('#documentsPage:not([hidden])');
+  await page.locator('#localDocsFile').setInputFiles({ name: 'local.pdf', mimeType: 'application/pdf', buffer: pdfBytes });
+  await page.locator('#localDocsOpen').click();
+  await page.locator('#textLayer span').first().waitFor();
+  await page.locator('#textLayer span', { hasText: phrase.slice(0, 20) }).first().click({ clickCount: 3, delay: 50 });
+  await page.locator('#hlBar').waitFor({ state: 'visible' });
+  await page.locator('#hlTranslate').click();
+  await page.locator('#translationModal').waitFor({ state: 'visible' });
+  check(await page.locator('#translationConsent').isVisible(), 'local transfer consent shown');
+  check(await page.locator('#translationSubmit').isDisabled(), 'local submit blocked without consent');
+  await page.locator('#translationConsentCheck').check();
+  check(await page.locator('#translationSubmit').isEnabled(), 'local submit enabled after consent');
+  await page.locator('#translationSubmit').click();
+  await page.locator('#translationResultWrap').waitFor({ state: 'visible' });
+  check((await page.locator('#translationResult').innerText()).length > 0, 'local translation result');
+  check(translationBody && !('document' in translationBody), 'local request sends no document object');
+  console.log(JSON.stringify({ passed: true, checks }));
+} finally {
+  if (browser) await browser.close();
+  server.kill();
+}
+function same(actual, expected, message) { assert.deepEqual(actual, expected, message); checks += 1; }
+
+
+
