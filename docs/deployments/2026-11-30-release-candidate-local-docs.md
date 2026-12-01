@@ -200,9 +200,15 @@ Live local-document acceptance used safe sample PDF/EPUB files in the admin brow
 | EPUB advance and TR→EN→TR | PASS — title, text and position preserved |
 | Backup export with files | PASS |
 | Restore in separate browser profile | PASS — 4 checks; note count 2 |
-| Local document/note API requests | none |
+| Local document/note API requests | none for notes; a later v160 check found a pre-existing OCR lookup (see correction below) |
 | External HTTP(S) requests from local operations | none (only same-origin `blob:` URL observed) |
 
 The feature remains **enabled**. No existing user local records were cleared, and
 “Belgelerim” was not used to remove records. The preserved v157 rollback container
 remains untouched.
+
+> **Correction (2026-12-01):** the v160 live acceptance found four
+> `400 /api/ocr/local:<uuid>` requests when a local PDF was opened. Only the local UUID
+> left the device (no title, path, text or note). This was pre-existing v159 behaviour; the
+> local-OCR fix skips the OCR lookup for `local:` assets and adds a no-content-API request
+> test. The YouTube CSP finding is separate and the policy was not loosened.

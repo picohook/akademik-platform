@@ -26,7 +26,13 @@ page remains reachable for backup and removal.
   this page load only. Metadata is stored; the files are not. After a reload the folder is
   listed and "Klasörü yeniden seç" asks for it again.
 - Only read permission is requested. Nothing in this path uploads, edits or deletes a source
-  file, and no file name, path or content is sent to the server or a third party.
+  file, and no file name, path, document text or note is sent to the server or a third party.
+- Opening a local PDF/EPUB, closing/reopening it and reloading make no server content API
+  request. In particular there is no OCR lookup for a `local:` asset: the reader falls back to
+  the PDF text layer. The app shell still calls its session/config/catalog endpoints during a
+  page load, but those calls carry no local document id, title, path, content or note. A v160
+  live check found four `400 /api/ocr/local:<uuid>` requests on a local PDF open (the local
+  UUID only); this was pre-existing v159 behaviour and is removed by the local-OCR fix.
 - Folder contents are **not** copied into IndexedDB. A document record keeps the hash, notes
   and reading position; the bytes are read from the folder when the document is opened.
 - A folder file's identity is its owner, folder and relative path (with its hash): reopening
@@ -122,6 +128,9 @@ PLAYWRIGHT_MODULE=... CHROME_PATH=... node test/local-notes-reopen.browser.mjs
 # The repair rolls back if interrupted and is idempotent: no source row is deleted before
 # the note and position move commits
 PLAYWRIGHT_MODULE=... CHROME_PATH=... node test/local-notes-merge-safety.browser.mjs
+
+# Local PDF/EPUB open, close/open and F5: no content API call, no OCR call, no local id sent
+PLAYWRIGHT_MODULE=... CHROME_PATH=... node test/local-documents-network.browser.mjs
 ```
 
 ## Known limits
