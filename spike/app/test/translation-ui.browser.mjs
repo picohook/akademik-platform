@@ -94,6 +94,10 @@ try {
   await page.locator('#hlTranslate').click();
   await page.locator('#translationModal').waitFor({ state: 'visible' });
   check((await page.locator('#translationSource').inputValue()).includes('short passage'), 'panel shows source text');
+  check(await page.locator('#translationBetaNotice').isVisible(), 'Beta notice visible');
+  check((await page.locator('#translationBetaNotice').innerText()).includes('Beta'), 'Beta notice text');
+  const englishBeta = await page.evaluate(async () => (await import('/i18n.mjs')).translateString('Beta — çeviri hata içerebilir; önemli bilgileri kaynakla karşılaştırın.', 'en'));
+  check(englishBeta.includes('compare important information with the source'), 'EN Beta notice text');
   same(await page.locator('#translationSourceLang').inputValue(), 'en', 'source language follows document');
   same(await page.locator('#translationTargetLang').inputValue(), 'tr', 'target language is independent');
   await page.locator('#translationSubmit').click();
