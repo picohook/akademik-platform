@@ -99,10 +99,14 @@ async function setup() {
   }, 60_000);
   admin = new pg.Client({ connectionString: `postgres://translation_admin:${dbPassword}@127.0.0.1:${port}/translation_test` }); await admin.connect();
   await admin.query(await readFile(path.join(repoDir, 'db/schema.sql'), 'utf8'));
-  // Apply the existing tail of the migration chain, including 031, then 032.
+  // Apply the existing SQL tail used by this harness: login/settings/usage,
+  // favorites (031), then 032 on top. Migration 017 contains psql meta-commands
+  // and is not a normal SQL migration for the app role.
   for (const file of ['018-tenant-for-login.sql', '028-ai-usage.sql', '029-admin-settings.sql', '030-ai-usage-labels.sql', '031-book-favorites.sql', '032-translation-usage.sql']) {
     await admin.query(await readFile(path.join(repoDir, 'db/migrations', file), 'utf8'));
   }
+  const migrationFiles = ['018-tenant-for-login.sql', '028-ai-usage.sql', '029-admin-settings.sql', '030-ai-usage-labels.sql', '031-book-favorites.sql', '032-translation-usage.sql'];
+  check(migrationFiles.at(-1) === '032-translation-usage.sql', '032 is applied after 031');
   await admin.query(`alter role akademik_app password '${appPassword}'`);
   const salt = randomBytes(16).toString('hex');
   const hash = `scrypt$${salt}$${scryptSync(userPassword, salt, 64).toString('hex')}`;
@@ -265,4 +269,6 @@ finally {
   await docker('rm', '--force', container).catch(() => {});
   if (tempDir) await rm(tempDir, { recursive: true, force: true });
 }
+
+
 
