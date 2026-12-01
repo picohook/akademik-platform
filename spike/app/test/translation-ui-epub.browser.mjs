@@ -95,6 +95,7 @@ try {
   check(await page.locator('#translationConsent').isVisible(), 'local EPUB consent shown');
   const before = calls;
   check(await page.locator('#translationSubmit').isDisabled(), 'local EPUB submit disabled before consent');
+  check(calls === before, 'no EPUB request before consent');
   await page.locator('#translationConsentCheck').check();
   await page.locator('#translationSubmit').click();
   await page.locator('#translationResultWrap').waitFor({ state: 'visible' });
@@ -113,3 +114,4 @@ try {
   if (browser) await browser.close();
   server.kill();
 }
+

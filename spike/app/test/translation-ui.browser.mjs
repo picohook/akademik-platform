@@ -198,11 +198,14 @@ try {
   await page.locator('#hlTranslate').click();
   await page.locator('#translationModal').waitFor({ state: 'visible' });
   check(await page.locator('#translationConsent').isVisible(), 'local transfer consent shown');
+  const callsBeforeLocal = translationCalls;
   check(await page.locator('#translationSubmit').isDisabled(), 'local submit blocked without consent');
+  same(translationCalls, callsBeforeLocal, 'no request before local consent');
   await page.locator('#translationConsentCheck').check();
   check(await page.locator('#translationSubmit').isEnabled(), 'local submit enabled after consent');
   await page.locator('#translationSubmit').click();
   await page.locator('#translationResultWrap').waitFor({ state: 'visible' });
+  same(translationCalls, callsBeforeLocal + 1, 'local request sent after consent');
   check((await page.locator('#translationResult').innerText()).length > 0, 'local translation result');
   check(translationBody && !('document' in translationBody), 'local request sends no document object');
   console.log(JSON.stringify({ passed: true, checks }));
@@ -211,6 +214,7 @@ try {
   server.kill();
 }
 function same(actual, expected, message) { assert.deepEqual(actual, expected, message); checks += 1; }
+
 
 
 
