@@ -227,11 +227,13 @@ async function counts() {
 
 // The start route as a browser first sees it: a 302 to LibEdge carrying only the hash of the
 // state, and a `__Host-sso_state` cookie carrying the state itself.
-async function start() {
+async function start({ headers: extraHeaders = {} } = {}) {
   const response = await fetch(`http://127.0.0.1:${httpPort}/auth/libedge/start?ctx=institution`, {
     redirect: 'manual',
+    headers: extraHeaders,
   });
-  const location = new URL(response.headers.get('location'));
+  const locationHeader = response.headers.get('location');
+  const location = locationHeader ? new URL(locationHeader) : null;
   const cookie = response.headers.getSetCookie()
     .find((line) => line.startsWith('__Host-sso_state=')) ?? '';
   return {
@@ -247,13 +249,14 @@ async function start() {
 
 // The callback as the Worker's form posts it: `token` and nothing else. A test that added a
 // `nonce` field here would be hiding the very bug this file was written to catch.
-async function postCallback({ token, cookie }) {
+async function postCallback({ token, cookie, headers: extraHeaders = {} }) {
   const response = await fetch(`http://127.0.0.1:${httpPort}/auth/libedge/callback`, {
     method: 'POST',
     redirect: 'manual',
     headers: {
       'content-type': 'application/x-www-form-urlencoded',
       ...(cookie ? { cookie } : {}),
+      ...extraHeaders,
     },
     body: new URLSearchParams({ token }).toString(),
   });
@@ -570,6 +573,134 @@ async function transactionControls() {
     `the failed sign-in is audited, saw ${JSON.stringify(auditRows)}`);
 }
 
+// Campus NAT: many distinct readers share one public address. A successful browser login is
+// exactly two HTTP requests (start + callback), so the start budget must not turn a normal
+// campus into ten logins. The failure budget stays per-IP and must still stop a client that
+// sends a forged forwarding header.
+async function campusNatRateLimit() {
+  let requests = 0;
+  for (let i = 0; i < 12; i += 1) {
+    const started = await start();
+    requests += 1;
+    check(started.response.status === 302, `campus ${i + 1}: start ${started.response.status}`);
+    const grant = mint({ overrides: { sub: `lu_campus_${i}`, email: `campus${i}@example.edu.tr` } });
+    const token = signToken(signer, { alg: 'EdDSA', kid: vectorKeys.kid }, {
+      ...grant.claims,
+      nonce: createHash('sha256').update(started.state, 'utf8').digest('base64url'),
+    });
+    const result = await postCallback({ token, cookie: started.cookie });
+    requests += 1;
+    check(result.response.status === 303, `campus ${i + 1}: callback ${result.response.status}`);
+  }
+  check(requests === 24, `each successful login uses two HTTP requests, saw ${requests}`);
+
+  for (let i = 0; i < 20; i += 1) {
+    const failed = await postCallback({ token: mint().token });
+    check(failed.response.status === 403, `failure ${i + 1}: ${failed.response.status}`);
+  }
+  const spoofed = await postCallback({
+    token: mint().token,
+    headers: { 'x-forwarded-for': '203.0.113.77' },
+  });
+  check(spoofed.response.status === 429,
+    `a forged X-Forwarded-For must not bypass the same-IP failure budget, got ${spoofed.response.status}`);
+  check(Number(spoofed.response.headers.get('retry-after')) > 0,
+    'the SSO failure budget still sends Retry-After');
+}
+
+// The small-limit seam is test-only (NODE_ENV=test). It pins the counter contract without
+// making the production 120/20 limits wait for 121 requests, and it proves that a successful
+// callback does not spend the start budget.
+function ipHeaders(ip) { return { 'cf-connecting-ip': ip }; }
+
+async function fullLogin(ip, index) {
+  const started = await start({ headers: ipHeaders(ip) });
+  check(started.response.status === 302, `small start ${index}: ${started.response.status}`);
+  const grant = mint({ overrides: { sub: `lu_small_login_${index}`, email: `small${index}@example.edu.tr` } });
+  const token = signToken(signer, { alg: 'EdDSA', kid: vectorKeys.kid }, {
+    ...grant.claims,
+    nonce: createHash('sha256').update(started.state, 'utf8').digest('base64url'),
+  });
+  return postCallback({ token, cookie: started.cookie, headers: ipHeaders(ip) });
+}
+
+async function callbackSuccess(ip, index) {
+  const grant = mint({ overrides: { sub: `lu_small_cb_${index}`, email: `smallcb${index}@example.edu.tr` } });
+  return postCallback({
+    token: grant.token,
+    cookie: `__Host-sso_state=${grant.state}`,
+    headers: ipHeaders(ip),
+  });
+}
+
+async function smallLimitHttp() {
+  // N start accepted, N+1 rejected: start budget 3, no callbacks.
+  const ipStarts = '198.51.100.10';
+  for (let i = 0; i < 3; i += 1) {
+    const started = await start({ headers: ipHeaders(ipStarts) });
+    check(started.response.status === 302, `small start budget ${i + 1}: ${started.response.status}`);
+  }
+  const overStart = await start({ headers: ipHeaders(ipStarts) });
+  check(overStart.response.status === 429,
+    `small start budget N+1 must be 429, got ${overStart.response.status}`);
+
+  // A successful callback does not spend the start budget: 3 full logins fit in start=3;
+  // the 4th start is refused. Without the refund/split this would stop at the 2nd/3rd.
+  const ipSuccess = '198.51.100.11';
+  for (let i = 0; i < 3; i += 1) {
+    const result = await fullLogin(ipSuccess, i);
+    check(result.response.status === 303, `small full login ${i + 1}: ${result.response.status}`);
+  }
+  const overSuccess = await start({ headers: ipHeaders(ipSuccess) });
+  check(overSuccess.response.status === 429,
+    `after 3 successful logins the 4th start is 429, got ${overSuccess.response.status}`);
+
+  // Failure entries are not reset by successes. The first success refunds only its own
+  // reservation, leaving the first failure counted; the second failure reaches the limit, so
+  // the next success is refused before it can refund anything (and the following failure too).
+  const ipMixed = '198.51.100.12';
+  const firstFailure = await postCallback({ token: mint().token, headers: ipHeaders(ipMixed) });
+  check(firstFailure.response.status === 403, `mixed failure 1: ${firstFailure.response.status}`);
+  check((await callbackSuccess(ipMixed, 1)).response.status === 303, 'mixed success 1');
+  const secondFailure = await postCallback({ token: mint().token, headers: ipHeaders(ipMixed) });
+  check(secondFailure.response.status === 403, `mixed failure 2: ${secondFailure.response.status}`);
+  const blockedSuccess = await callbackSuccess(ipMixed, 2);
+  check(blockedSuccess.response.status === 429,
+    `a success must not reset/bypass the exhausted failure budget, got ${blockedSuccess.response.status}`);
+  const thirdFailure = await postCallback({ token: mint().token, headers: ipHeaders(ipMixed) });
+  check(thirdFailure.response.status === 429,
+    `the failure budget remains spent, got ${thirdFailure.response.status}`);
+
+  // A success with no prior failure must not make the counter negative: five callback-only
+  // successes leave it at zero, then exactly two failures fit and the third is 429.
+  const ipNoNegative = '198.51.100.13';
+  for (let i = 0; i < 5; i += 1) {
+    check((await callbackSuccess(ipNoNegative, i)).response.status === 303, `negative-control success ${i + 1}`);
+  }
+  for (let i = 0; i < 2; i += 1) {
+    check((await postCallback({ token: mint().token, headers: ipHeaders(ipNoNegative) })).response.status === 403,
+      `negative-control failure ${i + 1}`);
+  }
+  check((await postCallback({ token: mint().token, headers: ipHeaders(ipNoNegative) })).response.status === 429,
+    'a negative failure counter must not allow a third failure');
+
+  // Concurrent starts on one IP: exactly 3 accepted and one 429.
+  const ipConcurrent = '198.51.100.14';
+  const concurrentStarts = await Promise.all(Array.from({ length: 4 }, () => start({ headers: ipHeaders(ipConcurrent) })));
+  const startStatuses = concurrentStarts.map((item) => item.response.status).sort((a, b) => a - b);
+  check(JSON.stringify(startStatuses) === JSON.stringify([302, 302, 302, 429]),
+    `concurrent starts exceeded the limit: ${JSON.stringify(startStatuses)}`);
+
+  // Concurrent failures on one IP: exactly 2 failed callbacks and one 429.
+  const ipConcurrentFails = '198.51.100.15';
+  const concurrentFailures = await Promise.all(Array.from({ length: 3 }, () => postCallback({
+    token: mint().token, headers: ipHeaders(ipConcurrentFails),
+  })));
+  const failureStatuses = concurrentFailures.map((item) => item.response.status).sort((a, b) => a - b);
+  check(JSON.stringify(failureStatuses) === JSON.stringify([403, 403, 429]),
+    `concurrent failures exceeded the limit: ${JSON.stringify(failureStatuses)}`);
+}
+
 // ---------------------------------------------------------------------------
 // The run
 // ---------------------------------------------------------------------------
@@ -589,6 +720,19 @@ async function main() {
     await stateControls();
     await skewControls();
     await transactionControls();
+    // The limiter lives in process memory; restart once so the campus-NAT budget starts at
+    // zero after the failure-path controls above.
+    await stopServer(child);
+    child = await startServer(serverEnv());
+    await campusNatRateLimit();
+    await stopServer(child);
+    child = await startServer({
+      ...serverEnv(),
+      NODE_ENV: 'test',
+      SSO_START_LIMIT_MAX: '3',
+      SSO_FAILURE_LIMIT_MAX: '2',
+    });
+    await smallLimitHttp();
   } catch (error) {
     // The server's own output is the answer when a request dies mid-flight, so it is printed
     // with the failure rather than left in a pipe nobody reads.
