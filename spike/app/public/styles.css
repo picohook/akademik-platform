@@ -1022,6 +1022,7 @@ body.ra-open .ai-panel { bottom: 108px; }
 .translation-source{width:100%;box-sizing:border-box;resize:vertical;font:inherit}
 .translation-languages{display:flex;gap:16px;flex-wrap:wrap;margin:12px 0}
 .translation-languages select{margin-left:6px}
+.translation-lang-hint{color:#8a5a00;margin:6px 0;font-size:.92em}
 .translation-context,.translation-consent{border:1px solid #d9b44a;background:#fff8dc;padding:10px;border-radius:6px;margin:10px 0}
 .translation-status{min-height:1.3em;margin:8px 0}
 .translation-result-wrap{border:1px solid #cbd5d0;background:#f7faf8;padding:10px;border-radius:6px;margin:10px 0}

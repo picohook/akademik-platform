@@ -103,6 +103,25 @@ try {
   check(!('document' in translationBody) && !('fileName' in translationBody), 'request has no document metadata');
   check(!edited, 'document text not edited');
 
+  // Invalid/missing language pair: the button is disabled, the TR explanation is shown,
+  // and even a programmatic click on the button cannot make a network request.
+  const callsBeforeLanguageGuard = translationCalls;
+  await page.locator('#translationSourceLang').selectOption('');
+  check(await page.locator('#translationSubmit').isDisabled(), 'missing source language disables submit');
+  check(await page.locator('#translationLanguageHint').isVisible(), 'missing language TR explanation visible');
+  check((await page.locator('#translationLanguageHint').innerText()).includes('Kaynak ve hedef dili seçin'), 'missing language explanation text');
+  const englishHint = await page.evaluate(async () => (await import('/i18n.mjs')).translateString('Kaynak ve hedef dili seçin; aynı dil olamaz.', 'en'));
+  check(englishHint.includes('Choose source and target languages'), 'EN language explanation exists');
+  await page.evaluate(() => { const button = document.querySelector('#translationSubmit'); button.disabled = false; button.click(); });
+  await page.waitForTimeout(150);
+  same(translationCalls, callsBeforeLanguageGuard, 'missing language makes zero network request');
+  await page.locator('#translationSourceLang').selectOption('en');
+  await page.locator('#translationTargetLang').selectOption('en');
+  check(await page.locator('#translationSubmit').isDisabled(), 'same source/target disables submit');
+  check(await page.locator('#translationLanguageHint').isVisible(), 'same language TR explanation visible');
+  await page.locator('#translationTargetLang').selectOption('tr');
+  check(!(await page.locator('#translationSubmit').isDisabled()), 'valid TR/EN pair re-enables submit');
+
   // A result is text, never markup or an executed script.
   await page.locator('#translationClose').click();
   translationResponse = { status: 200, body: { translation: '<img src=x onerror="window.__translationXss=1">plain', sourceLang: 'en', targetLang: 'tr' } };

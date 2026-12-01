@@ -116,6 +116,8 @@ const DICT = {
   'Seçili metin': 'Selected text',
   'Kaynak dil': 'Source language',
   'Hedef dil': 'Target language',
+  'Dil seçin': 'Choose a language',
+  'Kaynak ve hedef dili seçin; aynı dil olamaz.': 'Choose source and target languages; they cannot be the same.',
   'Tek kelime seçildi; bağlam sınırlı olduğu için çeviri yanıltıcı olabilir.': 'A single word was selected; without context the translation may be misleading.',
   'Yerel belge:': 'Local document:',
   'seçili metin, çeviri için': 'the selected text will be sent for translation to',
