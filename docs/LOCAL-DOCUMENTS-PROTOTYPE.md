@@ -29,6 +29,12 @@ page remains reachable for backup and removal.
   file, and no file name, path or content is sent to the server or a third party.
 - Folder contents are **not** copied into IndexedDB. A document record keeps the hash, notes
   and reading position; the bytes are read from the folder when the document is opened.
+- A folder file's identity is its owner, folder and relative path (with its hash): reopening
+  the same file reuses the same document row, so its notes and position are found again. The
+  old build could create a second row on reopen; page load now merges rows with the same path
+  and hash into the oldest row, moving every note and the latest reading position first, and
+  only then deleting the duplicate. A changed file at the same path is a different hash and is
+  not merged, so old notes are not moved onto new bytes.
 
 ## Reading a file from a folder
 
@@ -105,6 +111,10 @@ PLAYWRIGHT_MODULE=... CHROME_PATH=... node test/integration-local-language.brows
 
 # Folder scan, tree and path handling without a browser
 node --test test/local-folders.test.mjs
+
+# Notes survive close/open, F5 and a re-open from the folder (PDF + EPUB), and an older
+# duplicate row is merged without losing notes or position
+PLAYWRIGHT_MODULE=... CHROME_PATH=... node test/local-notes-reopen.browser.mjs
 ```
 
 ## Known limits

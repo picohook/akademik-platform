@@ -5527,7 +5527,7 @@ function handleRoute(route) {
   adminPanel?.hide();
   if (route.name === 'documents') {
     notesPage?.hide();
-    documentsPage.show();
+    documentsPage.show({ docId: route.query.get('doc') });
     markNav('documents');
     return;
   }
@@ -5637,5 +5637,3 @@ function startShell() {
     showLogin('Sunucuya ulaşılamadı.');
   }
 })();
-
-

@@ -267,12 +267,23 @@ export async function importLocalData(ownerId, payload) {
 // A document that belongs to a linked folder. The bytes stay in the user's folder; this row
 // keeps identity (hash), notes and reading position only. No blob is written, so linking a
 // folder never copies its contents into browser storage.
+//
+// Identity is the folder path, not a fresh UUID: reopening the same file must reuse the row
+// the notes were saved against. A caller (or an older build) could still ask twice, so the
+// lookup below is the authority and the repair below merges duplicates that already exist.
 export async function registerFolderDocument({ ownerId, hash, format, title, filename, size, lastModified, folderId, relativePath, id = null }) {
   if (!ownerId) throw new Error('OWNER_REQUIRED');
   if (!['pdf', 'epub'].includes(format)) throw new Error('UNSUPPORTED_FORMAT');
-  const existing = id ? await read(DOCS, id) : null;
+  let targetId = id || null;
+  if (!targetId && folderId && relativePath) {
+    const candidates = await readByOwner(DOCS, ownerId);
+    const match = candidates.find((row) => row.folderId
+      && String(row.folderId) === String(folderId) && row.relativePath === relativePath);
+    if (match) targetId = match.id;
+  }
+  const existing = targetId ? await read(DOCS, targetId) : null;
   const row = {
-    id: id || crypto.randomUUID(), ownerId, hash, format,
+    id: targetId || crypto.randomUUID(), ownerId, hash, format,
     title: String(title || filename || 'Belge').trim(), filename: filename || '',
     size: Number(size) || 0, mode: 'folder', folderId, relativePath,
     lastModified: Number(lastModified) || 0,
@@ -280,6 +291,71 @@ export async function registerFolderDocument({ ownerId, hash, format, title, fil
   };
   await write(DOCS, row);
   return publicDocument(row);
+}
+
+// Older builds created a second document row when the page reopened a folder file without
+// refreshing its in-memory list, so notes ended up under an id the next open did not choose.
+// This repair merges rows with the same owner + folder + relative path and hash into the oldest
+// row and re-points every note and reading position first; nothing is deleted before that. It
+// runs on page load, so existing notes become visible again without an export/import. A changed
+// file at the same path has a different hash and is not merged, so old notes cannot move onto
+// new bytes.
+export async function mergeDuplicateFolderDocuments(ownerId) {
+  if (!ownerId) return 0;
+  const db = await openDb();
+  try {
+    const tx = db.transaction([DOCS, NOTES, PROGRESS, FOLDER_FILES], 'readwrite');
+    const docs = (await value(tx.objectStore(DOCS).index('ownerId').getAll(ownerId)))
+      .filter((row) => row.ownerId === ownerId && row.folderId && row.relativePath);
+    const groups = new Map();
+    for (const row of docs) {
+      const key = `${row.folderId}::${row.relativePath}::${row.hash || ''}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(row);
+    }
+    let merged = 0;
+    for (const group of groups.values()) {
+      if (group.length < 2) continue;
+      group.sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+      const canonical = group[0];
+      const duplicates = new Map(group.slice(1).map((row) => [row.id, row]));
+      const newest = group.reduce((best, row) => (Number(row.lastModified) > Number(best.lastModified) ? row : best), canonical);
+      tx.objectStore(DOCS).put({
+        ...canonical,
+        hash: newest.hash || canonical.hash,
+        size: Number(newest.size) || canonical.size,
+        lastModified: Number(newest.lastModified) || canonical.lastModified,
+      });
+      const notes = await value(tx.objectStore(NOTES).index('docId').getAll());
+      for (const note of notes) {
+        if (note.ownerId !== ownerId || !duplicates.has(note.docId)) continue;
+        tx.objectStore(NOTES).put({ ...note, docId: canonical.id });
+      }
+      const progress = await value(tx.objectStore(PROGRESS).getAll());
+      const kept = new Map();
+      for (const row of progress) {
+        if (row.ownerId !== ownerId || (row.docId !== canonical.id && !duplicates.has(row.docId))) continue;
+        const key = `${ownerId}:${canonical.id}`;
+        const previous = kept.get(key);
+        if (!previous || String(row.updatedAt || '') > String(previous.updatedAt || '')) {
+          kept.set(key, { ...row, key, docId: canonical.id });
+        }
+        if (row.key !== key) tx.objectStore(PROGRESS).delete(row.key);
+      }
+      for (const row of kept.values()) tx.objectStore(PROGRESS).put(row);
+      const files = await value(tx.objectStore(FOLDER_FILES).getAll());
+      for (const file of files) {
+        if (file.ownerId !== ownerId || String(file.folderId) !== String(canonical.folderId)) continue;
+        if (duplicates.has(file.docId) || file.relativePath === canonical.relativePath) {
+          tx.objectStore(FOLDER_FILES).put({ ...file, docId: canonical.id });
+        }
+      }
+      for (const id of duplicates.keys()) tx.objectStore(DOCS).delete(id);
+      merged += duplicates.size;
+    }
+    await done(tx);
+    return merged;
+  } finally { db.close(); }
 }
 
 // Re-point a record at a file the user picked again (moved or renamed file). Notes and

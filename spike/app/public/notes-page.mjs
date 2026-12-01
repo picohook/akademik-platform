@@ -7,7 +7,7 @@
 // anchor, the page and the highlight live.
 import { t, getLang } from '/i18n.mjs?v=23';
 import { el, formatWhen } from '/ui.mjs';
-import { listLocalDocuments, listLocalDocumentNotes } from '/local-documents.mjs';
+import { listLocalDocuments, listLocalDocumentNotes, mergeDuplicateFolderDocuments } from '/local-documents.mjs';
 
 export function createNotesPage({ navigate, openAsset, currentUser }) {
   const page = document.getElementById('notesPage');
@@ -22,6 +22,9 @@ export function createNotesPage({ navigate, openAsset, currentUser }) {
     state.loading = true;
     state.error = '';
     try {
+      // The same repair as Belgelerim: a duplicated folder row from an older open is merged
+      // before its notes are listed, so Notlarım shows the existing note under one document.
+      await mergeDuplicateFolderDocuments(ownerId()).catch(() => 0);
       const [notesResponse, booksResponse, docs] = await Promise.all([
         fetch('/api/annotations/v1?all=1', { cache: 'no-store' }).then((response) => (response.ok ? response.json() : [])).catch(() => []),
         fetch('/api/books', { cache: 'no-store' }).then((response) => (response.ok ? response.json() : [])).catch(() => []),
@@ -116,7 +119,7 @@ export function createNotesPage({ navigate, openAsset, currentUser }) {
       note.note ? el('p', { class: 'notes-text', text: note.note }) : (note.selected_text ? null : el('p', { class: 'notes-text', text: t('Vurgu') })),
       el('div', { class: 'notes-item-actions' },
         note.source === 'local'
-          ? el('button', { class: 'docs-btn', type: 'button', text: t('Belgelerim’de aç'), onclick: () => navigate('/documents') })
+          ? el('button', { class: 'docs-btn', type: 'button', text: t('Belgelerim’de aç'), onclick: () => navigate(`/documents?doc=${encodeURIComponent(note.docId)}`) })
           : el('button', { class: 'docs-btn', type: 'button', text: t('Kitabı aç'), onclick: () => openAsset?.(note.assetId) })))));
   }
 
@@ -144,5 +147,3 @@ export function createNotesPage({ navigate, openAsset, currentUser }) {
     reset: () => { state.loaded = false; state.notes = []; state.local = []; },
   };
 }
-
-

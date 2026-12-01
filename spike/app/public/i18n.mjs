@@ -828,6 +828,7 @@ const DICT = {
   "Bu yayın erişiminizde değil.": "This publication is not in your access.",
   "Bu alan için yönetici veya kütüphaneci yetkisi gerekir.": "This area requires administrator or librarian rights.",
   "Paneli gizle": "Hide panel",
+  "Belge bulunamadı; bağlantı kaldırılmış olabilir.": "Document not found; its link may have been removed.",
   "Eser ekle": "Add work",
   "Eser ekleme": "Add work",
   "Kitap": "Book",

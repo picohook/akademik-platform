@@ -13,6 +13,7 @@ import {
   listLocalDocuments, getLocalDocument, hashFile, registerFolderDocument,
   updateFolderDocumentLink, detachFolderDocument, detachFolderDocuments, getLocalDocumentProgress,
   deleteLocalDocument, saveLocalDocument, exportLocalData, importLocalData,
+  mergeDuplicateFolderDocuments,
 } from '/local-documents.mjs';
 import {
   listFolders, listFolderFiles, saveFolder, saveFolderScan, scanFolder, readFolderFile,
@@ -66,6 +67,9 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
     if (!state.ownerId) return;
     state.loading = true;
     try {
+      // Repair rows left by an older open that created a second document for the same file;
+      // notes are moved to the surviving row before the list is read.
+      await mergeDuplicateFolderDocuments(state.ownerId).catch(() => 0);
       const [docs, folders] = await Promise.all([listLocalDocuments(state.ownerId), listFolders(state.ownerId)]);
       state.docs = docs;
       state.folders = folders;
@@ -695,6 +699,32 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
     await openDocument(record, file);
   }
 
+  // Notlarım links here with the document id. It is the same document row the note was saved
+  // against, so the reader's local-note lookup finds the note and its position.
+  async function openDocById(docId) {
+    const id = String(docId || '');
+    if (!id) return;
+    let row = rows().find((item) => String(item.doc?.id) === id);
+    if (!row) {
+      const doc = state.docs.find((item) => String(item.id) === id);
+      if (!doc) {
+        state.error = t('Belge bulunamadı; bağlantı kaldırılmış olabilir.');
+        render();
+        return;
+      }
+      row = {
+        kind: doc.folderId ? 'folder' : 'detached', key: `d:${doc.id}`, doc,
+        folder: folderOf(doc.folderId) || null, title: doc.title,
+        relativePath: doc.relativePath || doc.filename || '', format: doc.format,
+        size: doc.size, lastModified: doc.lastModified, status: 'relink',
+      };
+    }
+    await openRow(row);
+    // Consume the one-shot link so closing the reader and returning to /documents does not
+    // reopen the document, while a reload of that address still shows the right page.
+    if (window.location.search.includes('doc=')) window.history.replaceState(window.history.state, '', '/documents');
+  }
+
   async function openRow(row) {
     if (!enabled()) return;
     state.error = '';
@@ -771,7 +801,7 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
     if (Number.isFinite(top) && top > 0) window.requestAnimationFrame(() => window.scrollTo({ top }));
   }
 
-  function show({ restore = false } = {}) {
+  async function show({ restore = false, docId = null } = {}) {
     if (!page) return;
     page.hidden = false;
     document.body.classList.add('documents-mode');
@@ -780,7 +810,8 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
     renderSidebar();
     // Re-reading IndexedDB is cheap and keeps the list honest after another tab changed it.
     // Disk is only read on an explicit refresh/scan, never just by opening the page.
-    load();
+    await load();
+    if (docId) await openDocById(docId);
     if (restore) restoreScroll();
   }
 
@@ -816,11 +847,3 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
 function stripExtension(name) {
   return String(name || '').replace(/\.(pdf|epub)$/i, '');
 }
-
-
-
-
-
-
-
-
