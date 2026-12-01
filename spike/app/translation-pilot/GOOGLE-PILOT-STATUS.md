@@ -5,36 +5,44 @@
 
 ## Yetki / kota kontrolü
 
-`gcloud auth login` sonrası salt-okunur kontrol:
+`gcloud auth login agursel@gmail.com` sonrası salt-okunur kontrol:
 
 ```text
-active account:  altan@libedge.com
+active account:  agursel@gmail.com
 project:         libedge-drive-integration (819576189288)
 token refresh:   OK
-service list:    PERMISSION_DENIED — serviceusage.services.list
-billing read:    PERMISSION_DENIED
+billing:         getBillingInfo OK — billingEnabled: true
+service:         translate.googleapis.com — state: DISABLED
+quota:           translate.googleapis.com/default — 3.000.000 chars/min proje
 ```
 
 Bu nedenle:
 
-- Cloud Translation API’nin etkin olup olmadığı **doğrulanamadı** (kapalı olduğu söylenemez).
-- Proje kotası/ücretsiz karakter hakkı **doğrulanamadı**.
-- Faturalandırma durumu **doğrulanamadı**.
-- **Hiç Google API çağrısı yapılmadı.**
-- Yeni ücretli hesap, faturalandırma veya kota artırımı **etkinleştirilmedi**.
-- Servis hesabı/anahtarı **oluşturulmadı**.
+- Faturalandırma **açık**; yeni faturalandırma gerekmiyor.
+- Cloud Translation API **kapalı** (`state: DISABLED`).
+- Proje kotası okunabildi: genel model **3.000.000 karakter/dakika/proje**, **3.000 istek/dakika/proje**, günlük limit `-1` (sınırsız). Bu pilot için yeterli; **kota artırımı gerekmiyor**.
+- API kapalı olduğu için **hiç çeviri çağrısı yapılmadı**.
+- Servis hesabı/anahtarı **oluşturulmadı**; yeni ücretli plan/faturalandırma/kota artırımı **yapılmadı**.
 
-## Tam olarak gereken erişim değişiklikleri
+## Tam olarak gereken değişiklik
 
-Proje `libedge-drive-integration` için `altan@libedge.com` (veya yetkili başka hesap):
+Tek zorunlu değişiklik:
 
-1. **Service Usage Viewer** (`roles/serviceusage.serviceUsageViewer`) — API’nin açık/kapalı durumunu ve servis kotasını okumak için. Gerekli izinler: `serviceusage.services.get`, `serviceusage.services.list`, `serviceusage.quotas.get`.
-2. **Billing Viewer** (`roles/billing.viewer`) — faturalandırmanın açık olup olmadığını salt-okunur görmek için.
-3. **Cloud Translation User** (`roles/cloudtranslate.user`) — `translate.googleapis.com` çağrıları için.
-4. API kapalıysa: yetkili bir yönetici **Cloud Translation API**’yi konsolda veya Service Usage Admin (`roles/serviceusage.serviceUsageAdmin`) ile açmalı. Bu işlem ayrıca onay gerektirir; ben açmayacağım.
-5. Faturalandırma kapalıysa ve ücretsiz kota yoksa: proje için faturalandırma **kullanıcı onayıyla** açılmalı. Mevcut aylık ücretsiz kota yeterliyse fatura beklenmez; önce teyit gerekir.
+> Proje yöneticisi `libedge-drive-integration` projesinde **Cloud Translation API**’yi (`translate.googleapis.com`) etkinleştirmeli.
 
-Yeni servis hesabı/anahtar oluşturmak gerekmez; kısa ömürlü OAuth access token yeterlidir.
+Bu işlem proje yöneticisi/owner tarafından konsolda veya yetkili Service Usage Admin ile yapılabilir. **Pilot hesabına Service Usage Admin verilmesi gerekmez.** API’yi ben açmayacağım.
+
+API açıldıktan sonra, yalnız gerekirse:
+
+- Çağrı `PERMISSION_DENIED` verirse hesaba **Cloud Translation User** (`roles/cloudtranslate.user`) verilmeli.
+- Çağrı `serviceusage.services.use` hatası verirse **Service Usage Consumer** (`roles/serviceusage.serviceUsageConsumer`) verilmeli.
+- Her iki durumda da yalnız eksik izin/rol eklenir; servis hesabı veya anahtar oluşturulmaz.
+
+## Pilot durumu
+
+- 48 örnek / 11.000 karakter sınırı kodda hazır; otomatik tekrar yok.
+- API kapalı olduğu için pilot **çalıştırılmadı**.
+- API açıldıktan sonra yalnız 48 çağrı yapılacak; yeni faturalandırma/kota artışı olmayacak.
 
 Pilot komutu (token komut satırına yazılmaz):
 
