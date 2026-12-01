@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes, randomUUID, scryptSync } from 'node:crypto';
 import { once } from 'node:events';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +47,32 @@ async function login(base, email) {
   assert.equal(r.status, 200, r.text);
   const csrf = r.cookies.find(c => c.startsWith('akademik_csrf='));
   return { cookie: r.cookies.join('; '), csrf: decodeURIComponent(csrf.slice('akademik_csrf='.length)) };
+}
+// Reused by every section: run a set of writes (or a query) with an audit trigger in place and
+// remove it afterwards, whether the block passed or threw. The trigger name is per call, so two
+// blocks can never collide, and the drop runs in `finally` - a failed assertion must not leave
+// the trigger behind for the sections that follow.
+const auditTriggers = new Set();
+function auditTriggerName(label) {
+  const name = `audit_events_fail_${label}_${randomUUID().slice(0, 8)}`;
+  auditTriggers.add(name);
+  return name;
+}
+async function withFailingAudit(label, run) {
+  const name = auditTriggerName(label);
+  await admin.query(`create or replace function ${name}() returns trigger language plpgsql as $$
+    begin
+      raise exception 'audit unavailable';
+    end $$`);
+  await admin.query(`create trigger ${name} before insert on audit_events
+    for each row execute function ${name}()`);
+  try {
+    return await run();
+  } finally {
+    await admin.query(`drop trigger if exists ${name} on audit_events`);
+    await admin.query(`drop function if exists ${name}()`);
+    auditTriggers.delete(name);
+  }
 }
 async function setup() {
   const parent = path.join(appDir, 'tmp'); await mkdir(parent, { recursive: true });
@@ -98,21 +124,14 @@ async function setup() {
       select $1, w.id, $2, 0 from works w where w.tenant_id = $2 and w.title like 'Bulk item %'`, [collections.full, A]);
   }
   await admin.query("insert into grants(tenant_id,subject_type,subject_id,scope_type,scope_id,source,status) values ($1,'user',$2,'collection',$3,'manual','active')", [A, users.readerA, collections.a]);
-  const stubFile = path.join(tempDir, 'collection-audit-failure.sql');
-  // The file has to exist before the server starts: an unreadable path is cached as "no
-  // stub" on the first audit write.
-  await writeFile(stubFile, '');
   const appPort = await freePort();
-  child = spawn(process.execPath, ['server.mjs'], { cwd: sandbox, env: { ...process.env, DATABASE_URL: `postgres://akademik_app:${appPassword}@127.0.0.1:${port}/admin_ws`, PORT: String(appPort), DEMO_TENANT_ID: A, SESSION_SECRET: randomBytes(32).toString('hex'), COLLECTION_AUDIT_FAIL_SQL_FILE: stubFile }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  child = spawn(process.execPath, ['server.mjs'], { cwd: sandbox, env: { ...process.env, DATABASE_URL: `postgres://akademik_app:${appPassword}@127.0.0.1:${port}/admin_ws`, PORT: String(appPort), DEMO_TENANT_ID: A, SESSION_SECRET: randomBytes(32).toString('hex') }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   let log = ''; for (const s of [child.stdout, child.stderr]) s.on('data', c => { log += c; });
   await eventually('app ready', async () => { assert.equal(child.exitCode, null, log); return (await fetch(`http://127.0.0.1:${appPort}/api/health`)).ok; }, 60_000);
-  // Warm the paths the 5xx test walks (session lookup, catalogue, collections) so the audit
-  // stub below fires on the audit insert rather than on whatever runs first.
-  for (const route of ['/api/me', '/api/books', '/api/admin/workspace']) await fetch(`http://127.0.0.1:${appPort}${route}`);
-  return { base: `http://127.0.0.1:${appPort}`, users, works, collections, stubFile, log: () => log };
+  return { base: `http://127.0.0.1:${appPort}`, users, works, collections, log: () => log };
 }
 async function main() {
-  const { base, users, works, collections, stubFile, log } = await setup();
+  const { base, users, works, collections, log } = await setup();
   const adminA = await login(base, 'admin-a@test');
   const librarianA = await login(base, 'librarian-a@test');
   const readerA = await login(base, 'reader-a@test');
@@ -236,46 +255,37 @@ async function main() {
   }
 
   if (section('failure', 'all')) {
-    // F1: the mutation and its audit row are one transaction. The stub SQL makes the audit
-    // insert fail from inside the transaction, so a mutation that survives it would be a
+    // F1: the mutation and its audit row are one transaction. The audit write is made to fail
+    // inside the database (a BEFORE INSERT trigger on audit_events that raises), so the server
+    // runs unmodified production code: a mutation that survived the failure would be a
     // mutation with no trail.
-    const auditFailure = 'insert into audit_events (action) values (null)';
-    const stubOn = (sql) => writeFile(stubFile, sql);
-    const stubOff = () => writeFile(stubFile, '');
     const auditRowsFor = async (action, objectId) => (await admin.query('select count(*)::int n from audit_events where action=$1 and object_id=$2', [action, objectId])).rows[0].n;
-    await stubOn(auditFailure);
-    const createFailed = await request(base, '/api/admin/collections', adminA, { method: 'POST', body: { title: 'Atomic Create' } });
+    const createFailed = await withFailingAudit('create', () => request(base, '/api/admin/collections', adminA, { method: 'POST', body: { title: 'Atomic Create' } }));
     same(createFailed.status, 500, 'a failed audit turns the create into a 500');
     same(createFailed.data, { error: 'internal error' }, 'the 500 body is the fixed message');
     same((await admin.query("select count(*)::int n from collections where title='Atomic Create'")).rows[0].n, 0, 'a failed audit rolled the created collection back');
-    await stubOff();
     const atomicCollection = await request(base, '/api/admin/collections', adminA, { method: 'POST', body: { title: 'Atomic Survivor' } });
     same(atomicCollection.status, 201, 'the same create succeeds once the audit can be written');
     same(await auditRowsFor('collection.create', atomicCollection.data.id), 1, 'the succeeded create has its audit row');
-    await stubOn(auditFailure);
-    const renameFailed = await request(base, `/api/admin/collections/${collections.a}`, adminA, { method: 'PATCH', body: { title: 'Rename Rolled Back' } });
+    const renameFailed = await withFailingAudit('rename', () => request(base, `/api/admin/collections/${collections.a}`, adminA, { method: 'PATCH', body: { title: 'Rename Rolled Back' } }));
     same(renameFailed.status, 500, 'a failed audit turns the rename into a 500');
     same((await admin.query('select title from collections where id=$1', [collections.a])).rows[0].title, 'A Collection', 'a failed audit rolled the rename back');
-    const addFailed = await request(base, `/api/admin/collections/${atomicCollection.data.id}/items`, adminA, { method: 'POST', body: { workId: works.privateA } });
+    const addFailed = await withFailingAudit('add', () => request(base, `/api/admin/collections/${atomicCollection.data.id}/items`, adminA, { method: 'POST', body: { workId: works.privateA } }));
     same(addFailed.status, 500, 'a failed audit turns the item add into a 500');
     same((await admin.query('select count(*)::int n from collection_items where collection_id=$1', [atomicCollection.data.id])).rows[0].n, 0, 'a failed audit rolled the item add back');
-    await stubOff();
     const addBack = await request(base, `/api/admin/collections/${atomicCollection.data.id}/items`, adminA, { method: 'POST', body: { workId: works.privateA } });
     same(addBack.status, 201, 'the item add succeeds once the audit can be written');
     same(await auditRowsFor('collection.item.add', atomicCollection.data.id), 1, 'the succeeded add has exactly one audit row');
-    await stubOn(auditFailure);
-    const removeFailed = await request(base, `/api/admin/collections/${atomicCollection.data.id}/items/${works.privateA}`, adminA, { method: 'DELETE' });
+    const removeFailed = await withFailingAudit('remove', () => request(base, `/api/admin/collections/${atomicCollection.data.id}/items/${works.privateA}`, adminA, { method: 'DELETE' }));
     same(removeFailed.status, 500, 'a failed audit turns the item remove into a 500');
     same((await admin.query('select count(*)::int n from collection_items where collection_id=$1', [atomicCollection.data.id])).rows[0].n, 1, 'a failed audit rolled the item remove back');
-    await stubOff();
+    same((await admin.query("select count(*)::int n from pg_trigger where tgname like 'audit_events_fail_%' and not tgisinternal")).rows[0].n, 0, 'the audit trigger is gone after the rollback blocks');
 
     // An unexpected failure must not hand the client the driver's message: the request carries
     // a string that would be recognisable if the body were the raw message, and the row counts
     // prove the failed request wrote nothing on any table.
     const beforeLeak = await totalRows();
-    await stubOn(auditFailure);
-    const leak = await request(base, '/api/admin/collections', adminA, { method: 'POST', body: { title: 'Leak Probe', description: 'test/global.pdf' } });
-    await stubOff();
+    const leak = await withFailingAudit('leak', () => request(base, '/api/admin/collections', adminA, { method: 'POST', body: { title: 'Leak Probe', description: 'test/global.pdf' } }));
     same(leak.status, 500, 'an unexpected failure is a 500');
     same(leak.data, { error: 'internal error' }, 'an unexpected failure has a fixed body');
     check(!/duplicate|constraint|audit_events|relation|select|insert|storage_key|test\/global/i.test(leak.text), `the 500 body leaked detail: ${leak.text}`);
@@ -363,7 +373,7 @@ async function main() {
   console.log(JSON.stringify({ passed: true, checks }, null, 2));
 }
 try { await main(); }
-finally { if (child) child.kill(); if (admin) await admin.end().catch(() => {}); await docker('stop', container).catch(() => {}); await docker('rm', '--force', container).catch(() => {}); if (tempDir) await rm(tempDir, { recursive: true, force: true }); }
+finally { if (child) child.kill(); if (admin) { for (const name of auditTriggers) { await admin.query(`drop trigger if exists ${name} on audit_events`).catch(() => {}); await admin.query(`drop function if exists ${name}()`).catch(() => {}); } await admin.end().catch(() => {}); } await docker('stop', container).catch(() => {}); await docker('rm', '--force', container).catch(() => {}); if (tempDir) await rm(tempDir, { recursive: true, force: true }); }
 
 
 

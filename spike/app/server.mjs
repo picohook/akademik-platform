@@ -12,7 +12,7 @@ import { handleBridgeRequest } from './libedge-bridge-api.mjs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
-import { createReadStream, createWriteStream, readFileSync } from 'node:fs';
+import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, open, readFile, readdir, rename, stat, unlink } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
@@ -1042,26 +1042,7 @@ function collectionSlug(title) {
   return base || `koleksiyon-${randomUUID().slice(0, 8)}`;
 }
 
-// Test seam: when COLLECTION_AUDIT_FAIL_SQL_FILE names a file, its contents replace the audit
-// insert, so an integration test can show that a mutation with no audit row is rolled back
-// rather than left behind. Nothing happens unless the variable is set, an empty (or
-// unreadable) file is not a failure, and the file is read on every call - a cached copy would
-// also cache the "not there yet" case of a test that writes the file after boot.
-function collectionAuditFailureSql() {
-  if (!process.env.COLLECTION_AUDIT_FAIL_SQL_FILE) return null;
-  try {
-    return readFileSync(process.env.COLLECTION_AUDIT_FAIL_SQL_FILE, 'utf8').trim() || null;
-  } catch {
-    return null;
-  }
-}
-
 async function auditCollection(client, auth, tenantId, collectionId, action, detail) {
-  const stub = collectionAuditFailureSql();
-  if (stub) {
-    await client.query(stub);
-    return;
-  }
   await client.query(
     `insert into audit_events (tenant_id, actor_id, action, object_type, object_id, payload)
      values ($1, $2, $3, 'collection', $4, $5::jsonb)`,
