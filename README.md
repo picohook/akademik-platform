@@ -2,7 +2,7 @@
 
 The reading and library engine behind **LibEdge E-Kütüphane**: multi-tenant catalog, PDF/EPUB reader, annotations, collections, access grants and institutional interop.
 
-> **Status:** live in production at **https://elibrary.libedge.com** (v131, deployed 2026-10-27).
+> **Status:** live in production at **https://elibrary.libedge.com** (v160, deployed 2026-12-01).
 > This is not a standalone SaaS. It runs as LibEdge's integrated reader; LibEdge's own account and institution management is the long-term identity source (see [Open work](#open-work-in-this-order)).
 
 ## Read this first
@@ -137,5 +137,6 @@ The `spike/` name is historical. `spike/app/` is the code running in production.
 **All rights reserved.** This repository is public for transparency and evaluation only; it is not open source. No license is granted to copy, modify, distribute or use the code or documents unless a separate written agreement says otherwise.
 
 External contributions are not accepted until a contribution policy and CLA are published.
+
 
 
