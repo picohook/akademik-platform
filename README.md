@@ -23,6 +23,7 @@ Do not deploy from memory or from an older README.
 - **Access:** tenants, groups and `grants` (all, publisher, subject, collection, title) with seat limits; copy, print and download policy; social DRM watermarking.
 - **Interop:** OPDS, OAI-PMH (`oai_dc`), a COUNTER-5-shaped SUSHI report, MARC export and a usage CSV ([`docs/INTEROP.md`](docs/INTEROP.md)).
 - **Offline and mobile:** installable PWA; book files are stored in IndexedDB.
+- **Workspace and admin:** a full-page admin panel (/admin) with an upload page, collection, file, user/group/grant and activity pages, and a full-page Belgelerim (/documents) that links folders on the reader's computer read-only. See [docs/ADMIN-PANEL.md](docs/ADMIN-PANEL.md) and [docs/LOCAL-DOCUMENTS-PROTOTYPE.md](docs/LOCAL-DOCUMENTS-PROTOTYPE.md).
 - **UI:** Turkish and English. Accessibility work targets WCAG 2.2 AA ([`docs/ACCESSIBILITY.md`](docs/ACCESSIBILITY.md), [`docs/ACR.md`](docs/ACR.md)).
 
 ## Actual stack
@@ -136,3 +137,5 @@ The `spike/` name is historical. `spike/app/` is the code running in production.
 **All rights reserved.** This repository is public for transparency and evaluation only; it is not open source. No license is granted to copy, modify, distribute or use the code or documents unless a separate written agreement says otherwise.
 
 External contributions are not accepted until a contribution policy and CLA are published.
+
+

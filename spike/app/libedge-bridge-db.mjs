@@ -18,7 +18,7 @@
 // libedge_accounts, the subscription sync row, and lookups by (kind, ref)).
 
 import { BridgeError, revisionDecision } from './libedge-bridge.mjs';
-import { diagnoseAccess } from './access-rules.mjs';
+import { diagnoseAccess } from './public/access-rules.mjs';
 
 const notFound = (code, detail) => new BridgeError(404, code, detail);
 const conflict = (code, detail) => new BridgeError(409, code, detail);
@@ -884,3 +884,4 @@ export async function readCatalogWork(pool, workId) {
     return catalogWorkRow(rows[0]);
   });
 }
+

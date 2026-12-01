@@ -1,4 +1,4 @@
-﻿# E-Kütüphane — yapılacaklar
+# E-Kütüphane — yapılacaklar
 
 Son güncelleme: 2026-11-30. Canlı: elibrary.libedge.com **v157**, mode `db`, tenant LibEdge `5799f2a5-…`. Trafik: **cloudflared tunnel → `127.0.0.1:3001`**, nginx kapalı.
 Önce `docs/HANDOFF-2026-10-27.md` ve `docs/DEPLOY.md` okunmalı. Bir madde bitince buradan silinir veya "tamamlandı" altına taşınır.
@@ -23,6 +23,13 @@ Son güncelleme: 2026-11-30. Canlı: elibrary.libedge.com **v157**, mode `db`, t
 - [ ] OA eser ekleme / koleksiyon yönetimini kolaylaştırmak.
 - [ ] Rollback dönemi sonunda (en erken 6 Kasım) kullanım dışı AWS kaynaklarının doğrulanarak temizlenmesi. Staging ve Research korunur.
 
+## Tamamlandı (2026-12-01) — tam sayfa yönetim paneli ve Belgelerim (draft PR)
+
+- **Admin:** iki yönetim penceresi (AI ayarları, koleksiyonlar/erişim) kaldırıldı; yerine kendi adresleri, sol menüsü ve geri/ileri desteği olan /admin alanı geldi. Genel bakış, eserler (Künye/Dosyalar/Koleksiyonlar/Erişim/İşlem geçmişi), koleksiyon ayrıntısı (eser ekle/çıkar + erişime etkisi), dosyalar/formatlar, kullanıcılar/gruplar/grant'ler, platform özellik ayarları, sistem/yedek ve kurum kapsamlı işlem geçmişi.
+- **Belgelerim:** tam sayfa; arama/sıralama/format filtresi, liste-kapak görünümü, kompakt "okumaya devam et", solda klasör ağacı, not yedekleme/geri yükleme. Klasör bağlama yalnız okuma izni ister; içerik IndexedDB'ye kopyalanmaz. Eksik/değişmiş dosyada notlar korunur ve eski notlar uygulanmaz; bağlantıyı kaldırma ile yerel notları silme ayrı işlemlerdir.
+- **Yeni okuma uçları:** GET /api/admin/activity (RLS + açık 	enant_id, work/collection filtresi) ve GET /api/annotations?all=1 (yalnız kendi notları). /api/admin/workspace artık kurum adı, gruplar ve kullanıcı-grup üyeliğini de döndürür.
+- **Kanıt:** birim 330/334 (4 hata main'de zaten var olan ariant-controls test donanımı hatası), security 68, tenant-access 49, social-drm 295, admin-workspace 79 (tarayıcı dahil), documents-page 39. Negatif kontrol: aktivite rol kontrolü kaldırılınca "reader activity 403", 	enant_id atlanınca "B cannot read A activity through an id" düşüyor.
+- **Sınır:** yalnızca taslak PR; merge/deploy yapılmadı, production verisine ve rollback container'larına dokunulmadı. Yükleme ("Kitap ekle") hâlâ kütüphane penceresinde; paylaşılan global katalog kaydı panelden düzenlenemez.
 ## Tamamlandı (2026-11-30) — Oracle backup/restore kanıtı
 
 - **Otomatik yedek kurulu ve çalışıyor.** `scripts/backup-oracle.sh`, `libread-backup.timer`, sunucu dışı R2 kopyası ve `last-success` kontrolü 2026-11-01'den beri etkin.

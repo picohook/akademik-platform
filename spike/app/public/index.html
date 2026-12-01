@@ -21,6 +21,7 @@
   <link rel="stylesheet" href="/styles.css?v=0-dev" />
   <link rel="stylesheet" href="/library.css?v=0-dev" />
   <link rel="stylesheet" href="/library-designs.css?v=0-dev" />
+  <link rel="stylesheet" href="/shell.css?v=0-dev" />
   <link rel="prefetch" href="/vendor/pdfjs/pdf.worker.mjs" as="script" />
 </head>
 <body>
@@ -65,10 +66,13 @@
     </div>
     <span class="lr-sidebar-label" data-lr="workspace">ÇALIŞMA ALANIM</span>
     <nav class="lr-nav" aria-label="Kütüphane">
-      <button class="lr-nav-item active" type="button" data-view="all" aria-current="page"><svg class="lr-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span data-lr="library">Kütüphane</span></button>
-      <button class="lr-nav-item" type="button" data-view="favorites"><svg class="lr-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg><span data-lr="favorites">Favoriler</span><span class="lr-nav-count" id="lrFavoriteCount" hidden></span></button>
-      <button class="lr-nav-item" type="button" data-view="history"><svg class="lr-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.6 7.4M3 5v6h6m3-4v5l3 2"/></svg><span data-lr="history">Okuma geçmişi</span></button>
+      <a class="lr-nav-item active" href="/" data-link data-view="all" aria-current="page"><svg class="lr-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span data-lr="library">Kütüphane</span></a>
+      <a class="lr-nav-item" href="/documents" data-link data-view="documents" id="localDocsBtn" hidden><svg class="lr-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Zm0 0v5h5"/><path d="M9 13h6M9 17h4"/></svg><span data-lr="documents">Belgelerim</span></a>
+      <a class="lr-nav-item" href="/favorites" data-link data-view="favorites"><svg class="lr-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg><span data-lr="favorites">Favoriler</span><span class="lr-nav-count" id="lrFavoriteCount" hidden></span></a>
+      <a class="lr-nav-item" href="/notes" data-link data-view="notes"><svg class="lr-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h9l5 5v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z"/><path d="M14 4v5h5M8 13h8M8 17h5"/></svg><span data-lr="notes">Notlarım</span></a>
+      <a class="lr-nav-item" href="/history" data-link data-view="history"><svg class="lr-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.6 7.4M3 5v6h6m3-4v5l3 2"/></svg><span data-lr="history">Okuma geçmişi</span></a>
     </nav>
+    <div id="lrFolderPanel" hidden></div>
     <div class="lr-sidebar-bottom">
       <div class="lr-note"><span class="lr-note-line"></span><p data-lr="note">Bir sayfa daha.<br>Bir fikir daha.</p><svg class="lr-note-book" viewBox="0 0 130 80" fill="none" aria-hidden="true"><path d="M12 18c18-5 36-3 53 8 17-11 35-13 53-8v48c-18-5-36-3-53 8-17-11-35-13-53-8V18ZM65 26v48M21 27c11-2 22 0 33 5m-33 6c11-2 22 0 33 5m22-11c11-5 22-7 33-5m-33 16c11-5 22-7 33-5" stroke="currentColor"/></svg></div>
       <button class="lr-help" id="lrHelp" type="button"><svg class="lr-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.7 9a2.5 2.5 0 0 1 4.9.5c0 2-2.6 2-2.6 4.5m0 3h.01"/></svg><span data-lr="help">Yardım ve kısayollar</span><kbd>?</kbd></button>
@@ -93,10 +97,7 @@
     <button class="ghost-btn lr-design-btn" id="lrDesignBtn" type="button" aria-haspopup="dialog" aria-controls="designDialog"><svg class="lr-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1.3-3.5 1.5 1.5 0 0 1 1-2.5H17a4 4 0 0 0 4-4 8 8 0 0 0-9-8Z"/><circle cx="7" cy="10" r=".8"/><circle cx="10" cy="6.5" r=".8"/><circle cx="15" cy="7" r=".8"/></svg><span data-lr="design">Tasarım</span></button>
     <button class="ghost-btn" data-lang-toggle type="button">EN</button>
     <button class="ghost-btn" id="offlineBtn" type="button">Çevrimdışı</button>
-    <button class="ghost-btn" id="localDocsBtn" type="button" hidden>Belgelerim</button>
-    <button class="ghost-btn" id="grantsBtn" type="button" hidden>Erişim</button>
-    <button class="ghost-btn" id="adminBtn" type="button" hidden>Yönetim</button>
-    <button class="ghost-btn" id="adminWorkspaceBtn" type="button" hidden>Koleksiyonlar</button>
+    <a class="ghost-btn" id="adminBtn" href="/admin" data-link hidden>Yönetim</a>
     <button class="ghost-btn" id="passwordBtn" type="button" hidden>Parola</button>
     <button class="ghost-btn" id="logoutBtn" type="button" hidden>Çıkış</button>
   </header>
@@ -132,6 +133,9 @@
       <div class="lr-catalogue-end"><span></span><p data-lr="end">Kütüphanedeki tüm kaynakları gördünüz.</p><span></span></div>
     </section>
   </main>
+
+  <main id="documentsPage" hidden aria-labelledby="documentsTitle"></main>
+  <main id="notesPage" hidden aria-labelledby="notesTitle"></main>
 
   <footer class="site-footer" id="siteFooter">
     <span>© <span id="footerYear"></span> <span id="footerBrand">LibEdge</span> · <span id="footerVersion"></span> · <span id="footerEnvironment"></span><span id="footerBuildDate"></span></span>
@@ -226,37 +230,6 @@
     </div>
   </div>
 
-  <div class="modal" id="localDocsModal" hidden>
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="localDocsHeading">
-      <div class="modal-head">
-        <strong id="localDocsHeading">Belgelerim — bu cihazda</strong>
-        <button class="icon-btn" id="closeLocalDocs" type="button" aria-label="Kapat">✕</button>
-      </div>
-      <p class="login-hint" id="localDocsStatus"></p>
-      <div id="localDocsOpenArea">
-        <label>Belge dosyası (PDF veya EPUB)<input id="localDocsFile" type="file" accept=".pdf,.epub,application/pdf,application/epub+zip" /></label>
-        <div class="form-row">
-          <label>Kayıt biçimi
-            <select id="localDocsMode">
-              <option value="session">Bu oturumda aç</option>
-              <option value="persist">Bu cihazda sakla</option>
-            </select>
-          </label>
-          <button class="primary" id="localDocsOpen" type="button">Cihazdan aç</button>
-        </div>
-      </div>
-      <div class="grant-list" id="localDocsList" role="region" aria-label="Yerel belgeler"></div>
-      <div class="form-row">
-        <button class="ghost-btn" id="localDocsExport" type="button">Yedek dışa aktar</button>
-        <label class="check-label"><input type="checkbox" id="localDocsIncludeFiles" /> Belge dosyalarını da pakete dahil et</label>
-      </div>
-      <label>Yedeği geri yükle<input id="localDocsImport" type="file" accept="application/json,.json" /></label>
-      <input id="localDocsRelinkFile" type="file" accept=".pdf,.epub,application/pdf,application/epub+zip" hidden />
-      <div class="login-error" id="localDocsError" hidden></div>
-      <div class="modal-actions"><button class="ghost-btn" id="localDocsClose" type="button">Kapat</button></div>
-    </div>
-  </div>
-
   <div class="modal" id="bookInfoModal" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="bookInfoHeading">
       <div class="modal-head">
@@ -337,136 +310,33 @@
     </div>
   </div>
 
-  <div class="modal" id="grantsModal" hidden>
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="grantsHeading">
-      <div class="modal-head">
-        <strong id="grantsHeading">Erişim grantleri</strong>
-        <button class="ghost-btn" type="button" data-open-messages aria-haspopup="dialog" aria-controls="messagesModal">Bildirimler</button>
-        <button class="icon-btn" id="closeGrants" type="button" aria-label="Kapat">✕</button>
+  <div id="adminShell" hidden>
+    <aside class="adm-sidebar" aria-label="Yönetim menüsü">
+      <a class="adm-brand" href="/admin" data-link aria-label="LibRead Yönetim">
+        <span class="adm-brand-mark" aria-hidden="true">L</span>
+        <span class="adm-brand-text">LibRead<small>YÖNETİM</small></span>
+      </a>
+      <div id="adminNav"></div>
+      <div class="adm-sidebar-foot">
+        <span id="adminTenant"></span>
+        <span id="adminRole"></span>
+        <a class="adm-back-link" href="/" data-link>← Okuyucuya dön</a>
       </div>
-      <div class="grant-list" id="grantsList" role="region" aria-label="Grant listesi" tabindex="0"></div>
-      <div class="login-hint" id="grantUsage"></div>
-      <form id="grantForm">
-        <div class="form-row">
-          <label>Kime
-            <select id="grantSubjectType">
-              <option value="tenant">Tüm kurum</option>
-              <option value="user">Tek kullanıcı</option>
-              <option value="group">Grup</option>
-            </select>
-          </label>
-          <label id="grantEmailLabel">Kullanıcı e-postası<input id="grantSubjectEmail" type="email" placeholder="reader@example.edu.tr" /></label>
-          <label id="grantGroupLabel" hidden>Grup<select id="grantSubjectGroup"></select></label>
+    </aside>
+    <div class="adm-main">
+      <header class="adm-topbar">
+        <nav class="adm-breadcrumb" id="adminBreadcrumb" aria-label="Konum"></nav>
+        <div class="adm-topbar-meta">
+          <button class="adm-lang" id="adminLangToggle" type="button" data-lang-toggle>EN</button>
+          <button class="adm-refresh" id="adminRefresh" type="button">
+            <svg class="adm-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg>
+            <span>Yenile</span>
+          </button>
         </div>
-        <div class="form-row">
-          <label>Kapsam
-            <select id="grantScopeType">
-              <option value="all">Tümü</option>
-              <option value="publisher">Yayıncı</option>
-              <option value="subject">Konu</option>
-              <option value="collection">Koleksiyon</option>
-              <option value="title">Başlık</option>
-            </select>
-          </label>
-          <label id="grantKeyLabel">Değer<input id="grantScopeKey" placeholder="Yayıncı / konu" /></label>
-          <label id="grantCollectionLabel" hidden>Koleksiyon<select id="grantCollection"></select></label>
-          <label id="grantTitleLabel" hidden>Başlık<select id="grantTitle"></select></label>
-        </div>
-        <div class="form-row">
-          <label>Koltuk limiti<input id="grantSeatLimit" type="number" min="1" max="9999" /></label>
-          <label>Kaynak
-            <select id="grantSource">
-              <option value="manual">Manuel</option>
-              <option value="subscription">Abonelik</option>
-              <option value="trial">Deneme</option>
-              <option value="purchase">Satın alma</option>
-            </select>
-          </label>
-        </div>
-        <div class="form-row">
-          <label>Yeni grup<input id="grantGroupName" placeholder="Örn. Tıp Fakültesi" /></label>
-          <button class="ghost-btn" id="createGroupBtn" type="button">Grup oluştur</button>
-        </div>
-        <div class="form-row">
-          <label>Gruba e-posta<input id="grantGroupEmail" type="email" placeholder="reader@example.edu.tr" /></label>
-          <button class="ghost-btn" id="addGroupMemberBtn" type="button">Üye ekle</button>
-          <button class="ghost-btn" id="removeGroupMemberBtn" type="button">Üye çıkar</button>
-        </div>
-        <div class="login-error" id="grantError" hidden></div>
-        <div class="modal-actions">
-          <button class="ghost-btn" id="cancelGrant" type="button">Vazgeç</button>
-          <button class="primary" type="submit">Grant ekle</button>
-        </div>
-      </form>
-      <p class="login-hint">Son grant işlemleri</p>
-      <div class="grant-list" id="grantAudit" role="region" aria-label="Grant geçmişi" tabindex="0"></div>
+      </header>
+      <div class="adm-content" id="adminContent" role="main"></div>
     </div>
   </div>
-
-  <div class="modal" id="adminModal" hidden>
-    <div class="modal-card admin-card" role="dialog" aria-modal="true" aria-labelledby="adminHeading">
-      <div class="modal-head">
-        <strong id="adminHeading">Yönetim · Yapay zekâ</strong>
-        <button class="icon-btn" id="closeAdmin" type="button" aria-label="Kapat">✕</button>
-      </div>
-      <div class="login-hint" id="adminStatus" role="status"></div>
-      <form id="adminAiForm">
-        <label class="check-label"><input type="checkbox" id="adminAiEnabled" /> <span>Açıklama ve özet özelliği açık</span></label>
-        <div class="form-row admin-limits">
-          <label><span id="adminPerMinuteLabel">Kullanıcı / dakika</span><input id="adminPerMinute" type="number" min="1" step="1" required /></label>
-          <label><span id="adminPerUserDayLabel">Kullanıcı / gün</span><input id="adminPerUserDay" type="number" min="1" step="1" required /></label>
-          <label><span id="adminPerGlobalDayLabel">Toplam / gün</span><input id="adminPerGlobalDay" type="number" min="1" step="1" required /></label>
-        </div>
-        <fieldset class="admin-collections">
-          <legend>İzinli koleksiyonlar</legend>
-          <div id="adminCollections"></div>
-        </fieldset>
-        <label class="check-label"><input type="checkbox" id="adminLocalDocsEnabled" /> <span>Belgelerim (yerel belgeler) açık</span></label>
-        <p class="login-hint" id="adminLocalDocsStatus">Varsayılan kapalı. Kapatmak cihazdaki belge ve notları silmez.</p>
-        <p class="login-hint" id="adminSecretNote">Hesap numarası, erişim anahtarı ve model adı sunucuda tutulur; burada gösterilmez ve değiştirilemez.</p>
-        <div class="login-error" id="adminError" hidden></div>
-        <div class="modal-actions">
-          <button class="ghost-btn" id="cancelAdmin" type="button">Kapat</button>
-          <button class="primary" id="saveAdmin" type="submit">Kaydet</button>
-        </div>
-      </form>
-      <p class="login-hint">Bugünkü kullanım</p>
-      <progress id="adminUsageBar" max="1" value="0" aria-label="Günlük toplam kullanım"></progress>
-      <div class="grant-list" id="adminUsage" role="region" aria-label="Son 30 gün kullanım" tabindex="0"></div>
-      <p class="login-hint">Bugün en çok kullananlar</p>
-      <div class="grant-list" id="adminTop" role="region" aria-label="Bugün en çok kullananlar" tabindex="0"></div>
-      <p class="login-hint">Son değişiklikler</p>
-      <div class="grant-list" id="adminAudit" role="region" aria-label="Ayar değişiklik geçmişi" tabindex="0"></div>
-    </div>
-  </div>
-
-  <div class="modal" id="adminWorkspaceModal" hidden>
-    <div class="modal-card admin-workspace-card" role="dialog" aria-modal="true" aria-labelledby="adminWorkspaceHeading">
-      <div class="modal-head">
-        <strong id="adminWorkspaceHeading">Yönetim · Koleksiyonlar ve erişim</strong>
-        <button class="icon-btn" id="closeAdminWorkspace" type="button" aria-label="Kapat">✕</button>
-      </div>
-      <div class="admin-workspace-tabs" role="tablist" aria-label="Yönetim bölümleri">
-        <button class="ghost-btn active" type="button" data-aw-tab="collections" role="tab" aria-selected="true" aria-controls="awCollections">Koleksiyonlar</button>
-        <button class="ghost-btn" type="button" data-aw-tab="works" role="tab" aria-selected="false" aria-controls="awWorks">Eserler ve formatlar</button>
-        <button class="ghost-btn" type="button" data-aw-tab="access" role="tab" aria-selected="false" aria-controls="awAccess">Erişim teşhisi</button>
-      </div>
-      <div class="login-hint" id="awStatus" role="status"></div>
-      <div class="form-row"><button class="ghost-btn" id="awRefresh" type="button">Yenile</button></div>
-      <section id="awCollections" role="tabpanel"></section>
-      <section id="awWorks" role="tabpanel" hidden></section>
-      <section id="awAccess" role="tabpanel" hidden>
-        <div class="form-row">
-          <label>Kullanıcı<select id="awUser"></select></label>
-          <label>Eser<select id="awWork"></select></label>
-          <button class="primary" id="awDiagnose" type="button">Teşhis et</button>
-        </div>
-        <div id="awDiagnosis" class="admin-diagnosis"></div>
-      </section>
-      <div class="modal-actions"><button class="ghost-btn" id="adminWorkspaceClose" type="button">Kapat</button></div>
-    </div>
-  </div>
-
   <div class="modal" id="offlineModal" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="offlineHeading">
       <div class="modal-head">
@@ -479,6 +349,9 @@
     </div>
   </div>
 
+  <button class="reader-panel-toggle" id="readerPanelToggle" type="button" aria-controls="lrSidebar" aria-expanded="true">
+    <span aria-hidden="true">☰</span><span id="readerPanelToggleText">Paneli gizle</span>
+  </button>
   <div class="reader" id="reader" role="dialog" aria-modal="true" aria-label="Okuyucu" hidden>
     <div id="readerStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
     <div class="reader-top">

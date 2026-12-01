@@ -1,6 +1,41 @@
 # Project state — 2026-10-28
 
 Bu dosya yeni bir oturumda bağlam taşımak için kısa hafızadır. Uzun konuşma geçmişini tekrar okumayın.
+## Full-page admin and Belgelerim — 2026-12-01 (draft PR, not deployed)
+
+The admin dialogs and the local-documents dialog became two full-page areas with real
+addresses (/admin/*, /documents, /favorites, /notes, /history); the server answers
+those paths with index.html, and public/router.mjs owns the address bar. The admin panel
+has overview, works (five tabs), collections (with the access effect on the same screen),
+files/formats, users/groups/grants, platform feature settings, system/backup and a
+tenant-scoped activity feed. Two read-only helpers were added: GET /api/admin/activity
+(RLS + explicit tenant_id) and GET /api/annotations?all=1 (the reader's own notes for
+Notlarım). GET /api/admin/workspace now also carries the tenant name, groups and each
+user's group membership.
+
+Belgelerim lists single files and files from linked folders. Folder linking uses the File
+System Access API (handle in IndexedDB, permission checked on every visit and requested only if it has lapsed) with a
+webkitdirectory fallback; no folder content is copied into IndexedDB and the source is
+read-only. Missing and changed files keep their notes and never open with stale notes;
+"remove the link" and "delete local notes" are separate actions.
+
+Works are uploaded from the panel (/admin/works/new): the existing multipart /api/upload route
+now also takes contentType (monograph/article/thesis) and stores it in works.content_type; the
+page shows real upload progress, explains duplicate/format/size/network errors, retries with the
+chosen file still in place, then opens the new work's detail. Forms with unsaved edits ask before
+an internal navigation or a reload, the activity pages state their 100/50-row limits, and an
+expired session shows a sign-in state instead of a data error.
+
+Evidence so far: unit suite 330/334 (the same 4 variant-controls harness failures also fail
+on main in this environment), security 68 checks, tenant-access 49, social DRM 295, admin
+workspace integration 84 (incl. browser), 16 for the panel upload, 21 for addresses/expiry/
+unsaved forms, 39 for the documents page, and the corporate offline integration suite 8/8.
+Native folder linking was checked by hand in headed Chrome (grant, reload, restart, cancel,
+permission loss, re-grant); it is not a deterministic CI test, see
+docs/LOCAL-DOCUMENTS-PROTOTYPE.md. offline-bookmarks.browser.mjs fails with "native IndexedDB save timed out"
+on this machine on main as well. Negative controls: removing the activity role guard fails "reader activity
+403"; bypassing 	enant_id fails "B cannot read A activity through an id". Not deployed;
+no production data or rollback container was touched.
 
 ## Sürümler
 - **v136 canlı ve doğrulandı (2026-10-28 ~16:27 TRT):** Prod: **v136**, kaynak **96cc270** (`main`, PR #33), buildDate **2026-10-28**. İmaj `libedge-v136`, LABEL `96cc270`/`136`. Kanıt: `/api/config` → `136`/`96cc270`/`2026-10-28`; `/api/health` → `ok`/`db`; `curl /` → **`/app.js?v=96cc270`**; R2 **PASS**; container `libedge-v136 Up 15 seconds (healthy)`, db healthy. Build öncesi `sudo docker rmi libedge-v134`. **Migration yok** (001–020). Rollback: **`libedge-v135`** + **`.env.r2.bak-v135`**. `docs/deployments/2026-10-28-v136.md`.
@@ -198,3 +233,7 @@ Verified live: image `libedge-v134` (ID `00bf4340bca2`, LABEL `b6aa81a`/`134`), 
 **The book itself was still broken at the time of this deploy.** v134 only built the correct failure path; the reader could not download it yet. **Repaired on 2026-10-28** — see the versions block at the top and `docs/runbooks/epub-repair-2026-10-27.md` §11.
 
 **Open:** `download-tickets` and `/opds` bound to the env tenant; SSO; offline-launch EPUB never exercised. Both follow-ups found during this deploy were closed in v135. docs/deployments/2026-10-28-v134.md.
+
+
+
+

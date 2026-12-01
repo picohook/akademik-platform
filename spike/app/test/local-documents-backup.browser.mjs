@@ -32,7 +32,7 @@ async function login(page) {
   await page.waitForFunction(() => document.querySelector('#loginScreen')?.hidden === true, { timeout: 30000 });
   await page.waitForTimeout(600);
 }
-async function panel(page) { if (await page.locator('#localDocsModal').isVisible()) return; await page.locator('#localDocsBtn').click(); await page.waitForSelector('#localDocsModal:not([hidden])'); }
+async function panel(page) { if (await page.locator('#documentsPage').isVisible()) return; await page.goto(base + '/documents', { waitUntil: 'domcontentloaded' }); await page.waitForSelector('#documentsPage:not([hidden])'); }
 async function wipe(page) {
   await page.evaluate(async () => { await new Promise((resolve, reject) => { const request = indexedDB.deleteDatabase('libread-local-documents'); request.onsuccess = resolve; request.onerror = () => reject(request.error); }); });
   await page.reload({ waitUntil: 'domcontentloaded' });
@@ -40,6 +40,7 @@ async function wipe(page) {
 }
 async function exportBackup(page, includeFiles, name) {
   await panel(page);
+  if (!(await page.locator('#docBackup').evaluate((node) => node.open))) await page.locator('#docBackup summary').click();
   const checkbox = page.locator('#localDocsIncludeFiles');
   if (includeFiles) await checkbox.check(); else await checkbox.uncheck();
   const download = page.waitForEvent('download');
@@ -81,13 +82,17 @@ try {
   await page.locator('#localDocsImport').setInputFiles(noFiles);
   await page.waitForTimeout(700);
   const noRows = (await page.locator('#localDocsList').innerText()).replace(/\s+/g, ' ');
-  check(noRows.includes('file must be re-linked'), 'metadata-only restore asks for a file');
-  await page.locator('#localDocsList .mini-btn').nth(1).click();
-  await page.locator('#localDocsRelinkFile').setInputFiles(epub);
+  check(noRows.includes('Re-link'), 'metadata-only restore asks for a file');
+  let chooser = page.waitForEvent('filechooser');
+  await page.locator('#localDocsList button', { hasText: 'Re-link' }).first().click();
+  await (await chooser).setFiles(epub);
+  
   await page.waitForTimeout(400);
   check((await page.locator('#localDocsError').textContent()).includes('old notes were not applied'), 'a different file is rejected');
   check(!(await page.locator('#reader').isVisible()), 'wrong file does not open a reader');
-  await page.locator('#localDocsRelinkFile').setInputFiles(pdf);
+  chooser = page.waitForEvent('filechooser');
+  await page.locator('#localDocsList button', { hasText: 'Re-link' }).first().click();
+  await (await chooser).setFiles(pdf);
   await page.waitForTimeout(1400);
   check(await page.locator('#reader').isVisible(), 'correct file re-links and opens');
 
@@ -99,7 +104,7 @@ try {
   await page.locator('#localDocsOpen').click();
   await page.waitForTimeout(700);
   check((await page.locator('#localDocsError').textContent()).includes('storage'), 'quota failure is explained');
-  check(!(await page.locator('#localDocsList').innerText()).includes('sample.epub'), 'failed write is not reported as saved');
+  check(!(await page.locator('#documentsPage').innerText()).includes('sample.epub'), 'failed write is not reported as saved');
   const localApi = [...new Set(requests.filter(url => /\/api\/(upload|books\/[^/]+\/file|annotations|progress|ai|translate|board)/.test(url)))];
   check(localApi.length === 0, 'backup/re-link/quota operations do not call local-data APIs');
   await context.close();
@@ -108,6 +113,10 @@ try {
   if (browser) await browser.close();
   server.kill();
 }
+
+
+
+
 
 
 
