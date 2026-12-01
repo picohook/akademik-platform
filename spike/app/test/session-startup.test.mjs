@@ -37,6 +37,7 @@ async function run({ signedIn = true, changeAccount = false, failBooks = false, 
       assert.equal(loginScreen.hidden, true, 'authenticated startup hides sign-in before loading books');
       assert.equal(inert, false, 'authenticated catalogue is interactive');
     },
+    startShell() { calls.push('shell'); },
     async syncOfflineAnnotations() { calls.push('sync'); },
     async listOfflineBooks() { return offline ? [{ id: 'offline-book' }] : []; },
     async showOfflineLibrary() { loginScreen.hidden = true; calls.push('offline'); },
@@ -49,7 +50,7 @@ test('a restored cookie session enters the catalogue without submitting the logi
   const result = await run();
   assert.equal(result.loginScreen.hidden, true);
   assert.equal(result.inert, false);
-  assert.deepEqual(result.calls, ['user', 'books', 'sync']);
+  assert.deepEqual(result.calls, ['user', 'books', 'shell', 'sync']);
 });
 test('an anonymous visitor stays on the public sign-in page', async () => {
   const result = await run({ signedIn: false });
@@ -72,3 +73,4 @@ test('cached offline books remain available when catalogue loading fails', async
   assert.equal(result.loginScreen.hidden, true);
   assert.deepEqual(result.calls, ['user', 'books', 'offline']);
 });
+

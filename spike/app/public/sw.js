@@ -55,7 +55,15 @@
 // cached v51 shell would keep the 12.5px rule.
 // v53: the format badge for a linked asset whose file is not attached now has an English string (i18n.mjs); a
 // cached v52 shell would keep showing the Turkish label in the English UI.
-const CACHE = 'akademik-shell-v53';
+// v53: the admin area and Belgelerim are full pages with their own addresses (index.html, app.js,
+// shell.css, router.mjs, admin-panel.mjs, documents-page.mjs, notes-page.mjs, local-folders.mjs,
+// local-documents.mjs, ui.mjs, access-rules.mjs). A cached v52 shell would pair the old markup with
+// the new scripts; a deep link would also have no cached shell to fall back to offline.
+// v54: the English label above (v53, i18n.mjs) was added to the branch after main had already spent
+// the v53 name on the full-page shell. The two changes reach one image together, so the shell is
+// renamed once more: a reader who downloaded the v53 shell before this release would keep the old
+// i18n.mjs module and still see the Turkish label in the English UI.
+const CACHE = 'akademik-shell-v54';
 const SHELL = [
   '/',
   '/styles.css',
@@ -82,6 +90,15 @@ const SHELL = [
   '/book-variants.mjs',
   '/board-clip.mjs',
   '/book-links.mjs',
+  '/shell.css',
+  '/ui.mjs',
+  '/router.mjs',
+  '/access-rules.mjs',
+  '/admin-panel.mjs',
+  '/documents-page.mjs',
+  '/notes-page.mjs',
+  '/local-documents.mjs',
+  '/local-folders.mjs',
   '/vendor/pdfjs/pdf.mjs',
   '/vendor/pdfjs/pdf.worker.mjs',
   '/vendor/epubjs/jszip.min.js',
@@ -169,3 +186,4 @@ self.addEventListener('fetch', (event) => {
     }
   })());
 });
+

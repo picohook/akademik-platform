@@ -1,0 +1,1605 @@
+// The admin panel: a full-page area with its own sidebar and addresses.
+//
+// It replaces the two admin dialogs (AI settings / collections and access) with routed
+// pages, so a reload, a bookmark and the back button all work, and a narrow screen can
+// still show a table. Everything here reads and writes the existing authenticated admin
+// routes; nothing is simulated. Where the deployment exposes no data (for example a backup
+// timestamp), the page says so instead of inventing a value.
+import { t, getLang } from '/i18n.mjs?v=23';
+import { grantMatchesBook, grantState } from '/access-rules.mjs';
+import { el } from '/ui.mjs';
+
+const SECTIONS = [
+  {
+    label: 'İçerik',
+    items: [
+      { name: 'admin.overview', path: '/admin', label: 'Genel bakış', icon: 'grid' },
+      { name: 'admin.works', path: '/admin/works', label: 'Eserler', icon: 'book' },
+      { name: 'admin.workNew', path: '/admin/works/new', label: 'Eser ekle', icon: 'plus' },
+      { name: 'admin.collections', path: '/admin/collections', label: 'Koleksiyonlar', icon: 'layers' },
+      { name: 'admin.files', path: '/admin/files', label: 'Dosyalar ve formatlar', icon: 'file' },
+    ],
+  },
+  {
+    label: 'Erişim',
+    items: [
+      { name: 'admin.users', path: '/admin/users', label: 'Kullanıcılar, gruplar ve erişim', icon: 'users' },
+      { name: 'admin.settings', path: '/admin/settings', label: 'Özellik ayarları', icon: 'sliders' },
+    ],
+  },
+  {
+    label: 'Sistem',
+    items: [
+      { name: 'admin.system', path: '/admin/system', label: 'Sistem ve yedek', icon: 'server' },
+      { name: 'admin.audit', path: '/admin/audit', label: 'İşlem geçmişi', icon: 'clock' },
+    ],
+  },
+];
+
+const ICONS = {
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  book: '<path d="M12 6.5C9.5 4.8 6.5 4.6 4 5.4v14c2.5-.8 5.5-.6 8 1.1 2.5-1.7 5.5-1.9 8-1.1v-14c-2.5-.8-5.5-.6-8 1.1Zm0 0v14"/>',
+  layers: '<path d="m12 3 9 4.5-9 4.5-9-4.5L12 3Zm9 9-9 4.5L3 12m18 4.5-9 4.5-9-4.5"/>',
+  file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Zm0 0v5h5"/>',
+  users: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.2 2.7-5.2 6-5.2s6 2 6 5.2M17 6.2a3 3 0 0 1 0 5.8M18 14.6c1.9.6 3 2.1 3 4.1"/>',
+  sliders: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
+  server: '<rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
+  arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  upload: '<path d="M12 16V4m-5 5 5-5 5 5M4 20h16"/>',
+  back: '<path d="M19 12H5m6 6-6-6 6-6"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/>',
+};
+
+function icon(name) {
+  const body = ICONS[name] || ICONS.grid;
+  return `<svg class="adm-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+}
+
+function formatDate(value) {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString(getLang() === 'en' ? 'en-GB' : 'tr-TR', { dateStyle: 'short', timeStyle: 'short' });
+}
+
+const ROLE_LABELS = {
+  admin: ['Yönetici', 'Administrator'],
+  librarian: ['Kütüphaneci', 'Librarian'],
+  publisher: ['Yayıncı', 'Publisher'],
+  reader: ['Okuyucu', 'Reader'],
+};
+const roleLabel = (role) => (ROLE_LABELS[role] || [role, role])[getLang() === 'en' ? 1 : 0];
+
+// The upload page offers exactly these three; the server accepts the same set and falls
+// back to monograph for anything else.
+const CONTENT_TYPES = {
+  monograph: ['Kitap', 'Book'],
+  article: ['Makale', 'Article'],
+  thesis: ['Tez', 'Thesis'],
+};
+const contentTypeLabel = (value) => (CONTENT_TYPES[value] || [value, value])[getLang() === 'en' ? 1 : 0];
+
+const VISIBILITY = {
+  public: ['Herkese açık', 'Public'],
+  tenant: ['Kuruma açık', 'Institution'],
+  private: ['Özel', 'Private'],
+};
+const visibilityLabel = (value) => (VISIBILITY[value] || [value, value])[getLang() === 'en' ? 1 : 0];
+
+const ACCESS_STATUS = {
+  open: ['İçerik erişimi açık', 'Content open'],
+  restricted: ['İçerik kısıtlı', 'Content restricted'],
+  embargoed: ['Ambargo', 'Embargoed'],
+};
+const accessLabel = (value) => (ACCESS_STATUS[value] || [value, value])[getLang() === 'en' ? 1 : 0];
+
+const GRANT_STATE = {
+  active: ['Aktif', 'Active'],
+  pending: ['Bekliyor', 'Pending'],
+  expired: ['Süresi doldu', 'Expired'],
+  revoked: ['İptal edildi', 'Revoked'],
+  not_started: ['Henüz başlamadı', 'Not started'],
+  ended: ['Sonra erdi', 'Ended'],
+};
+const grantStateLabel = (value) => (GRANT_STATE[value] || [value, value])[getLang() === 'en' ? 1 : 0];
+
+const ACTION_LABELS = {
+  'book.view': ['Kitap görüntülendi', 'Book viewed'],
+  'book.download': ['Kitap indirildi', 'Book downloaded'],
+  'work.update': ['Künye güncellendi', 'Record updated'],
+  'work.cover.update': ['Kapak güncellendi', 'Cover updated'],
+  'work.cover.remove': ['Kapak kaldırıldı', 'Cover removed'],
+  'collection.create': ['Koleksiyon oluşturuldu', 'Collection created'],
+  'collection.update': ['Koleksiyon güncellendi', 'Collection updated'],
+  'collection.item.add': ['Eser koleksiyona eklendi', 'Work added to collection'],
+  'collection.item.remove': ['Eser koleksiyondan çıkarıldı', 'Work removed from collection'],
+  'local_documents.settings.update': ['Belgelerim ayarı değişti', 'Local documents setting changed'],
+  'ai.settings.update': ['Yapay zekâ ayarı değişti', 'AI setting changed'],
+};
+const actionLabel = (value) => {
+  const label = ACTION_LABELS[value];
+  if (label) return label[getLang() === 'en' ? 1 : 0];
+  if (value?.startsWith('grant.')) return t('Erişim grant işlemi') + ` (${value.slice(6)})`;
+  return value || '—';
+};
+
+const REASONS = {
+  OK: ['Açılabilir', 'Openable'],
+  NO_ACTIVE_GRANT: ['Aktif grant yok', 'No active grant'],
+  NO_MATCHING_GRANT: ['Bu eser için eşleşen grant yok', 'No grant matches this work'],
+  GRANT_NOT_ACTIVE: ['Eşleşen grant aktif değil', 'Matching grant is not active'],
+  NEVER_SIGNED_IN: ['Kullanıcı bu kurumda hiç oturum açmamış', 'User has never signed in to this tenant'],
+  ACCOUNT_DISABLED: ['Hesap devre dışı', 'Account disabled'],
+  MEMBERSHIP_REVOKED: ['Üyelik iptal edilmiş', 'Membership revoked'],
+  TENANT_INACTIVE: ['Kurum aktif değil', 'Tenant inactive'],
+  WORK_NOT_FOUND: ['Eser bulunamadı', 'Work not found'],
+  LEASE_EXPIRED_GRANT_STILL_OPEN: ['Abonelik süresi dolmuş görünüyor', 'The subscription lease looks expired'],
+};
+const reasonLabel = (code) => (REASONS[code] || [code, code])[getLang() === 'en' ? 1 : 0];
+
+function badgesFor(work) {
+  const formats = (work.assets || []).map((asset) => String(asset.format).toLowerCase());
+  if (!formats.length) return [el('span', { class: 'adm-badge muted', text: t('Dosya yok') })];
+  return [...new Set(formats)].map((format) => el('span', { class: `adm-badge ${format}`, text: format.toUpperCase() }));
+}
+
+export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {} } = {}) {
+  const root = document.getElementById('adminShell');
+  const content = document.getElementById('adminContent');
+  const breadcrumb = document.getElementById('adminBreadcrumb');
+  const tenantLine = document.getElementById('adminTenant');
+  const roleLine = document.getElementById('adminRole');
+  const refreshButton = document.getElementById('adminRefresh');
+
+  const state = {
+    route: null,
+    lastKey: '',
+    data: null,
+    grants: null,
+    loading: false,
+    error: null,
+    query: '',
+    format: '',
+    section: 'record',
+    settings: null,
+    settingsError: null,
+    aiError: null,
+    localDocs: null,
+    localDocsError: null,
+    activity: null,
+    activityLoading: false,
+    auditEvents: null,
+    auditError: null,
+    auditLoading: false,
+    system: null,
+    systemLoading: false,
+    diagnosis: null,
+    draft: {},
+    formDirty: false,
+  };
+
+  function formDirty() { state.formDirty = true; }
+  function clearDirty() { state.formDirty = false; }
+  // Any edit inside an admin form is an unsaved change; filters live outside forms.
+  content.addEventListener('input', (event) => { if (event.target.closest('form')) formDirty(); });
+  content.addEventListener('change', (event) => { if (event.target.closest('form')) formDirty(); });
+
+  // A page with an edited, unsaved form asks before it is left. The capture listener runs
+  // before the router's own click handler, so "stay" really stays.
+  document.addEventListener('click', (event) => {
+    if (!state.formDirty || !state.route) return;
+    const link = event.target.closest('a[data-link]');
+    if (!link) return;
+    const url = new URL(link.href, window.location.origin);
+    if (url.pathname === state.route.path) return;
+    if (window.confirm(t('Kaydedilmemiş değişiklikler var. Bu sayfadan ayrılınsın mı?'))) {
+      state.formDirty = false;
+    } else {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
+  // The browser's own back/forward buttons cannot be cancelled, but their popstate can be
+  // stopped before the router renders the other page. Put the form's entry back, then ask;
+  // "stay" leaves the DOM untouched (same form, same values), "leave" navigates for real.
+  window.addEventListener('popstate', (event) => {
+    if (!state.formDirty || !state.route || !state.routeUrl) return;
+    const target = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (target === state.routeUrl) return;
+    event.stopImmediatePropagation();
+    window.history.pushState(window.history.state, '', state.routeUrl);
+    if (!window.confirm(t('Kaydedilmemiş değişiklikler var. Bu sayfadan ayrılınsın mı?'))) return;
+    state.formDirty = false;
+    navigate(target);
+  });
+  window.addEventListener('beforeunload', (event) => {
+    if (!state.formDirty) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
+
+  async function api(path, options = {}) {
+    const response = await fetch(path, { cache: 'no-store', ...options });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(body.error || t('İşlem tamamlanamadı'));
+      error.status = response.status;
+      throw error;
+    }
+    return body;
+  }
+
+  function setChrome(route) {
+    const item = SECTIONS.flatMap((group) => group.items).find((entry) => entry.name === route.name) || null;
+    const crumbs = [el('a', { href: '/admin', 'data-link': true, class: 'adm-crumb', text: t('Yönetim') })];
+    if (route.name === 'admin.overview') crumbs.push(el('span', { class: 'adm-crumb-sep', text: '/' }), el('span', { class: 'adm-crumb-current', text: t('Genel bakış') }));
+    else if (route.name === 'admin.workNew') crumbs.push(el('span', { class: 'adm-crumb-sep', text: '/' }), el('a', { href: '/admin/works', 'data-link': true, class: 'adm-crumb', text: t('Eserler') }), el('span', { class: 'adm-crumb-sep', text: '/' }), el('span', { class: 'adm-crumb-current', text: t('Eser ekle') }));
+    else if (route.name === 'admin.work') crumbs.push(el('span', { class: 'adm-crumb-sep', text: '/' }), el('a', { href: '/admin/works', 'data-link': true, class: 'adm-crumb', text: t('Eserler') }), el('span', { class: 'adm-crumb-sep', text: '/' }), el('span', { class: 'adm-crumb-current', text: t('Eser ayrıntısı') }));
+    else if (route.name === 'admin.collection') crumbs.push(el('span', { class: 'adm-crumb-sep', text: '/' }), el('a', { href: '/admin/collections', 'data-link': true, class: 'adm-crumb', text: t('Koleksiyonlar') }), el('span', { class: 'adm-crumb-sep', text: '/' }), el('span', { class: 'adm-crumb-current', text: t('Koleksiyon ayrıntısı') }));
+    else if (route.name === 'admin.user') crumbs.push(el('span', { class: 'adm-crumb-sep', text: '/' }), el('a', { href: '/admin/users', 'data-link': true, class: 'adm-crumb', text: t('Kullanıcılar') }), el('span', { class: 'adm-crumb-sep', text: '/' }), el('span', { class: 'adm-crumb-current', text: t('Kullanıcı ayrıntısı') }));
+    else crumbs.push(el('span', { class: 'adm-crumb-sep', text: '/' }), el('span', { class: 'adm-crumb-current', text: t(item?.label || 'Yönetim') }));
+    breadcrumb.replaceChildren(...crumbs);
+    document.title = `LibRead — ${t(item?.label || 'Yönetim')}`;
+  }
+
+  function scopeBanner() {
+    const tenant = state.data?.tenant;
+    const scope = state.data?.scope;
+    if (!tenant) return null;
+    const platform = scope?.platform === true;
+    return el('div', { class: 'adm-scope' },
+      el('span', { class: 'adm-scope-dot', 'aria-hidden': 'true' }),
+      el('strong', { text: tenant.name || tenant.id }),
+      el('span', { class: 'adm-scope-text', text: platform
+        ? t('Platform geneli · tüm kurumlar')
+        : t('Yalnız bu kurumun verileri') }),
+      el('span', { class: `adm-pill ${platform ? 'platform' : ''}`, text: roleLabel(scope?.role || '') }));
+  }
+
+  function placeholder(title, text) {
+    return el('div', { class: 'adm-empty' },
+      el('p', { class: 'adm-empty-title', text: title }),
+      text ? el('p', { class: 'adm-empty-text', text }) : null);
+  }
+
+  function errorPanel(error) {
+    if (error?.status === 401) {
+      // The session expired while the panel was open. Say so and offer the sign-in page
+      // instead of pretending the data failed to load.
+      return el('div', { class: 'adm-empty' },
+        el('p', { class: 'adm-empty-title', text: t('Oturum sona erdi.') }),
+        el('p', { class: 'adm-empty-text', text: t('Yeniden giriş yapmanız gerekiyor; bu sayfadaki veriler gösterilmedi.') }),
+        el('a', { class: 'adm-link', href: '/', 'data-link': true, text: t('Giriş ekranına dön') }));
+    }
+    if (error?.status === 403) {
+      return el('div', { class: 'adm-empty' },
+        el('p', { class: 'adm-empty-title', text: t('Bu alan yönetici veya kütüphaneci yetkisi ister.') }),
+        el('p', { class: 'adm-empty-text', text: t('Hesabınızın rolü bu kurumun yönetim verilerine erişemiyor.') }),
+        el('a', { class: 'adm-link', href: '/', 'data-link': true, text: t('Kütüphaneye dön') }));
+    }
+    return el('div', { class: 'adm-empty' },
+      el('p', { class: 'adm-empty-title', text: t('Yönetim verisi yüklenemedi.') }),
+      el('p', { class: 'adm-empty-text', text: String(error?.message || '') }),
+      el('button', { class: 'adm-btn', type: 'button', text: t('Yeniden dene'), onclick: () => load(true).catch(() => {}) }));
+  }
+
+  function renderNav() {
+    const nav = document.getElementById('adminNav');
+    if (!nav) return;
+    nav.replaceChildren(...SECTIONS.map((group) => el('div', null,
+      el('p', { class: 'adm-nav-label', text: t(group.label) }),
+      el('div', { class: 'adm-nav' }, group.items.map((item) => el('a', {
+        class: 'adm-nav-item', href: item.path, 'data-link': true, 'data-admin-nav': item.path,
+      },
+      el('span', { class: 'adm-nav-icon', html: icon(item.icon) }),
+      el('span', { text: t(item.label) })))))));
+    for (const button of root.querySelectorAll('[data-admin-nav]')) {
+      const active = button.dataset.adminNav === (state.route?.name === 'admin.work' ? '/admin/works'
+        : state.route?.name === 'admin.user' ? '/admin/users'
+          : state.route?.name === 'admin.collection' ? '/admin/collections'
+            : SECTIONS.flatMap((group) => group.items).find((item) => item.name === state.route?.name)?.path || '');
+      button.classList.toggle('active', active);
+      if (active) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
+    }
+  }
+
+  async function load(force = false) {
+    if (state.loading) return;
+    state.loading = true;
+    state.error = null;
+    refreshButton?.classList.add('spinning');
+    try {
+      if (!state.data || force) {
+        const [data, grants] = await Promise.all([
+          api('/api/admin/workspace'),
+          api('/api/grants').catch(() => []),
+        ]);
+        state.data = data;
+        state.grants = Array.isArray(grants) ? grants : [];
+      }
+      render();
+    } catch (error) {
+      state.error = error;
+      render();
+    } finally {
+      state.loading = false;
+      refreshButton?.classList.remove('spinning');
+    }
+  }
+
+  const workById = (id) => (state.data?.works || []).find((work) => String(work.id) === String(id));
+  const collectionById = (id) => (state.data?.collections || []).find((collection) => String(collection.id) === String(id));
+  const userById = (id) => (state.data?.users || []).find((user) => String(user.id) === String(id));
+  const groupById = (id) => (state.data?.groups || []).find((group) => String(group.id) === String(id));
+
+  function grantsForWork(work) {
+    return (state.grants || [])
+      .filter((grant) => grantMatchesBook(grant, work))
+      .map((grant) => ({ ...grant, state: grantState(grant, new Date()) }));
+  }
+
+  function grantStateOf(grant) {
+    return grantState(grant, new Date());
+  }
+
+  function subjectLabel(grant) {
+    if (grant.subject_type === 'user') {
+      const user = userById(grant.subject_id);
+      return user ? `${user.display_name} · ${user.email}` : String(grant.subject_id || '').slice(0, 8);
+    }
+    if (grant.subject_type === 'group') {
+      const group = groupById(grant.subject_id);
+      return group ? `${group.name} (${t('grup')})` : `${t('Grup')} ${String(grant.subject_id || '').slice(0, 8)}`;
+    }
+    return t('Tüm kurum');
+  }
+
+  function scopeLabel(grant) {
+    if (grant.scope_type === 'all') return t('Tüm yayınlar');
+    if (grant.scope_type === 'collection') {
+      return `${t('Koleksiyon')}: ${collectionById(grant.scope_id)?.title || String(grant.scope_id || '').slice(0, 8)}`;
+    }
+    if (grant.scope_type === 'title') {
+      return `${t('Eser')}: ${workById(grant.scope_id)?.title || String(grant.scope_id || '').slice(0, 8)}`;
+    }
+    return `${grant.scope_type === 'publisher' ? t('Yayıncı') : t('Konu')}: ${grant.scope_key || ''}`;
+  }
+
+  // ---------- overview ----------
+  function renderOverview() {
+    const works = state.data?.works || [];
+    const collections = state.data?.collections || [];
+    const users = state.data?.users || [];
+    const groups = state.data?.groups || [];
+    const assets = works.flatMap((work) => work.assets || []);
+    const activeGrants = (state.grants || []).filter((grant) => grant.status === 'active').length;
+    const unlinked = assets.filter((asset) => !asset.storage_key).length;
+    const noAssets = works.filter((work) => !(work.assets || []).length).length;
+    const noCollections = works.filter((work) => !(work.collection_ids || []).length).length;
+    const emptyCollections = collections.filter((collection) => !collection.item_count).length;
+    const byFormat = (format) => assets.filter((asset) => String(asset.format).toLowerCase() === format).length;
+    const metrics = [
+      { label: 'Eser', value: works.length, note: `${noAssets} ${t('dosyasız')}` },
+      { label: 'Koleksiyon', value: collections.length, note: `${emptyCollections} ${t('boş')}` },
+      { label: 'Dosya', value: assets.length, note: `PDF ${byFormat('pdf')} · EPUB ${byFormat('epub')}` },
+      { label: 'Bağlı olmayan dosya', value: unlinked, note: unlinked ? t('Dosya anahtarı yok') : t('Tümü bağlı'), warn: unlinked > 0 },
+      { label: 'Kullanıcı', value: users.length, note: `${groups.length} ${t('grup')}` },
+      { label: 'Aktif grant', value: activeGrants, note: `${state.grants?.length || 0} ${t('kayıt')}` },
+    ];
+    const quick = SECTIONS.flatMap((group) => group.items)
+      .filter((item) => !['admin.overview', 'admin.settings', 'admin.system'].includes(item.name));
+    return el('div', { class: 'adm-page' },
+      el('header', { class: 'adm-page-head' },
+        el('div', null,
+          el('p', { class: 'adm-eyebrow', text: t('LIBREAD / YÖNETİM') }),
+          el('h1', { text: t('Genel bakış') }),
+          el('p', { class: 'adm-lede', text: t('Kurumun katalog, dosya ve erişim durumunun ölçülen özeti.') }))),
+      scopeBanner(),
+      el('div', { class: 'adm-metrics' }, metrics.map((metric) => el('div', { class: `adm-metric${metric.warn ? ' warn' : ''}` },
+        el('span', { class: 'adm-metric-label', text: t(metric.label) }),
+        el('strong', { class: 'adm-metric-value', text: String(metric.value) }),
+        el('span', { class: 'adm-metric-note', text: metric.note })))),
+      el('section', { class: 'adm-card' },
+        el('div', { class: 'adm-card-head' },
+          el('h2', { text: t('Dikkat gerektirenler') }),
+          el('span', { class: 'adm-hint', text: t('Yalnız ölçülen kayıtlardan hesaplanır.') })),
+        el('ul', { class: 'adm-list' },
+          el('li', null, el('strong', { text: `${noAssets} ${t('eser')}` }), el('span', { text: t('hiç dosya kaydı yok') })),
+          el('li', null, el('strong', { text: `${unlinked} ${t('dosya')}` }), el('span', { text: t('depolama anahtarı boş; dosya açılamaz') })),
+          el('li', null, el('strong', { text: `${noCollections} ${t('eser')}` }), el('span', { text: t('hiç koleksiyonda değil') })),
+          el('li', null, el('strong', { text: `${emptyCollections} ${t('koleksiyon')}` }), el('span', { text: t('içinde eser yok') })))),
+      el('section', { class: 'adm-card' },
+        el('div', { class: 'adm-card-head' }, el('h2', { text: t('Bölümler') })),
+        el('div', { class: 'adm-quick' }, quick.map((item) => el('a', { class: 'adm-quick-link', href: item.path, 'data-link': true },
+          el('span', { class: 'adm-quick-icon', html: icon(item.icon) }),
+          el('span', { text: t(item.label) }),
+          el('span', { class: 'adm-quick-arrow', html: icon('arrow') }))))));
+  }
+
+  // ---------- upload ----------
+  // The page reuses POST /api/upload: multipart file + the same metadata fields the library
+  // dialog sends, plus content_type. It is a page so the upload is a daily admin task, not a
+  // detour through the catalogue dialog.
+  function readCsrf() {
+    const entry = document.cookie.split(';').map((part) => part.trim()).find((part) => part.startsWith('akademik_csrf='));
+    return entry ? decodeURIComponent(entry.slice('akademik_csrf='.length)) : '';
+  }
+
+  function formatBytes(bytes) {
+    const size = Number(bytes);
+    if (!Number.isFinite(size) || size <= 0) return '—';
+    if (size < 1024 * 1024) return `${(size / 1024).toFixed(0)} KB`;
+    return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function uploadErrorText(message) {
+    if (message === 'already uploaded') return t('Bu dosya zaten yüklü.');
+    if (message === 'yetkiniz yok') return t('Bu işlem için yetkiniz yok.');
+    if (message === 'file too large') return t('Dosya 300 MB sınırını aşıyor.');
+    if (message === 'empty file') return t('Dosya boş.');
+    if (message === 'not a PDF or EPUB') return t('Yalnızca PDF veya EPUB yüklenebilir.');
+    if (/^EPUB indirilemiyor/.test(message)) return message;
+    if (message === 'network') return t('Sunucuya ulaşılamadı; bağlantıyı kontrol edip yeniden deneyin.');
+    return t('Eser yüklenemedi.');
+  }
+
+  function renderWorkNew() {
+    const filename = el('span', { class: 'adm-hint', id: 'adminUploadFileName', text: t('Henüz dosya seçilmedi.') });
+    const fileMeta = el('span', { class: 'adm-hint', id: 'adminUploadFileMeta' });
+    const fileInput = el('input', {
+      type: 'file', id: 'adminUploadFile', name: 'file', required: true,
+      accept: '.pdf,.epub,application/pdf,application/epub+zip',
+      onchange: () => {
+        const file = fileInput.files?.[0];
+        filename.textContent = file ? file.name : t('Henüz dosya seçilmedi.');
+        fileMeta.textContent = file ? formatBytes(file.size) : '';
+        formDirty();
+      },
+    });
+    const progress = el('progress', { id: 'adminUploadProgress', max: '100', value: '0', hidden: true, 'aria-label': t('Yükleme ilerlemesi') });
+    const percent = el('span', { id: 'adminUploadPercent', class: 'adm-hint', text: '' });
+    const status = el('p', { id: 'adminUploadStatus', class: 'adm-hint', role: 'status', 'aria-live': 'polite' });
+    const errorBox = el('div', { id: 'adminUploadError', class: 'adm-upload-error', role: 'alert', hidden: true });
+    const submit = el('button', { class: 'adm-btn primary', id: 'adminUploadSubmit', type: 'submit', text: t('Eseri yükle') });
+
+    const form = el('form', { class: 'adm-form upload', id: 'adminUploadForm' },
+      el('label', { class: 'wide' }, el('span', { text: t('PDF veya EPUB dosyası (en fazla 300 MB)') }),
+        fileInput,
+        el('span', { class: 'adm-file-row' }, filename, fileMeta)),
+      el('label', null, el('span', { text: t('Eser türü') }),
+        el('select', { id: 'adminUploadType', name: 'contentType' },
+          el('option', { value: 'monograph', text: t('Kitap') }),
+          el('option', { value: 'article', text: t('Makale') }),
+          el('option', { value: 'thesis', text: t('Tez') }))),
+      el('label', null, el('span', { text: t('Dil') }),
+        el('select', { id: 'adminUploadLanguage', name: 'language' },
+          el('option', { value: 'tr', text: t('Türkçe') }),
+          el('option', { value: 'en', text: 'English' }))),
+      el('label', null, el('span', { text: t('Yayın yılı') }),
+        el('input', { id: 'adminUploadYear', name: 'year', type: 'number', min: '1800', max: '2100' })),
+      el('label', { class: 'wide' }, el('span', { text: t('Başlık') }),
+        el('input', { id: 'adminUploadTitle', name: 'title', maxlength: '300', placeholder: t('Boş bırakılırsa dosya adı kullanılır') })),
+      el('label', { class: 'wide' }, el('span', { text: t('Alt başlık') }),
+        el('input', { id: 'adminUploadSubtitle', name: 'subtitle', maxlength: '300' })),
+      el('label', null, el('span', { text: t('Yayıncı') }),
+        el('input', { id: 'adminUploadPublisher', name: 'publisher', maxlength: '200' })),
+      el('label', { class: 'wide' }, el('span', { text: t('Yazarlar (; ile ayırın; "Soyad, Ad")') }),
+        el('input', { id: 'adminUploadAuthors', name: 'authors', placeholder: 'Yılmaz, Ayşe; Kaya, Mehmet' })),
+      el('label', { class: 'wide' }, el('span', { text: t('Konular (noktalı virgülle)') }),
+        el('input', { id: 'adminUploadSubjects', name: 'subjects', placeholder: t('Tıp;Klinik araştırma') })),
+      el('div', { class: 'adm-upload-progress wide' }, progress, percent),
+      status,
+      errorBox,
+      el('div', { class: 'adm-form-actions' },
+        el('a', { class: 'adm-btn', href: '/admin/works', 'data-link': true, text: t('Vazgeç') }),
+        submit));
+
+    form.addEventListener('input', formDirty);
+    form.addEventListener('change', formDirty);
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const file = fileInput.files?.[0];
+      errorBox.hidden = true;
+      errorBox.textContent = '';
+      if (!file) {
+        errorBox.textContent = t('Önce bir PDF veya EPUB seçin.');
+        errorBox.hidden = false;
+        fileInput.focus();
+        return;
+      }
+      if (file.size > 300 * 1024 * 1024) {
+        errorBox.textContent = t('Dosya 300 MB sınırını aşıyor.');
+        errorBox.hidden = false;
+        return;
+      }
+      const data = new FormData();
+      data.append('file', file, file.name);
+      const value = (name) => String(new FormData(form).get(name) || '').trim();
+      if (value('title')) data.append('title', value('title'));
+      if (value('subtitle')) data.append('subtitle', value('subtitle'));
+      data.append('language', value('language') || 'tr');
+      data.append('contentType', value('contentType') || 'monograph');
+      if (value('year')) data.append('year', value('year'));
+      if (value('publisher')) data.append('publisher', value('publisher'));
+      if (value('subjects')) data.append('subjects', value('subjects'));
+      if (value('authors')) data.append('authors', value('authors'));
+
+      const xhr = new XMLHttpRequest();
+      const csrf = readCsrf();
+      xhr.open('POST', '/api/upload');
+      if (csrf) xhr.setRequestHeader('x-csrf-token', csrf);
+      submit.disabled = true;
+      submit.textContent = t('Yükleniyor…');
+      progress.hidden = false;
+      progress.value = 0;
+      percent.textContent = '0%';
+      status.textContent = t('Yükleniyor…');
+      xhr.upload.onprogress = (progressEvent) => {
+        if (!progressEvent.lengthComputable) return;
+        const pct = Math.min(100, Math.round((progressEvent.loaded / progressEvent.total) * 100));
+        progress.value = pct;
+        percent.textContent = `${pct}% · ${formatBytes(progressEvent.loaded)} / ${formatBytes(progressEvent.total)}`;
+      };
+      const finishWithError = (message) => {
+        submit.disabled = false;
+        submit.textContent = t('Yeniden dene');
+        progress.hidden = true;
+        status.textContent = '';
+        errorBox.textContent = uploadErrorText(message);
+        errorBox.hidden = false;
+      };
+      xhr.onload = async () => {
+        let payload = {};
+        try { payload = JSON.parse(xhr.responseText || '{}'); } catch { payload = {}; }
+        if (xhr.status >= 200 && xhr.status < 300 && payload.id) {
+          progress.value = 100;
+          percent.textContent = '100%';
+          status.textContent = t('Eser eklendi; ayrıntı sayfası açılıyor…');
+          state.formDirty = false;
+          toast(t('Eser eklendi.'));
+          // The panel's cached workspace predates this upload; refresh before opening the detail.
+          await load(true);
+          navigate(`/admin/works/${encodeURIComponent(payload.id)}`);
+          return;
+        }
+        finishWithError(payload.error || `HTTP ${xhr.status}`);
+      };
+      xhr.onerror = () => finishWithError('network');
+      xhr.send(data);
+    });
+
+    return el('div', { class: 'adm-page' },
+      el('div', { class: 'adm-back-row' }, el('a', { class: 'adm-back', href: '/admin/works', 'data-link': true }, el('span', { html: icon('back') }), t('Eserler'))),
+      el('header', { class: 'adm-page-head' },
+        el('div', null,
+          el('p', { class: 'adm-eyebrow', text: t('LIBREAD / YÖNETİM') }),
+          el('h1', { text: t('Eser ekle') }),
+          el('p', { class: 'adm-lede', text: t('Kitap, makale veya tez yükleyin. Dosya sunucuya gider; künye aynı akışta girilir.') }))),
+      scopeBanner(),
+      el('section', { class: 'adm-card' },
+        el('div', { class: 'adm-card-head' }, el('h2', { text: t('Dosya ve künye') }),
+          el('span', { class: 'adm-hint', text: t('Yükleme tamamlanınca eser ayrıntısı açılır.') })),
+        form));
+  }
+
+  // ---------- works ----------
+  function workRows() {
+    const query = state.query.trim().toLocaleLowerCase('tr');
+    return (state.data?.works || []).filter((work) => {
+      if (state.format === 'missing') {
+        if ((work.assets || []).length && (work.assets || []).every((asset) => asset.storage_key)) return false;
+      } else if (state.format && !(work.assets || []).some((asset) => String(asset.format).toLowerCase() === state.format)) {
+        return false;
+      }
+      if (!query) return true;
+      return `${work.title} ${work.publisher || ''} ${(work.subjects || []).join(' ')}`.toLocaleLowerCase('tr').includes(query);
+    });
+  }
+
+  function renderWorks() {
+    const all = state.data?.works || [];
+    const rows = workRows().slice(0, 100);
+    return el('div', { class: 'adm-page' },
+      el('header', { class: 'adm-page-head' },
+        el('div', null,
+          el('p', { class: 'adm-eyebrow', text: t('LIBREAD / YÖNETİM') }),
+          el('h1', { text: t('Eserler') }),
+          el('p', { class: 'adm-lede', text: t('Kurum kapsamındaki eserler, formatları ve koleksiyonları.') })),
+        el('div', { class: 'adm-page-actions' },
+          el('a', { class: 'adm-btn primary', href: '/admin/works/new', 'data-link': true, id: 'adminAddWork', text: `+ ${t('Eser ekle')}` }),
+          el('a', { class: 'adm-btn', href: '/admin/collections', 'data-link': true, text: t('Koleksiyonlar') }))),
+      scopeBanner(),
+      el('section', { class: 'adm-card' },
+        el('div', { class: 'adm-toolbar' },
+          el('label', { class: 'adm-search' },
+            el('span', { class: 'sr-only', text: t('Eser ara') }),
+            el('input', {
+              type: 'search', placeholder: t('Başlık, yayıncı veya konu ara'), value: state.query,
+              oninput: (event) => { state.query = event.target.value; render(); },
+            })),
+          el('label', { class: 'adm-select' },
+            el('span', { text: t('Format') }),
+            el('select', { onchange: (event) => { state.format = event.target.value; render(); } },
+              el('option', { value: '', text: t('Tümü') }),
+              el('option', { value: 'pdf', text: 'PDF', selected: state.format === 'pdf' }),
+              el('option', { value: 'epub', text: 'EPUB', selected: state.format === 'epub' }),
+              el('option', { value: 'missing', text: t('Dosyası eksik'), selected: state.format === 'missing' }))),
+          el('span', { class: 'adm-hint', text: `${rows.length} / ${all.length}` })),
+        rows.length ? el('div', { class: 'adm-table-wrap' },
+          el('table', { class: 'adm-table' },
+            el('thead', null, el('tr', null,
+              el('th', { text: t('Eser') }), el('th', { text: t('Format') }),
+              el('th', { text: t('Koleksiyonlar') }), el('th', { text: t('Erişim') }), el('th', { text: '' }))),
+            el('tbody', null, rows.map((work) => el('tr', null,
+              el('td', null,
+                el('a', { class: 'adm-row-title', href: `/admin/works/${work.id}`, 'data-link': true, text: work.title }),
+                el('span', { class: 'adm-row-meta', text: [work.publisher, work.publication_year].filter(Boolean).join(' · ') || t('Yayıncı bilgisi yok') })),
+              el('td', null, el('div', { class: 'adm-badges' }, badgesFor(work))),
+              el('td', { text: (work.collection_ids || []).map((id) => collectionById(id)?.title).filter(Boolean).join(', ') || t('Koleksiyonsuz') }),
+              el('td', { text: accessLabel((work.assets || [])[0]?.access_status || 'open') }),
+              el('td', null, el('a', { class: 'adm-row-link', href: `/admin/works/${work.id}`, 'data-link': true, text: t('Ayrıntı') })))))))
+          : placeholder(t('Eşleşen eser yok.'), t('Arama terimini veya format filtresini değiştirin.'))));
+  }
+
+  // ---------- work detail ----------
+  function workDetail(route) {
+    const work = workById(route.params.id);
+    if (!work) return placeholder(t('Eser bulunamadı.'), t('Bu eser bu kurumun kapsamında değil veya kaldırılmış.'));
+    const tabs = [['record', 'Künye'], ['files', 'Dosyalar'], ['collections', 'Koleksiyonlar'], ['access', 'Erişim'], ['activity', 'İşlem geçmişi']];
+    const active = tabs.some(([key]) => key === state.section) ? state.section : 'record';
+    return el('div', { class: 'adm-page' },
+      el('div', { class: 'adm-back-row' }, el('a', { class: 'adm-back', href: '/admin/works', 'data-link': true }, el('span', { html: icon('back') }), t('Eserler'))),
+      el('header', { class: 'adm-page-head' },
+        el('div', null,
+          el('p', { class: 'adm-eyebrow', text: t('Eser ayrıntısı') }),
+          el('h1', { text: work.title }),
+          el('p', { class: 'adm-lede', text: [work.publisher, work.publication_year, work.language?.toUpperCase()].filter(Boolean).join(' · ') || '—' }))),
+      el('div', { class: 'adm-tabs', role: 'tablist', 'aria-label': t('Eser bölümleri') },
+        tabs.map(([key, label]) => el('button', {
+          type: 'button', class: `adm-tab${key === active ? ' active' : ''}`, role: 'tab',
+          'aria-selected': String(key === active), text: t(label),
+          onclick: () => { state.section = key; render(); },
+        }))),
+      active === 'record' ? workRecord(work)
+        : active === 'files' ? workFiles(work)
+          : active === 'collections' ? workCollections(work)
+            : active === 'access' ? workAccess(work)
+              : workActivity(work));
+  }
+
+  function definition(rows) {
+    return el('dl', { class: 'adm-defs' }, rows.flatMap(([label, value]) => [
+      el('dt', { text: t(label) }),
+      el('dd', { text: value || '—' }),
+    ]));
+  }
+
+  function workRecord(work) {
+    const editing = state.draft.editWork === work.id;
+    const form = el('form', { class: 'adm-form' },
+      el('label', null, el('span', { text: t('Başlık') }),
+        el('input', { name: 'title', required: true, value: work.title, maxlength: '400' })),
+      el('label', null, el('span', { text: t('Alt başlık') }),
+        el('input', { name: 'subtitle', value: work.subtitle || '' })),
+      el('label', null, el('span', { text: t('Dil') }),
+        el('input', { name: 'language', value: work.language || '', maxlength: '12' })),
+      el('label', null, el('span', { text: t('Yayıncı') }),
+        el('input', { name: 'publisher', value: work.publisher || '' })),
+      el('label', null, el('span', { text: t('Yayın yılı') }),
+        el('input', { name: 'year', type: 'number', min: '1', max: '9999', value: work.publication_year || '' })),
+      el('label', { class: 'wide' }, el('span', { text: t('Konular (virgülle)') }),
+        el('input', { name: 'subjects', value: (work.subjects || []).join(', ') })),
+      el('div', { class: 'adm-form-actions' },
+        el('button', { class: 'adm-btn', type: 'button', text: t('Vazgeç'), onclick: () => { delete state.draft.editWork; render(); } }),
+        el('button', { class: 'adm-btn primary', type: 'submit', text: t('Künyeyi kaydet') })));
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const data = new FormData(form);
+      const body = {
+        title: String(data.get('title') || '').trim(),
+        subtitle: String(data.get('subtitle') || '').trim() || null,
+        language: String(data.get('language') || '').trim(),
+        publisher: String(data.get('publisher') || '').trim() || null,
+        year: data.get('year') ? Number(data.get('year')) : null,
+        subjects: String(data.get('subjects') || '').split(',').map((item) => item.trim()).filter(Boolean),
+      };
+      try {
+        await api(`/api/books/${encodeURIComponent(work.id)}`, {
+          method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+        });
+        clearDirty(); toast(t('Künye kaydedildi.'));
+        delete state.draft.editWork;
+        await load(true);
+      } catch (error) {
+        toast(error.message === 'shared catalogue record'
+          ? t('Paylaşılan katalog kaydı buradan düzenlenemez.')
+          : t('Künye kaydedilemedi.'));
+      }
+    });
+    return el('section', { class: 'adm-card' },
+      el('div', { class: 'adm-card-head' },
+        el('h2', { text: t('Künye') }),
+        el('button', {
+          class: 'adm-btn', type: 'button', text: editing ? t('Vazgeç') : t('Künyeyi düzenle'),
+          onclick: () => { if (editing) delete state.draft.editWork; else state.draft.editWork = work.id; render(); },
+        })),
+      definition([
+        ['Başlık', work.title], ['Alt başlık', work.subtitle], ['Yayıncı', work.publisher],
+        ['Yayın yılı', work.publication_year ? String(work.publication_year) : ''],
+        ['Dil', work.language?.toUpperCase()], ['Tür', contentTypeLabel(work.content_type || 'monograph')],
+        ['Konular', (work.subjects || []).join(', ')], ['Eser kimliği', work.id],
+      ]),
+      el('p', { class: 'adm-hint', text: t('Paylaşılan (global) katalog kayıtları kurum yöneticisi tarafından değiştirilemez; sunucu bunu reddeder.') }),
+      editing ? form : null);
+  }
+
+  function workFiles(work) {
+    const assets = work.assets || [];
+    if (!assets.length) return el('section', { class: 'adm-card' }, placeholder(t('Bu eser için dosya kaydı yok.'), t('Dosya ekleme katalog içe aktarma akışından yapılır.')));
+    return el('section', { class: 'adm-card' },
+      el('div', { class: 'adm-card-head' }, el('h2', { text: t('Dosyalar ve formatlar') })),
+      el('div', { class: 'adm-table-wrap' },
+        el('table', { class: 'adm-table' },
+          el('thead', null, el('tr', null,
+            el('th', { text: t('Format') }), el('th', { text: t('Dosya') }), el('th', { text: t('Sayfa') }),
+            el('th', { text: t('İçerik') }), el('th', { text: t('İzinler') }))),
+          el('tbody', null, assets.map((asset) => el('tr', null,
+            el('td', null, el('span', { class: `adm-badge ${String(asset.format).toLowerCase()}`, text: String(asset.format).toUpperCase() })),
+            el('td', null, el('span', { class: `adm-state ${asset.storage_key ? 'ok' : 'warn'}`, text: asset.storage_key ? t('Dosya bağlı') : t('Dosya bağlı değil') })),
+            el('td', { text: asset.page_count ? String(asset.page_count) : '—' }),
+            el('td', { text: accessLabel(asset.access_status) }),
+            el('td', { text: [asset.allow_copy ? t('Kopya') : t('Kopya yok'),
+              asset.allow_download ? t('İndirme') : t('İndirme yok'),
+              asset.allow_print ? t('Yazdırma') : t('Yazdırma yok'),
+              asset.watermark ? t('Filigran') : t('Filigran yok')].join(' · ') })))))));
+  }
+
+  function workCollections(work) {
+    const collections = state.data?.collections || [];
+    const current = new Set((work.collection_ids || []).map(String));
+    const candidates = collections.filter((collection) => !current.has(String(collection.id)));
+    const select = el('select', { 'aria-label': t('Koleksiyon seç') },
+      candidates.length
+        ? candidates.map((collection) => el('option', { value: collection.id, text: collection.title }))
+        : el('option', { value: '', text: t('Eklenecek koleksiyon yok') }));
+    return el('section', { class: 'adm-card' },
+      el('div', { class: 'adm-card-head' }, el('h2', { text: t('Koleksiyonlar') })),
+      el('ul', { class: 'adm-list' },
+        collections.filter((collection) => current.has(String(collection.id))).map((collection) => el('li', null,
+          el('a', { href: `/admin/collections/${collection.id}`, 'data-link': true, text: collection.title }),
+          el('span', { text: `${collection.item_count} ${t('eser')} · ${visibilityLabel(collection.visibility)}` }),
+          el('button', {
+            class: 'adm-mini', type: 'button', text: t('Çıkar'),
+            onclick: async () => {
+              try {
+                await api(`/api/admin/collections/${encodeURIComponent(collection.id)}/items/${encodeURIComponent(work.id)}`, { method: 'DELETE' });
+                clearDirty(); toast(t('Eser koleksiyondan çıkarıldı; eser silinmedi.'));
+                await load(true);
+              } catch { toast(t('İşlem tamamlanamadı')); }
+            },
+          }))),
+        current.size ? null : el('li', null, el('span', { text: t('Bu eser hiçbir koleksiyonda değil.') }))),
+      el('p', { class: 'adm-hint', text: t('Koleksiyondan çıkarmak eseri veya dosyayı silmez. Koleksiyon kapsamlı grant’in kapsamı değişir; grant kaydı kendiliğinden değişmez.') }),
+      el('div', { class: 'adm-inline-form' }, select,
+        el('button', {
+          class: 'adm-btn primary', type: 'button', text: t('Koleksiyona ekle'),
+          onclick: async () => {
+            if (!select.value) return;
+            try {
+              await api(`/api/admin/collections/${encodeURIComponent(select.value)}/items`, {
+                method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ workId: work.id }),
+              });
+              clearDirty(); toast(t('Eser koleksiyona eklendi.'));
+              await load(true);
+            } catch { toast(t('İşlem tamamlanamadı')); }
+          },
+        })));
+  }
+
+  function diagnosisBlock(body) {
+    return el('div', { class: `adm-verdict ${body.decision?.can_open ? 'ok' : 'blocked'}` },
+      el('strong', { text: reasonLabel(body.decision?.reason) }),
+      el('span', { text: `${body.user?.display_name || body.user?.email} · ${body.work?.title}` }),
+      body.decision?.hints?.length
+        ? el('span', { class: 'adm-hint', text: `${t('İpuçları')}: ${body.decision.hints.map(reasonLabel).join(' · ')}` })
+        : null,
+      el('div', { class: 'adm-list' }, (body.grants || []).map((grant) => el('div', { class: 'adm-grant-row' },
+        el('span', { class: `adm-dotstate ${grant.state}`, text: grantStateLabel(grant.state) }),
+        el('span', { text: `${grant.subject_type} · ${grant.scope_type}${grant.scope ? `: ${grant.scope}` : ''}` }),
+        el('span', { text: grant.covers_work === null ? '—' : (grant.covers_work ? t('kapsıyor') : t('kapsamıyor')) })))));
+  }
+
+  function workAccess(work) {
+    const grants = grantsForWork(work);
+    const users = state.data?.users || [];
+    const diagnosis = state.diagnosis?.workId === work.id ? state.diagnosis : null;
+    const userSelect = el('select', { 'aria-label': t('Kullanıcı seç') },
+      users.map((user) => el('option', { value: user.id, text: `${user.display_name} · ${user.email}` })));
+    const result = el('div', { class: 'adm-diagnosis', 'aria-live': 'polite' },
+      diagnosis ? diagnosisBlock(diagnosis.body)
+        : el('p', { class: 'adm-hint', text: t('Bir kullanıcı seçip mevcut diagnoseAccess() kararını görün.') }));
+    return el('section', { class: 'adm-card' },
+      el('div', { class: 'adm-card-head' },
+        el('h2', { text: t('Bu eseri kapsayan grant’ler') }),
+        el('span', { class: 'adm-hint', text: `${grants.length} ${t('grant')}` })),
+      grants.length ? el('div', { class: 'adm-table-wrap' },
+        el('table', { class: 'adm-table' },
+          el('thead', null, el('tr', null,
+            el('th', { text: t('Kapsam') }), el('th', { text: t('Özne') }), el('th', { text: t('Durum') }), el('th', { text: t('Bitiş') }))),
+          el('tbody', null, grants.map((grant) => el('tr', null,
+            el('td', { text: scopeLabel(grant) }),
+            el('td', { text: subjectLabel(grant) }),
+            el('td', null, el('span', { class: `adm-dotstate ${grant.state}`, text: grantStateLabel(grant.state) })),
+            el('td', { text: grant.valid_to ? formatDate(grant.valid_to) : '—' }))))))
+        : placeholder(t('Bu eseri kapsayan grant yok.'), t('Eser yalnız katalogda görünür; kimse açamaz.')),
+      el('div', { class: 'adm-card-head sub' }, el('h2', { text: t('Kullanıcı erişim teşhisi') })),
+      el('div', { class: 'adm-inline-form' }, userSelect,
+        el('button', {
+          class: 'adm-btn', type: 'button', text: t('Teşhis et'),
+          onclick: async () => {
+            if (!userSelect.value) return;
+            result.textContent = t('Hesaplanıyor…');
+            try {
+              const body = await api(`/api/admin/access-diagnosis?userId=${encodeURIComponent(userSelect.value)}&workId=${encodeURIComponent(work.id)}`);
+              state.diagnosis = { workId: work.id, body };
+              render();
+            } catch (error) { result.textContent = error.message; }
+          },
+        })),
+      result);
+  }
+
+  function workActivity(work) {
+    const key = `work:${work.id}`;
+    const cached = state.activity?.key === key ? state.activity : null;
+    if (!cached && !state.activityLoading) {
+      state.activityLoading = true;
+      api(`/api/admin/activity?objectType=work&objectId=${encodeURIComponent(work.id)}&limit=50`)
+        .then((response) => { state.activity = { key, events: response.events || [] }; })
+        .catch((error) => { state.activity = { key, events: [], error }; })
+        .finally(() => { state.activityLoading = false; if (state.route?.name === 'admin.work') render(); });
+    }
+    return el('section', { class: 'adm-card' },
+      el('div', { class: 'adm-card-head' }, el('h2', { text: t('İşlem geçmişi') }),
+        el('span', { class: 'adm-hint', text: t('Son 50 kayıt gösterilir; künye düzenlemeleri, dosya okuma/indirme ve koleksiyon değişiklikleri.') })),
+      el('div', { class: 'adm-activity' },
+        cached?.error ? el('p', { class: 'adm-hint', text: cached.error.message })
+          : cached ? activityTable(cached.events) : el('p', { class: 'adm-hint', text: t('Yükleniyor…') })));
+  }
+
+  function activityTable(events) {
+    if (!events?.length) return placeholder(t('Kayıt yok.'), t('Bu nesne için henüz denetim kaydı yazılmamış.'));
+    return el('div', { class: 'adm-table-wrap' },
+      el('table', { class: 'adm-table' },
+        el('thead', null, el('tr', null,
+          el('th', { text: t('Zaman') }), el('th', { text: t('İşlem') }), el('th', { text: t('Kullanıcı') }), el('th', { text: t('Nesne') }))),
+        el('tbody', null, events.map((event) => el('tr', null,
+          el('td', { class: 'adm-nowrap', text: formatDate(event.created_at) }),
+          el('td', { text: actionLabel(event.action) }),
+          el('td', { text: event.actor_email || '—' }),
+          el('td', { class: 'adm-mono', text: `${event.object_type || ''} ${String(event.object_id || '').slice(0, 8)}` }))))));
+  }
+
+  // ---------- collections ----------
+  function renderCollections() {
+    const collections = state.data?.collections || [];
+    const createForm = el('form', { class: 'adm-inline-form' },
+      el('label', { class: 'adm-field' }, el('span', { text: t('Yeni koleksiyon') }),
+        el('input', { name: 'title', required: true, maxlength: '160', placeholder: t('Örn. Tıp Fakültesi') })),
+      el('label', { class: 'adm-field' }, el('span', { text: t('Görünürlük') }),
+        el('select', { name: 'visibility' },
+          el('option', { value: 'tenant', text: t('Kuruma açık') }),
+          el('option', { value: 'public', text: t('Herkese açık') }),
+          el('option', { value: 'private', text: t('Özel') }))),
+      el('button', { class: 'adm-btn primary', type: 'submit', text: t('Koleksiyon oluştur') }));
+    createForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const data = new FormData(createForm);
+      try {
+        await api('/api/admin/collections', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ title: String(data.get('title') || '').trim(), visibility: data.get('visibility') }),
+        });
+        clearDirty(); toast(t('Koleksiyon oluşturuldu.'));
+        createForm.reset();
+        await load(true);
+      } catch (error) {
+        toast(error.message === 'title required' ? t('Koleksiyon adı gerekli.') : t('Koleksiyon oluşturulamadı.'));
+      }
+    });
+    return el('div', { class: 'adm-page' },
+      el('header', { class: 'adm-page-head' },
+        el('div', null,
+          el('p', { class: 'adm-eyebrow', text: t('LIBREAD / YÖNETİM') }),
+          el('h1', { text: t('Koleksiyonlar') }),
+          el('p', { class: 'adm-lede', text: t('Koleksiyonlar eserleri gruplar; koleksiyon kapsamlı grant’in erişimini belirler.') }))),
+      scopeBanner(),
+      el('section', { class: 'adm-card' },
+        el('div', { class: 'adm-card-head' }, el('h2', { text: t('Yeni koleksiyon') })), createForm),
+      el('section', { class: 'adm-card' },
+        el('div', { class: 'adm-card-head' }, el('h2', { text: t('Koleksiyon listesi') }),
+          el('span', { class: 'adm-hint', text: `${collections.length}` })),
+        collections.length ? el('div', { class: 'adm-table-wrap' },
+          el('table', { class: 'adm-table' },
+            el('thead', null, el('tr', null,
+              el('th', { text: t('Koleksiyon') }), el('th', { text: t('Görünürlük') }), el('th', { text: t('Eser') }), el('th', { text: t('Grant') }), el('th', { text: '' }))),
+            el('tbody', null, collections.map((collection) => {
+              const grants = (state.grants || []).filter((grant) => grant.scope_type === 'collection' && String(grant.scope_id) === String(collection.id));
+              return el('tr', null,
+                el('td', null, el('a', { class: 'adm-row-title', href: `/admin/collections/${collection.id}`, 'data-link': true, text: collection.title })),
+                el('td', { text: visibilityLabel(collection.visibility) }),
+                el('td', { text: String(collection.item_count || 0) }),
+                el('td', { text: String(grants.length) }),
+                el('td', null, el('a', { class: 'adm-row-link', href: `/admin/collections/${collection.id}`, 'data-link': true, text: t('Ayrıntı') })));
+            }))))
+          : placeholder(t('Koleksiyon yok.'), t('İlk koleksiyonu yukarıdaki formdan oluşturun.'))));
+  }
+
+  function collectionDetail(route) {
+    const collection = collectionById(route.params.id);
+    if (!collection) return placeholder(t('Koleksiyon bulunamadı.'), t('Bu koleksiyon bu kurumun kapsamında değil.'));
+    const works = state.data?.works || [];
+    const members = works.filter((work) => (work.collection_ids || []).map(String).includes(String(collection.id)));
+    const memberIds = new Set(members.map((work) => String(work.id)));
+    const query = String(state.draft.collectionQuery || '').toLocaleLowerCase('tr');
+    const candidates = works.filter((work) => !memberIds.has(String(work.id))
+      && (!query || String(work.title).toLocaleLowerCase('tr').includes(query))).slice(0, 50);
+    const grants = (state.grants || []).filter((grant) => grant.scope_type === 'collection' && String(grant.scope_id) === String(collection.id));
+
+    const rename = el('form', { class: 'adm-inline-form' },
+      el('label', { class: 'adm-field grow' }, el('span', { text: t('Koleksiyon adı') }),
+        el('input', { name: 'title', value: collection.title, maxlength: '160', required: true })),
+      el('button', { class: 'adm-btn', type: 'submit', text: t('Adı kaydet') }));
+    rename.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const data = new FormData(rename);
+      try {
+        await api(`/api/admin/collections/${encodeURIComponent(collection.id)}`, {
+          method: 'PATCH', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ title: String(data.get('title') || '').trim() }),
+        });
+        clearDirty(); toast(t('Koleksiyon güncellendi.'));
+        await load(true);
+      } catch { toast(t('Koleksiyon güncellenemedi.')); }
+    });
+    const search = el('input', {
+      type: 'search', placeholder: t('Eser ara'), value: state.draft.collectionQuery || '',
+      oninput: (event) => { state.draft.collectionQuery = event.target.value; render(); },
+    });
+    const select = el('select', { 'aria-label': t('Eser seç') },
+      candidates.length ? candidates.map((work) => el('option', { value: work.id, text: work.title }))
+        : el('option', { value: '', text: t('Eklenecek eser yok') }));
+    return el('div', { class: 'adm-page' },
+      el('div', { class: 'adm-back-row' }, el('a', { class: 'adm-back', href: '/admin/collections', 'data-link': true }, el('span', { html: icon('back') }), t('Koleksiyonlar'))),
+      el('header', { class: 'adm-page-head' },
+        el('div', null,
+          el('p', { class: 'adm-eyebrow', text: t('Koleksiyon ayrıntısı') }),
+          el('h1', { text: collection.title }),
+          el('p', { class: 'adm-lede', text: `${members.length} ${t('eser')} · ${visibilityLabel(collection.visibility)}` }))),
+      el('section', { class: 'adm-card' }, el('div', { class: 'adm-card-head' }, el('h2', { text: t('Koleksiyon bilgisi') })), rename),
+      el('section', { class: 'adm-card' },
+        el('div', { class: 'adm-card-head' }, el('h2', { text: t('Eserler') }), el('span', { class: 'adm-hint', text: `${members.length}` })),
+        members.length ? el('ul', { class: 'adm-list' }, members.map((work) => el('li', null,
+          el('a', { href: `/admin/works/${work.id}`, 'data-link': true, text: work.title }),
+          el('span', { class: 'adm-badges' }, badgesFor(work)),
+          el('button', {
+            class: 'adm-mini', type: 'button', text: t('Çıkar'),
+            onclick: async () => {
+              try {
+                await api(`/api/admin/collections/${encodeURIComponent(collection.id)}/items/${encodeURIComponent(work.id)}`, { method: 'DELETE' });
+                clearDirty(); toast(t('Eser koleksiyondan çıkarıldı; eser silinmedi.'));
+                await load(true);
+              } catch { toast(t('İşlem tamamlanamadı')); }
+            },
+          }))))
+          : placeholder(t('Koleksiyon boş.'), t('Aşağıdan eser ekleyin.')),
+        el('div', { class: 'adm-inline-form' }, search, select,
+          el('button', {
+            class: 'adm-btn primary', type: 'button', text: t('Ekle'),
+            onclick: async () => {
+              if (!select.value) return;
+              try {
+                await api(`/api/admin/collections/${encodeURIComponent(collection.id)}/items`, {
+                  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ workId: select.value }),
+                });
+                clearDirty(); toast(t('Eser koleksiyona eklendi.'));
+                delete state.draft.collectionQuery;
+                await load(true);
+              } catch { toast(t('İşlem tamamlanamadı')); }
+            },
+          }))),
+      el('section', { class: 'adm-card' },
+        el('div', { class: 'adm-card-head' },
+          el('h2', { text: t('Erişime etkisi') }), el('span', { class: 'adm-hint', text: `${grants.length} ${t('grant')}` })),
+        grants.length ? el('div', { class: 'adm-table-wrap' },
+          el('table', { class: 'adm-table' },
+            el('thead', null, el('tr', null, el('th', { text: t('Özne') }), el('th', { text: t('Durum') }), el('th', { text: t('Kapsadığı eser') }))),
+            el('tbody', null, grants.map((grant) => el('tr', null,
+              el('td', { text: subjectLabel(grant) }),
+              el('td', null, el('span', { class: `adm-dotstate ${grantStateOf(grant)}`, text: grantStateLabel(grantStateOf(grant)) })),
+              el('td', { text: `${members.filter((work) => grantMatchesBook(grant, work)).length} ${t('eser')}` }))))))
+          : placeholder(t('Bu koleksiyona bağlı grant yok.'), t('Koleksiyon grant’i oluşturmak için Erişim bölümünü kullanın.')),
+        el('p', { class: 'adm-hint', text: t('Koleksiyona eser eklemek, koleksiyon kapsamlı grant’in kapsamını büyütür; grant kaydı silinmez veya değiştirilmez. Çıkarmak kapsamı daraltır.') })));
+  }
+
+  // ---------- files ----------
+  function renderFiles() {
+    const works = state.data?.works || [];
+    const rows = [];
+    for (const work of works) for (const asset of work.assets || []) rows.push({ work, asset, format: String(asset.format).toLowerCase() });
+    const filtered = rows.filter((row) => {
+      if (state.format && state.format !== 'missing' && state.format !== 'restricted' && row.format !== state.format) return false;
+      if (state.format === 'missing' && row.asset.storage_key) return false;
+      if (state.format === 'restricted' && row.asset.access_status === 'open') return false;
+      return true;
+    });
+    const chips = [
+      ['', `${rows.length} ${t('dosya')}`],
+      ['pdf', `PDF ${rows.filter((row) => row.format === 'pdf').length}`],
+      ['epub', `EPUB ${rows.filter((row) => row.format === 'epub').length}`],
+      ['missing', `${t('Dosyası eksik')} ${rows.filter((row) => !row.asset.storage_key).length}`],
+      ['restricted', `${t('İçerik kısıtlı')} ${rows.filter((row) => row.asset.access_status !== 'open').length}`],
+    ];
+    return el('div', { class: 'adm-page' },
+      el('header', { class: 'adm-page-head' },
+        el('div', null,
+          el('p', { class: 'adm-eyebrow', text: t('LIBREAD / YÖNETİM') }),
+          el('h1', { text: t('Dosyalar ve formatlar') }),
+          el('p', { class: 'adm-lede', text: t('Her format etiketi gerçek bir asset kaydından gelir; olmayan format gösterilmez.') }))),
+      scopeBanner(),
+      el('section', { class: 'adm-card' },
+        el('div', { class: 'adm-chips' }, chips.map(([value, label]) => el('button', {
+          type: 'button', class: `adm-chip${state.format === value ? ' active' : ''}`, 'aria-pressed': String(state.format === value),
+          text: label, onclick: () => { state.format = value; render(); },
+        }))),
+        filtered.length ? el('div', { class: 'adm-table-wrap' },
+          el('table', { class: 'adm-table' },
+            el('thead', null, el('tr', null,
+              el('th', { text: t('Eser') }), el('th', { text: t('Format') }), el('th', { text: t('Dosya') }),
+              el('th', { text: t('Sayfa') }), el('th', { text: t('İçerik') }))),
+            el('tbody', null, filtered.map(({ work, asset, format }) => el('tr', null,
+              el('td', null, el('a', { class: 'adm-row-title', href: `/admin/works/${work.id}`, 'data-link': true, text: work.title })),
+              el('td', null, el('span', { class: `adm-badge ${format}`, text: format.toUpperCase() })),
+              el('td', null, el('span', { class: `adm-state ${asset.storage_key ? 'ok' : 'warn'}`, text: asset.storage_key ? t('Bağlı') : t('Bağlı değil') })),
+              el('td', { text: asset.page_count ? String(asset.page_count) : '—' }),
+              el('td', { text: accessLabel(asset.access_status) }))))))
+          : placeholder(t('Eşleşen dosya yok.'), t('Filtreyi değiştirin.'))));
+  }
+
+  // ---------- users ----------
+  function renderUsers() {
+    const users = state.data?.users || [];
+    const groups = state.data?.groups || [];
+    const tab = ['users', 'groups', 'grants'].includes(state.draft.usersTab) ? state.draft.usersTab : 'users';
+    return el('div', { class: 'adm-page' },
+      el('header', { class: 'adm-page-head' },
+        el('div', null,
+          el('p', { class: 'adm-eyebrow', text: t('LIBREAD / YÖNETİM') }),
+          el('h1', { text: t('Kullanıcılar, gruplar ve erişim') }),
+          el('p', { class: 'adm-lede', text: t('Yalnız bu kurumun kullanıcıları ve erişim tanımları. Başka kurumun kaydı görünmez.') }))),
+      scopeBanner(),
+      el('div', { class: 'adm-tabs', role: 'tablist', 'aria-label': t('Erişim bölümleri') },
+        [['users', 'Kullanıcılar'], ['groups', 'Gruplar'], ['grants', 'Grant’ler']].map(([key, label]) => el('button', {
+          type: 'button', class: `adm-tab${key === tab ? ' active' : ''}`, role: 'tab', 'aria-selected': String(key === tab),
+          text: t(label), onclick: () => { state.draft.usersTab = key; render(); },
+        }))),
+      tab === 'users' ? usersTable(users) : tab === 'groups' ? groupsPanel(groups) : grantsPanel());
+  }
+
+  function usersTable(users) {
+    const query = state.query.trim().toLocaleLowerCase('tr');
+    return el('section', { class: 'adm-card' },
+      el('div', { class: 'adm-toolbar' },
+        el('label', { class: 'adm-search' }, el('span', { class: 'sr-only', text: t('Kullanıcı ara') }),
+          el('input', { type: 'search', placeholder: t('Ad veya e-posta ara'), value: state.query,
+            oninput: (event) => { state.query = event.target.value; render(); } })),
+        el('span', { class: 'adm-hint', text: `${users.length}` })),
+      el('div', { class: 'adm-table-wrap' },
+        el('table', { class: 'adm-table' },
+          el('thead', null, el('tr', null,
+            el('th', { text: t('Kullanıcı') }), el('th', { text: t('Rol') }), el('th', { text: t('Gruplar') }), el('th', { text: t('Grant') }), el('th', { text: '' }))),
+          el('tbody', null, users.filter((user) => !query || `${user.display_name} ${user.email}`.toLocaleLowerCase('tr').includes(query)).map((user) => {
+            const userGrants = (state.grants || []).filter((grant) => (grant.subject_type === 'user' && String(grant.subject_id) === String(user.id))
+              || (grant.subject_type === 'group' && (user.group_ids || []).map(String).includes(String(grant.subject_id))));
+            const names = (user.group_ids || []).map((id) => groupById(id)?.name).filter(Boolean);
+            return el('tr', null,
+              el('td', null, el('a', { class: 'adm-row-title', href: `/admin/users/${user.id}`, 'data-link': true, text: user.display_name || user.email }),
+                el('span', { class: 'adm-row-meta', text: user.email })),
+              el('td', null, el('span', { class: `adm-role adm-role-${user.role}`, text: roleLabel(user.role) })),
+              el('td', { text: names.join(', ') || '—' }),
+              el('td', { text: String(userGrants.length) }),
+              el('td', null, el('a', { class: 'adm-row-link', href: `/admin/users/${user.id}`, 'data-link': true, text: t('Ayrıntı') })));
+          })))));
+  }
+
+  function groupsPanel(groups) {
+    const users = state.data?.users || [];
+    const form = el('form', { class: 'adm-inline-form' },
+      el('label', { class: 'adm-field' }, el('span', { text: t('Yeni grup') }),
+        el('input', { name: 'name', required: true, maxlength: '120', placeholder: t('Örn. Tıp Fakültesi') })),
+      el('button', { class: 'adm-btn primary', type: 'submit', text: t('Grup oluştur') }));
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const data = new FormData(form);
+      try {
+        await api('/api/groups', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: String(data.get('name') || '').trim() }) });
+        clearDirty(); toast(t('Grup oluşturuldu.'));
+        form.reset();
+        await load(true);
+      } catch (error) { toast(error.message); }
+    });
+    return el('section', { class: 'adm-card' },
+      el('div', { class: 'adm-card-head' }, el('h2', { text: t('Gruplar') })),
+      form,
+      groups.length ? el('ul', { class: 'adm-list groups' }, groups.map((group) => {
+        const members = users.filter((user) => (user.group_ids || []).map(String).includes(String(group.id)));
+        const email = el('input', { type: 'email', placeholder: t('Üye e-postası'), 'aria-label': t('Üye e-postası') });
+        return el('li', { class: 'adm-group' },
+          el('div', { class: 'adm-group-head' }, el('strong', { text: group.name }), el('span', { class: 'adm-hint', text: `${members.length} ${t('üye')}` })),
+          members.length ? el('div', { class: 'adm-badges' }, members.map((user) => el('span', { class: 'adm-tag', text: user.display_name || user.email })))
+            : el('span', { class: 'adm-hint', text: t('Üye yok.') }),
+          el('div', { class: 'adm-inline-form tight' }, email,
+            el('button', {
+              class: 'adm-btn', type: 'button', text: t('Üye ekle'),
+              onclick: async () => {
+                if (!email.value.trim()) return;
+                try {
+                  await api(`/api/groups/${encodeURIComponent(group.id)}/members`, {
+                    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: email.value.trim() }),
+                  });
+                  clearDirty(); toast(t('Üye eklendi.'));
+                  email.value = '';
+                  await load(true);
+                } catch (error) { toast(error.message); }
+              },
+            })));
+      })) : placeholder(t('Grup yok.'), t('Gruplar toplu erişim tanımlamak için kullanılır.')));
+  }
+
+  function grantsPanel() {
+    const users = state.data?.users || [];
+    const groups = state.data?.groups || [];
+    const collections = state.data?.collections || [];
+    const works = state.data?.works || [];
+    const subjectType = state.draft.grantSubject || 'group';
+    const scopeType = state.draft.grantScope || 'collection';
+    const form = el('form', { class: 'adm-form wide' });
+    const subjectField = subjectType === 'user'
+      ? el('select', { name: 'subject' }, users.map((user) => el('option', { value: user.id, text: `${user.display_name} · ${user.email}` })))
+      : subjectType === 'group'
+        ? el('select', { name: 'subject' }, groups.map((group) => el('option', { value: group.id, text: group.name })))
+        : el('input', { type: 'hidden', name: 'subject', value: '' });
+    const scopeField = scopeType === 'collection'
+      ? el('select', { name: 'scope' }, collections.map((collection) => el('option', { value: collection.id, text: collection.title })))
+      : scopeType === 'title'
+        ? el('select', { name: 'scope' }, works.map((work) => el('option', { value: work.id, text: work.title })))
+        : ['publisher', 'subject'].includes(scopeType)
+          ? el('input', { name: 'scope', required: true, placeholder: scopeType === 'publisher' ? t('Yayıncı adı') : t('Konu adı') })
+          : el('input', { type: 'hidden', name: 'scope', value: '' });
+    form.append(
+      el('label', null, el('span', { text: t('Kime') }),
+        el('select', { onchange: (event) => { state.draft.grantSubject = event.target.value; render(); } },
+          el('option', { value: 'group', text: t('Grup'), selected: subjectType === 'group' }),
+          el('option', { value: 'user', text: t('Kullanıcı'), selected: subjectType === 'user' }),
+          el('option', { value: 'tenant', text: t('Tüm kurum'), selected: subjectType === 'tenant' }))),
+      el('label', null, el('span', { text: t('Kapsam') }),
+        el('select', { onchange: (event) => { state.draft.grantScope = event.target.value; render(); } },
+          el('option', { value: 'collection', text: t('Koleksiyon'), selected: scopeType === 'collection' }),
+          el('option', { value: 'title', text: t('Eser'), selected: scopeType === 'title' }),
+          el('option', { value: 'publisher', text: t('Yayıncı'), selected: scopeType === 'publisher' }),
+          el('option', { value: 'subject', text: t('Konu'), selected: scopeType === 'subject' }),
+          el('option', { value: 'all', text: t('Tüm yayınlar'), selected: scopeType === 'all' }))),
+      el('label', null, el('span', { text: subjectType === 'user' ? t('Kullanıcı') : subjectType === 'group' ? t('Grup') : t('Kurum') }), subjectField),
+      el('label', null, el('span', { text: t('Kapsam değeri') }), scopeField),
+      el('div', { class: 'adm-form-actions' },
+        el('button', { class: 'adm-btn primary', type: 'submit', text: t('Grant ekle') })));
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const data = new FormData(form);
+      const body = {
+        subjectType,
+        subjectGroup: subjectType === 'group' ? String(data.get('subject') || '') : undefined,
+        subjectEmail: subjectType === 'user' ? (userById(data.get('subject'))?.email || '') : undefined,
+        scopeType,
+        scopeId: ['collection', 'title'].includes(scopeType) ? String(data.get('scope') || '') : null,
+        scopeKey: ['publisher', 'subject'].includes(scopeType) ? String(data.get('scope') || '').trim() : null,
+      };
+      try {
+        await api('/api/grants', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+        clearDirty(); toast(t('Grant eklendi.'));
+        await load(true);
+      } catch (error) { toast(error.message || t('Grant eklenemedi.')); }
+    });
+    const grants = state.grants || [];
+    return el('section', { class: 'adm-card' },
+      el('div', { class: 'adm-card-head' }, el('h2', { text: t('Erişim grant’leri') }), el('span', { class: 'adm-hint', text: `${grants.length}` })),
+      form,
+      el('div', { class: 'adm-table-wrap' },
+        el('table', { class: 'adm-table' },
+          el('thead', null, el('tr', null,
+            el('th', { text: t('Özne') }), el('th', { text: t('Kapsam') }), el('th', { text: t('Durum') }), el('th', { text: t('Bitiş') }), el('th', { text: '' }))),
+          el('tbody', null, grants.map((grant) => el('tr', null,
+            el('td', { text: subjectLabel(grant) }),
+            el('td', { text: scopeLabel(grant) }),
+            el('td', null, el('span', { class: `adm-dotstate ${grantStateOf(grant)}`, text: grantStateLabel(grantStateOf(grant)) })),
+            el('td', { text: grant.valid_to ? formatDate(grant.valid_to) : '—' }),
+            el('td', null, el('button', {
+              class: 'adm-mini danger', type: 'button', text: t('Sil'),
+              onclick: async () => {
+                try {
+                  await api(`/api/grants/${encodeURIComponent(grant.id)}`, { method: 'DELETE' });
+                  clearDirty(); toast(t('Grant silindi.'));
+                  await load(true);
+                } catch { toast(t('Grant silinemedi.')); }
+              },
+            }))))))));
+  }
+
+  function renderUserDetail(route) {
+    const user = userById(route.params.id);
+    if (!user) return placeholder(t('Kullanıcı bulunamadı.'), t('Bu kullanıcı bu kurumun kapsamında değil.'));
+    const groups = (user.group_ids || []).map((id) => groupById(id)).filter(Boolean);
+    const grants = (state.grants || []).filter((grant) => (grant.subject_type === 'user' && String(grant.subject_id) === String(user.id))
+      || (grant.subject_type === 'group' && (user.group_ids || []).map(String).includes(String(grant.subject_id))));
+    const works = state.data?.works || [];
+    const select = el('select', { 'aria-label': t('Eser seç') }, works.map((work) => el('option', { value: work.id, text: work.title })));
+    const diagnosis = state.diagnosis?.userId === user.id ? state.diagnosis : null;
+    const result = el('div', { class: 'adm-diagnosis', 'aria-live': 'polite' },
+      diagnosis ? diagnosisBlock(diagnosis.body)
+        : el('p', { class: 'adm-hint', text: t('Bir eser seçip mevcut diagnoseAccess() kararını görün.') }));
+    return el('div', { class: 'adm-page' },
+      el('div', { class: 'adm-back-row' }, el('a', { class: 'adm-back', href: '/admin/users', 'data-link': true }, el('span', { html: icon('back') }), t('Kullanıcılar'))),
+      el('header', { class: 'adm-page-head' },
+        el('div', null,
+          el('p', { class: 'adm-eyebrow', text: t('Kullanıcı ayrıntısı') }),
+          el('h1', { text: user.display_name || user.email }),
+          el('p', { class: 'adm-lede', text: user.email }))),
+      el('section', { class: 'adm-card' },
+        el('div', { class: 'adm-card-head' }, el('h2', { text: t('Hesap') })),
+        definition([['Ad', user.display_name], ['E-posta', user.email], ['Rol', roleLabel(user.role)], ['Kimlik', user.id]])),
+      el('section', { class: 'adm-card' },
+        el('div', { class: 'adm-card-head' }, el('h2', { text: t('Gruplar') }), el('span', { class: 'adm-hint', text: `${groups.length}` })),
+        groups.length ? el('div', { class: 'adm-badges' }, groups.map((group) => el('span', { class: 'adm-tag', text: group.name })))
+          : el('p', { class: 'adm-hint', text: t('Kullanıcı hiçbir grupta değil.') })),
+      el('section', { class: 'adm-card' },
+        el('div', { class: 'adm-card-head' }, el('h2', { text: t('Erişim tanımları') }), el('span', { class: 'adm-hint', text: `${grants.length}` })),
+        grants.length ? el('div', { class: 'adm-table-wrap' },
+          el('table', { class: 'adm-table' },
+            el('thead', null, el('tr', null, el('th', { text: t('Kaynak') }), el('th', { text: t('Kapsam') }), el('th', { text: t('Durum') }))),
+            el('tbody', null, grants.map((grant) => el('tr', null,
+              el('td', { text: grant.subject_type === 'user' ? t('Doğrudan') : `${t('Grup')}: ${subjectLabel(grant)}` }),
+              el('td', { text: scopeLabel(grant) }),
+              el('td', null, el('span', { class: `adm-dotstate ${grantStateOf(grant)}`, text: grantStateLabel(grantStateOf(grant)) })))))))
+          : el('p', { class: 'adm-hint', text: t('Doğrudan veya grup üzerinden grant yok.') })),
+      el('section', { class: 'adm-card' },
+        el('div', { class: 'adm-card-head' }, el('h2', { text: t('Erişim teşhisi') })),
+        el('div', { class: 'adm-inline-form' }, select,
+          el('button', {
+            class: 'adm-btn', type: 'button', text: t('Teşhis et'),
+            onclick: async () => {
+              if (!select.value) return;
+              result.textContent = t('Hesaplanıyor…');
+              try {
+                const body = await api(`/api/admin/access-diagnosis?userId=${encodeURIComponent(user.id)}&workId=${encodeURIComponent(select.value)}`);
+                state.diagnosis = { userId: user.id, body };
+                render();
+              } catch (error) { result.textContent = error.message; }
+            },
+          })),
+        result));
+  }
+
+  // ---------- settings ----------
+  function ensureSettings() {
+    if (state.settingsLoading || state.settingsLoaded) return;
+    state.settingsLoading = true;
+    Promise.all([
+      api('/api/admin/ai').then((ai) => ({ ai })).catch((error) => ({ error })),
+      api('/api/admin/local-documents').then((value) => ({ value })).catch((error) => ({ error })),
+      api('/api/admin/audit').then((rows) => ({ rows: rows || [] })).catch(() => ({ rows: [] })),
+    ]).then(([aiResult, localResult, auditResult]) => {
+      state.aiError = aiResult.error || null;
+      state.ai = aiResult.ai || null;
+      state.localDocsError = localResult.error || null;
+      state.localDocs = localResult.value || null;
+      state.settingsAudit = auditResult.rows || [];
+      state.settingsLoading = false;
+      state.settingsLoaded = true;
+      if (state.route?.name === 'admin.settings') render();
+    });
+  }
+
+  function renderSettings() {
+    ensureSettings();
+    if (!state.settingsLoaded) {
+      return el('div', { class: 'adm-page' }, el('p', { class: 'adm-hint', text: t('Yükleniyor…') }));
+    }
+    const ai = state.ai;
+    const localDocs = state.localDocs;
+    const draft = state.draft.settings || {};
+    const value = (key, fallback) => (draft[key] !== undefined ? draft[key] : fallback);
+    const setDraft = (key, next) => { state.draft.settings = { ...(state.draft.settings || {}), [key]: next }; };
+    const aiForm = ai ? (() => {
+      const form = el('form', { class: 'adm-form', id: 'adminAiForm' },
+        el('label', { class: 'adm-check' },
+          el('input', { type: 'checkbox', id: 'adminAiEnabled', name: 'enabled', checked: value('enabled', ai.effective.enabled), disabled: !ai.envEnabled }),
+          el('span', { text: t('Açıklama ve özet özelliği açık') })),
+        ai.envEnabled ? null : el('p', { class: 'adm-hint', text: t('Sunucuda kapalı: yapılandırma eksik ya da LIBREAD_AI_ENABLED açık değil. Panelden açılamaz.') }),
+        el('label', null, el('span', { text: t('Kullanıcı / dakika') }),
+          el('input', { id: 'adminPerMinute', name: 'perMinute', type: 'number', min: '1', max: String(ai.ceilings?.perMinute || ''), required: true, value: value('perMinute', ai.effective.perMinute) })),
+        el('label', null, el('span', { text: t('Kullanıcı / gün') }),
+          el('input', { id: 'adminPerUserDay', name: 'perUserDay', type: 'number', min: '1', max: String(ai.ceilings?.perUserDay || ''), required: true, value: value('perUserDay', ai.effective.perUserDay) })),
+        el('label', null, el('span', { text: t('Toplam / gün') }),
+          el('input', { id: 'adminPerGlobalDay', name: 'perGlobalDay', type: 'number', min: '1', max: String(ai.ceilings?.perGlobalDay || ''), required: true, value: value('perGlobalDay', ai.effective.perGlobalDay) })),
+        el('p', { class: 'adm-hint' }, el('span', { text: `${t('Sunucu sınırları')}: ${ai.ceilings?.perMinute ?? '—'} ${t('kullanıcı/dk')} · ${ai.ceilings?.perUserDay ?? '—'} ${t('kullanıcı/gün')} · ${ai.ceilings?.perGlobalDay ?? '—'} ${t('toplam/gün')}` })),
+        el('fieldset', { class: 'adm-fieldset' },
+          el('legend', { text: t('İzinli koleksiyonlar') }),
+          el('div', { class: 'adm-checks', id: 'adminCollections' }, (ai.collections || []).map((collection) => el('label', { class: 'adm-check' },
+            el('input', { type: 'checkbox', name: 'collection', value: collection.id, checked: value('collectionIds', ai.effective.collectionIds || []).includes(collection.id) }),
+            el('span', { text: collection.title }))))),
+        el('p', { class: 'adm-hint', text: t('Hesap numarası, erişim anahtarı ve model adı sunucuda tutulur; burada gösterilmez ve değiştirilemez.') }),
+        el('div', { class: 'adm-form-actions' }, el('button', { class: 'adm-btn primary', id: 'saveAdmin', type: 'submit', text: t('Kaydet') })));
+      form.addEventListener('change', (event) => {
+        const name = event.target.name;
+        if (!name) return;
+        if (name === 'collection') {
+          const current = new Set(value('collectionIds', ai.effective.collectionIds || []));
+          if (event.target.checked) current.add(event.target.value); else current.delete(event.target.value);
+          setDraft('collectionIds', [...current]);
+        } else if (name === 'enabled') setDraft('enabled', event.target.checked);
+        else setDraft(name, Number(event.target.value));
+      });
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const data = new FormData(form);
+        const payload = {
+          enabled: data.get('enabled') === 'on',
+          perMinute: Number(data.get('perMinute')), perUserDay: Number(data.get('perUserDay')),
+          perGlobalDay: Number(data.get('perGlobalDay')), collectionIds: data.getAll('collection').map(String),
+        };
+        try {
+          await api('/api/admin/ai', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+          delete state.draft.settings;
+          state.settingsLoaded = false;
+          clearDirty(); toast(t('Kaydedildi'));
+          ensureSettings();
+          render();
+          onSettingsChanged?.();
+        } catch { toast(t('Geçersiz değer. Sınırları ve koleksiyon seçimini kontrol edin.')); }
+      });
+      return form;
+    })() : null;
+
+    const localToggle = localDocs ? el('form', { class: 'adm-form' },
+      el('div', { class: 'adm-toggle-row' },
+        el('div', null,
+          el('strong', { text: t('Kullanıcılar kendi PDF ve EPUB belgelerini cihazlarında okuyabilir.') }),
+          el('p', { class: 'adm-hint', text: localDocs.enabled
+            ? t('Belgelerim açık; cihazdaki belgeler ve notlar yerel kalır.')
+            : t('Belgelerim kapalı. Kapatmak cihazdaki belge ve notları silmez.') })),
+        el('label', { class: 'adm-switch' },
+          el('input', { type: 'checkbox', name: 'enabled', checked: localDocs.enabled }),
+          el('span', { class: 'adm-switch-track', 'aria-hidden': 'true' }),
+          el('span', { class: 'adm-switch-text', text: localDocs.enabled ? t('Açık') : t('Kapalı') }))),
+      el('p', { class: 'adm-hint', text: t('Kullanıcının yerel dosyaları ve notları yönetici tarafından görüntülenemez.') }),
+      el('div', { class: 'adm-form-actions' }, el('button', { class: 'adm-btn primary', type: 'submit', text: t('Belgelerim ayarını kaydet') }))) : null;
+    localToggle?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const enabled = localToggle.querySelector('[name="enabled"]').checked;
+      try {
+        await api('/api/admin/local-documents', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled }) });
+        state.settingsLoaded = false;
+        clearDirty(); toast(t('Kaydedildi'));
+        ensureSettings();
+        render();
+        onSettingsChanged?.();
+      } catch { toast(t('Belgelerim ayarı kaydedilemedi.')); }
+    });
+
+    const usage = ai?.usage || {};
+    const today = Array.isArray(usage.days) ? usage.days[0] : null;
+    const top = Array.isArray(usage.topToday) ? usage.topToday : [];
+    // Settings history keeps the before/after summary: "what changed" is the useful part of
+    // an audit row here, and the payload is already counts and booleans (no secrets).
+    const detailSummary = (detail) => {
+      const before = detail?.before || {};
+      const after = detail?.after || {};
+      const parts = [];
+      if (after.enabled !== undefined) parts.push(`${t('ayar açık')}: ${before.enabled ? t('evet') : t('hayır')} → ${after.enabled ? t('evet') : t('hayır')}`);
+      if (after.perGlobalDay !== undefined) parts.push(`${t('toplam/gün')}: ${before.perGlobalDay ?? '—'} → ${after.perGlobalDay}`);
+      if (after.collectionIds !== undefined) parts.push(`${t('koleksiyon')}: ${(before.collectionIds || []).length} → ${(after.collectionIds || []).length}`);
+      return parts.join(' · ');
+    };
+    const auditRows = (state.settingsAudit || []).map((row) => ({
+      at: row.at || row.created_at, actor: row.actor_email || row.actor || '—',
+      action: row.action, detail: detailSummary(row.detail),
+    }));
+    // Name, e-mail and tenant as the old panel showed them; the name is left out when it is
+    // only the address again, and an unnamed user falls back to the id the server sent.
+    const usageLabel = (row) => {
+      const name = row.display_name && row.display_name !== row.email ? row.display_name : null;
+      const parts = [name, row.email, row.tenant_slug].filter(Boolean);
+      return parts.length ? parts.join(' · ') : String(row.user_id || '').slice(0, 8);
+    };
+    const auditTable = auditRows.length ? el('div', { class: 'adm-table-wrap' },
+      el('table', { class: 'adm-table' },
+        el('thead', null, el('tr', null, el('th', { text: t('Zaman') }), el('th', { text: t('Kullanıcı') }), el('th', { text: t('İşlem') }), el('th', { text: t('Ayrıntı') }))),
+        el('tbody', null, auditRows.map((row) => el('tr', null,
+          el('td', { class: 'adm-nowrap', text: formatDate(row.at) }),
+          el('td', { text: row.actor }),
+          el('td', { text: actionLabel(row.action) }),
+          el('td', { text: row.detail || '—' }))))))
+      : placeholder(t('Henüz değişiklik yok.'), '');
+    return el('div', { class: 'adm-page' },
+      el('header', { class: 'adm-page-head' },
+        el('div', null,
+          el('p', { class: 'adm-eyebrow', text: t('LIBREAD / YÖNETİM') }),
+          el('h1', { text: t('Özellik ayarları') }),
+          el('p', { class: 'adm-lede', text: t('Platform genelindeki okuyucu özelliklerini yönetin.') }))),
+      scopeBanner(),
+      el('section', { class: 'adm-card' },
+        el('div', { class: 'adm-card-head' }, el('h2', { text: t('Yapay zekâ açıklama ve özet') }),
+          el('span', { class: `adm-state ${ai?.active ? 'ok' : 'warn'}`, text: ai?.active ? t('Açık ve çalışıyor') : t('Kapalı') })),
+        ai ? null : el('div', { class: 'adm-empty' },
+          el('p', { class: 'adm-empty-title', text: t('Bu ayarlar yalnızca platform yöneticisine açık.') }),
+          el('p', { class: 'adm-empty-text', text: t('Kurum yöneticisi kendi kapsamındaki kullanıcı, grup ve grant’leri yönetebilir; platform geneli özellikleri değiştiremez. Yapay zekâ sunucuda yapılandırılmamışsa bu bölüm kapalı görünür.') })),
+        aiForm),
+      el('section', { class: 'adm-card' },
+        el('div', { class: 'adm-card-head' }, el('h2', { text: t('Belgelerim') })),
+        localToggle || placeholder(t('Belgelerim ayarı okunamadı.'), t('Güvenli varsayılan kapalı; ayar yalnızca platform yöneticisine açık.'))),
+      ai ? el('section', { class: 'adm-card', id: 'adminUsage' },
+        el('div', { class: 'adm-card-head' }, el('h2', { text: t('Bugünkü kullanım') })),
+        el('p', { class: 'adm-hint', text: today ? `${today.day} · ${today.total ?? 0} ${t('istek')} · ${today.users ?? 0} ${t('kullanıcı')}` : t('Bugün kullanım yok.') }),
+        top.length ? el('ul', { class: 'adm-list', id: 'adminTop' }, top.map((row) => el('li', null,
+          el('strong', { text: String(row.used ?? 0) }), el('span', { text: usageLabel(row) }))))
+          : null) : null,
+      el('section', { class: 'adm-card', id: 'adminAudit' },
+        el('div', { class: 'adm-card-head' }, el('h2', { text: t('Son değişiklikler') })),
+        auditTable));
+  }
+
+  // ---------- system ----------
+  function ensureSystem() {
+    if (state.systemLoading || state.system) return;
+    state.systemLoading = true;
+    Promise.all([api('/api/config').catch(() => null), api('/api/health').catch(() => null)])
+      .then(([config, health]) => { state.system = { config, health }; })
+      .finally(() => { state.systemLoading = false; if (state.route?.name === 'admin.system') render(); });
+  }
+
+  function renderSystem() {
+    ensureSystem();
+    const config = state.system?.config;
+    const health = state.system?.health;
+    const works = state.data?.works || [];
+    const assets = works.flatMap((work) => work.assets || []);
+    return el('div', { class: 'adm-page' },
+      el('header', { class: 'adm-page-head' },
+        el('div', null,
+          el('p', { class: 'adm-eyebrow', text: t('LIBREAD / YÖNETİM') }),
+          el('h1', { text: t('Sistem ve yedek') }),
+          el('p', { class: 'adm-lede', text: t('Çalışan süreçten okunan değerler. Yedek zamanı bu uygulamada tutulmaz.') }))),
+      scopeBanner(),
+      el('section', { class: 'adm-card' },
+        el('div', { class: 'adm-card-head' }, el('h2', { text: t('Çalışan sürüm') })),
+        definition([
+          ['Sürüm', config?.version], ['Kod SHA', config?.buildSha],
+          ['Çalışma modu', health?.mode === 'db' ? t('Veritabanı') : t('Demo')],
+          ['Sağlık', health?.ok ? t('Yanıt veriyor') : t('Yanıt yok')],
+          ['Kurum kimliği', state.data?.tenant?.id],
+        ])),
+      el('section', { class: 'adm-card' },
+        el('div', { class: 'adm-card-head' }, el('h2', { text: t('Kapsam sayıları') })),
+        definition([
+          ['Eser', String(works.length)], ['Dosya', String(assets.length)],
+          ['Koleksiyon', String(state.data?.collections?.length || 0)], ['Kullanıcı', String(state.data?.users?.length || 0)],
+        ])),
+      el('section', { class: 'adm-card' },
+        el('div', { class: 'adm-card-head' }, el('h2', { text: t('Yedek ve geri yükleme') })),
+        el('div', { class: 'adm-empty' },
+          el('p', { class: 'adm-empty-title', text: t('Yedek durumu bu panelde izlenmiyor.') }),
+          el('p', { class: 'adm-empty-text', text: t('Yedekleme ve geri yükleme doğrulaması sunucu işletim adımıdır; prosedür docs/DEPLOY.md içinde. Bu sayfa bir yedek zamanı veya başarı durumu göstermez, çünkü uygulama bunu ölçmüyor.') }))));
+  }
+
+  // ---------- audit ----------
+  function ensureAudit() {
+    if (state.auditLoading || state.auditEvents) return;
+    state.auditLoading = true;
+    api('/api/admin/activity?limit=100')
+      .then((response) => { state.auditEvents = response.events || []; })
+      .catch((error) => { state.auditError = error; state.auditEvents = []; })
+      .finally(() => { state.auditLoading = false; if (state.route?.name === 'admin.audit') render(); });
+  }
+
+  function renderAudit() {
+    ensureAudit();
+    return el('div', { class: 'adm-page' },
+      el('header', { class: 'adm-page-head' },
+        el('div', null,
+          el('p', { class: 'adm-eyebrow', text: t('LIBREAD / YÖNETİM') }),
+          el('h1', { text: t('İşlem geçmişi') }),
+          el('p', { class: 'adm-lede', text: t('Bu kurumda yazılan son 100 denetim kaydı. Başka kurumun kaydı görünmez; daha eskisi için tarih filtresi ve sayfalama sonraki geliştirmede.') }))),
+      scopeBanner(),
+      el('section', { class: 'adm-card' },
+        state.auditError ? errorPanel(state.auditError)
+          : state.auditEvents ? activityTable(state.auditEvents)
+            : el('p', { class: 'adm-hint', text: t('Yükleniyor…') })));
+  }
+
+  // ---------- render ----------
+  function render() {
+    const route = state.route;
+    if (!root || !route || route.area !== 'admin') return;
+    setChrome(route);
+    tenantLine.textContent = state.data?.tenant?.name ? `${t('Kurum')}: ${state.data.tenant.name}` : '';
+    roleLine.textContent = state.data?.scope?.platform ? t('Platform yöneticisi') : t('Kurum yöneticisi');
+    let body;
+    if (state.error) body = errorPanel(state.error);
+    else if (!state.data) body = el('p', { class: 'adm-hint', text: t('Yükleniyor…') });
+    else if (route.name === 'admin.overview') body = renderOverview();
+    else if (route.name === 'admin.works') body = renderWorks();
+    else if (route.name === 'admin.workNew') body = renderWorkNew();
+    else if (route.name === 'admin.work') body = workDetail(route);
+    else if (route.name === 'admin.collections') body = renderCollections();
+    else if (route.name === 'admin.collection') body = collectionDetail(route);
+    else if (route.name === 'admin.files') body = renderFiles();
+    else if (route.name === 'admin.users') body = renderUsers();
+    else if (route.name === 'admin.user') body = renderUserDetail(route);
+    else if (route.name === 'admin.settings') body = renderSettings();
+    else if (route.name === 'admin.system') body = renderSystem();
+    else if (route.name === 'admin.audit') body = renderAudit();
+    else body = placeholder(t('Sayfa bulunamadı.'), '');
+    content.replaceChildren(body);
+  }
+
+  function show(route) {
+    state.route = route;
+    state.routeUrl = `${window.location.pathname}${window.location.search}`;
+    const key = `${route.name}:${route.params.id || ''}`;
+    if (state.lastKey !== key) {
+      state.lastKey = key;
+      if (route.name === 'admin.work' || route.name === 'admin.collection') state.section = 'record';
+      state.diagnosis = null;
+      state.activity = null;
+    }
+    document.body.classList.add('admin-mode');
+    root.hidden = false;
+    window.scrollTo({ top: 0 });
+    renderNav();
+    render();
+    if (!state.data) load().catch(() => {});
+    if (route.name === 'admin.settings') ensureSettings();
+    if (route.name === 'admin.system') ensureSystem();
+    if (route.name === 'admin.audit') ensureAudit();
+  }
+
+  function hide() {
+    document.body.classList.remove('admin-mode');
+    root.hidden = true;
+    state.route = null;
+    state.routeUrl = '';
+    state.formDirty = false;
+  }
+
+  refreshButton?.addEventListener('click', () => {
+    state.auditEvents = null;
+    state.auditError = null;
+    state.system = null;
+    state.activity = null;
+    state.settingsLoaded = false;
+    state.settingsLoading = false;
+    load(true).catch(() => {});
+    if (state.route?.name === 'admin.settings') ensureSettings();
+    if (state.route?.name === 'admin.system') ensureSystem();
+    if (state.route?.name === 'admin.audit') ensureAudit();
+  });
+
+  return {
+    show,
+    hide,
+    refreshLanguage: () => { if (state.route) render(); },
+    get route() { return state.route; },
+  };
+}
