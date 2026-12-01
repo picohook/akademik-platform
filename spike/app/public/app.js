@@ -1053,11 +1053,22 @@ function documentSourceLang() {
   return raw === 'en' ? 'en' : 'tr';
 }
 
+function resetTranslationPanel({ close = false } = {}) {
+  state.translationSeq = (state.translationSeq || 0) + 1;
+  state.translationAbort?.abort();
+  state.translationAbort = null;
+  state.translationBusy = false;
+  state.translationSelection = null;
+  if (translationSubmit) translationSubmit.disabled = false;
+  if (close && translationModal && !translationModal.hidden) closeModal(translationModal);
+}
+
 function openTranslationPanel() {
   if (!state.translationEnabled) return;
   const selected = state.epubMode ? state.epubSelection : state.pending;
   const text = String(selected?.text || '').trim();
   if (!text) { toast('Önce metin seçin'); return; }
+  resetTranslationPanel();
   state.translationSelection = { text };
   const source = documentSourceLang();
   translationSource.value = text;
@@ -1080,6 +1091,10 @@ async function submitTranslation() {
     translationStatus.textContent = t(TRANSLATION_MESSAGES.consent_required);
     return;
   }
+  const seq = (state.translationSeq = (state.translationSeq || 0) + 1);
+  const selectedText = state.translationSelection.text;
+  const controller = new AbortController();
+  state.translationAbort = controller;
   state.translationBusy = true;
   translationSubmit.disabled = true;
   translationStatus.textContent = t('Çeviri hazırlanıyor…');
@@ -1089,12 +1104,15 @@ async function submitTranslation() {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        text: state.translationSelection.text,
+        text: selectedText,
         sourceLang: translationSourceLang.value,
         targetLang: translationTargetLang.value,
       }),
+      signal: controller.signal,
     });
     const payload = await response.json().catch(() => ({}));
+    if (seq !== state.translationSeq || translationModal.hidden
+        || state.translationSelection?.text !== selectedText) return;
     if (!response.ok || typeof payload.translation !== 'string') {
       translationStatus.textContent = t(TRANSLATION_MESSAGES[payload.error] || 'Çeviri yapılamadı.');
       return;
@@ -1102,11 +1120,14 @@ async function submitTranslation() {
     translationStatus.textContent = '';
     translationResult.textContent = payload.translation;
     translationResultWrap.hidden = false;
-  } catch {
+  } catch (error) {
+    if (error?.name === 'AbortError' || seq !== state.translationSeq) return;
     translationStatus.textContent = t(TRANSLATION_MESSAGES.provider_error);
   } finally {
-    state.translationBusy = false;
-    translationSubmit.disabled = !translationConsent.hidden && !translationConsentCheck.checked;
+    if (seq === state.translationSeq) {
+      state.translationBusy = false;
+      translationSubmit.disabled = !translationConsent.hidden && !translationConsentCheck.checked;
+    }
   }
 }
 
@@ -3895,6 +3916,7 @@ async function sanitizeLocalEpub(source) {
 }
 
 async function openEpubBook(book, options = {}) {
+  resetTranslationPanel({ close: true });
   raReset();
   book = normalizeBookVariant(book);
   const localDocument = options.localDocument || null;
@@ -4054,6 +4076,7 @@ async function openEpubBook(book, options = {}) {
 }
 
 async function openBook(book, options = {}) {
+  resetTranslationPanel({ close: true });
   raReset();
   book = normalizeBookVariant(book);
   if (book.format === 'epub') {
@@ -4235,6 +4258,7 @@ async function openBook(book, options = {}) {
 }
 
 async function closeReader() {
+  resetTranslationPanel({ close: true });
   closeAiPanel();
   raReset();
   readerVariants.hidden = true;
@@ -4329,6 +4353,7 @@ async function closeReader() {
 
 function handleEpubSelection({ cfiRange, text, contents }) {
   if (!cfiRange || !text) return;
+  resetTranslationPanel({ close: true });
   const href = state.epubEngine?.getCurrentRange?.().href || state.epubProgress?.href || '';
   state.epubSelection = { cfiRange, text, chapter: epubChapterLabel(href) };
   let rect = null;
@@ -4545,6 +4570,7 @@ function onSelection(pane = {}) {
   if (!selection || selection.isCollapsed) return;
   const built = buildSelection(selection, pane);
   if (!built) return;
+  resetTranslationPanel({ close: true });
 
   renderPending(built.rects, pane.highlights || highlightsEl, pane.viewport?.scale || state.viewport?.scale || 1);
   state.pending = {
@@ -5335,7 +5361,7 @@ hlExplain.addEventListener('click', () => askAi('explain'));
 hlBoard.addEventListener('click', sendSelectionToBoard);
 hlSummarize.addEventListener('click', () => askAi('summarize'));
 hlTranslate.addEventListener('click', openTranslationPanel);
-$('translationClose').addEventListener('click', () => closeModal(translationModal));
+$('translationClose').addEventListener('click', () => resetTranslationPanel({ close: true }));
 translationConsentCheck.addEventListener('change', () => {
   translationSubmit.disabled = !translationConsentCheck.checked;
 });
@@ -5753,5 +5779,7 @@ function startShell() {
     showLogin('Sunucuya ulaşılamadı.');
   }
 })();
+
+
 
 

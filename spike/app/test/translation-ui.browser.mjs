@@ -21,6 +21,7 @@ async function makePdf() {
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const page = pdf.addPage([595, 842]);
   page.drawText(phrase, { x: 50, y: 700, size: 14, font });
+  page.drawText('A second passage for a new selection.', { x: 50, y: 660, size: 14, font });
   return Buffer.from(await pdf.save());
 }
 const port = await freePort();
@@ -40,15 +41,20 @@ try {
   browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   let translationBody = null;
-  let edited = false;
+  let translationCalls = 0;
+  let translationResponse = { status: 200, body: { translation: 'Çevrilmiş metin', sourceLang: 'en', targetLang: 'tr' } };
+  let translationDelay = 0;
+  const edited = false;
   await page.route('**/api/config', async (route) => {
     const response = await route.fetch();
     const config = await response.json();
     return route.fulfill({ response, json: { ...config, translationEnabled: true, translationProvider: 'Cloudflare Workers AI', localDocumentsEnabled: true } });
   });
   await page.route('**/api/translation', async (route) => {
+    translationCalls += 1;
     translationBody = route.request().postDataJSON();
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ translation: 'Çevrilmiş metin', sourceLang: 'en', targetLang: 'tr' }) });
+    if (translationDelay) await new Promise((resolve) => setTimeout(resolve, translationDelay));
+    return route.fulfill({ status: translationResponse.status, contentType: 'application/json', body: JSON.stringify(translationResponse.body) });
   });
   await page.route(/\/api\/books\/55555555-5555-5555-5555-555555555555\/file/, (route) => route.fulfill({ status: 200, contentType: 'application/pdf', body: pdfBytes }));
   await page.route('**/api/admin/translation-settings', (route) => route.fulfill({
@@ -73,6 +79,14 @@ try {
   const card = page.locator('.card', { hasText: 'Demo PDF' }).first();
   await card.locator('button', { hasText: 'Oku' }).first().click();
   await page.locator('#textLayer span').first().waitFor();
+  const openTranslation = async () => {
+    if (await page.locator('#hlBar').isHidden()) {
+      await page.locator('#textLayer span', { hasText: phrase.slice(0, 20) }).first().click({ clickCount: 3, delay: 50 });
+      await page.locator('#hlBar').waitFor({ state: 'visible' });
+    }
+    await page.locator('#hlTranslate').click();
+    await page.locator('#translationModal').waitFor({ state: 'visible' });
+  };
   await page.locator('#textLayer span', { hasText: phrase.slice(0, 20) }).first().click({ clickCount: 3, delay: 50 });
   await page.locator('#hlBar').waitFor({ state: 'visible' });
   check(await page.locator('#hlTranslate').isVisible(), 'selection bar shows Translate');
@@ -87,7 +101,77 @@ try {
   check(translationBody && translationBody.text.includes('short passage'), 'request contains selected text only');
   check(!('document' in translationBody) && !('fileName' in translationBody), 'request has no document metadata');
   check(!edited, 'document text not edited');
+
+  // A result is text, never markup or an executed script.
   await page.locator('#translationClose').click();
+  translationResponse = { status: 200, body: { translation: '<img src=x onerror="window.__translationXss=1">plain', sourceLang: 'en', targetLang: 'tr' } };
+  await openTranslation();
+  await page.locator('#translationSubmit').click();
+  await page.locator('#translationResultWrap').waitFor({ state: 'visible' });
+  check((await page.locator('#translationResult').innerText()).includes('<img'), 'result is shown as text');
+  check(await page.locator('#translationResult img').count() === 0, 'result HTML is not parsed');
+  check(await page.evaluate(() => window.__translationXss) === undefined, 'result script did not execute');
+
+  // Closed feature, per-day quota and provider errors reach the user.
+  await page.locator('#translationClose').click();
+  const errorCases = [
+    [503, 'translation_disabled', 'Çeviri şu anda kullanılamıyor.'],
+    [429, 'daily_user_limit', 'Bugünkü çeviri hakkınız doldu.'],
+    [504, 'provider_timeout', 'Çeviri servisi zamanında yanıt vermedi.'],
+    [502, 'provider_error', 'Çeviri servisi yanıt veremedi.'],
+  ];
+  for (const [status, error, expected] of errorCases) {
+    translationResponse = { status, body: { error } };
+    await openTranslation();
+    await page.locator('#translationSubmit').click();
+    await page.waitForTimeout(80);
+    check((await page.locator('#translationStatus').innerText()).includes(expected), `error shown: ${error}`);
+    await page.locator('#translationClose').click();
+  }
+
+  // A double click creates one request only.
+  translationResponse = { status: 200, body: { translation: 'tek istek', sourceLang: 'en', targetLang: 'tr' } };
+  translationDelay = 120;
+  translationCalls = 0;
+  await openTranslation();
+  await page.evaluate(() => { const button = document.querySelector('#translationSubmit'); button.click(); button.click(); });
+  await page.waitForTimeout(250);
+  check(translationCalls === 1, 'double click makes one provider request');
+  await page.locator('#translationClose').click();
+
+  // A late first answer cannot overwrite a newer panel.
+  translationDelay = 450;
+  translationResponse = { status: 200, body: { translation: 'eski sonuç', sourceLang: 'en', targetLang: 'tr' } };
+  await openTranslation();
+  await page.locator('#translationSubmit').click();
+  await page.locator('#translationClose').click();
+  translationDelay = 0;
+  translationResponse = { status: 200, body: { translation: 'yeni sonuç', sourceLang: 'en', targetLang: 'tr' } };
+  await openTranslation();
+  await page.locator('#translationSubmit').click();
+  await page.locator('#translationResultWrap').waitFor({ state: 'visible' });
+  check((await page.locator('#translationResult').innerText()) === 'yeni sonuç', 'new panel keeps the new result');
+  await page.waitForTimeout(500);
+  check((await page.locator('#translationResult').innerText()) === 'yeni sonuç', 'late old request does not overwrite result');
+  await page.locator('#translationClose').click();
+
+  // Note draft and reading position survive the panel lifecycle.
+  if (await page.locator('#hlBar').isHidden()) {
+    await page.locator('#textLayer span', { hasText: phrase.slice(0, 20) }).first().click({ clickCount: 3, delay: 50 });
+    await page.locator('#hlBar').waitFor({ state: 'visible' });
+  }
+  await page.locator('#hlAddNote').click();
+  await page.locator('#hlNote').fill('korunacak not taslağı');
+  const pageBefore = await page.locator('#pageLabel').innerText();
+  translationResponse = { status: 200, body: { translation: 'konum korunur', sourceLang: 'en', targetLang: 'tr' } };
+  await openTranslation();
+  await page.locator('#translationSubmit').click();
+  await page.locator('#translationResultWrap').waitFor({ state: 'visible' });
+  check((await page.locator('#hlNote').inputValue()) === 'korunacak not taslağı', 'note draft preserved');
+  check((await page.locator('#pageLabel').innerText()) === pageBefore, 'reading position preserved');
+  await page.locator('#translationClose').click();
+
+  // Single-word context warning.
   const wordLine = page.locator('#textLayer span').filter({ hasText: 'short passage' }).first();
   const wordBox = await wordLine.boundingBox();
   await page.mouse.dblclick(wordBox.x + 4, wordBox.y + wordBox.height / 2);
@@ -127,6 +211,11 @@ try {
   server.kill();
 }
 function same(actual, expected, message) { assert.deepEqual(actual, expected, message); checks += 1; }
+
+
+
+
+
 
 
 
