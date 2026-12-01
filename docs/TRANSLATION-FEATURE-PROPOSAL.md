@@ -111,3 +111,15 @@ Bu senaryo gerçek kullanım tahmini değildir; pilotta gerçek seçim uzunluğu
 6. Admin panelinde çeviri ayarının kapsamı (tüm katalog / belirli koleksiyonlar).
 
 **Bu kararlar verilmeden kod, API anahtarı, ücretli plan veya production entegrasyonu yok.**
+
+## Pilot güncellemesi — 2026-12-01
+
+Cloudflare `m2m100-1.2b` ile 40 sentetik örnek üzerinden sınırlı pilot tamamlandı:
+
+- 39/40 başarılı, **%2,5 hata**; ortalama **943 ms**, p95 **2.513 ms**.
+- 2.000 karakter denemesi marker’ı kaybetti ve anlamsız çıktı üretti; **sessiz kesilme riski** nedeniyle sınır testi başarısız.
+- Terimlerde ciddi hatalar (`construct validity` → “İnşaat validesi”), pasaj sonlarında olumsuzluk/ana tema atlamaları görüldü.
+- **İnsan değerlendirmesi tamamlanmadı.** Bu nedenle kalite “geçti” ilan edilmedi; ancak çıktılar akademik TR↔EN ilk sürüm için yeterli görünmüyor.
+- Öneri: **Google Cloud Translation Advanced ile aynı örnekler üzerinden karşılaştırma pilotu**. Otomatik sağlayıcı değişimi, ücretli plan/kota artırımı veya production entegrasyonu yok.
+
+Pilot ayrıntıları: `spike/app/translation-pilot/PILOT-RESULTS-2026-12-01.md`.

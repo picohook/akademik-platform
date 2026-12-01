@@ -57,3 +57,4 @@ tmp/
 
 # Tesseract language data (downloaded at runtime)
 *.traineddata
+spike/app/translation-pilot/pilot-output/
