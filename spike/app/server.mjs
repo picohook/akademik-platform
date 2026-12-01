@@ -4213,6 +4213,8 @@ async function handleRequest(req, res) {
             perMinute: status.cfg.perMinute,
             perUserDay: status.cfg.perUserDay,
             perGlobalDay: status.cfg.perGlobalDay,
+            perUserAttemptsDay: status.cfg.perUserAttemptsDay,
+            perGlobalAttemptsDay: status.cfg.perGlobalAttemptsDay,
           },
           usage,
         });

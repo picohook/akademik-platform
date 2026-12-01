@@ -185,12 +185,16 @@ async function main() {
   check(audit && audit.detail && Object.prototype.hasOwnProperty.call(audit.detail, 'before') && Object.prototype.hasOwnProperty.call(audit.detail, 'after'), 'audit before/after exists');
   same(audit.detail.after.enabled, true, 'audit after enabled');
   check(!JSON.stringify(audit.detail).includes('Kısa seçim'), 'audit has no selected text');
+  check(!JSON.stringify(audit.detail).includes(token), 'audit has no API token');
 
-  // Normal call; provider receives it; response has no raw provider payload/token.
+  // Normal call; the success contract has the expected translation field, and
+  // never exposes usage counters, raw provider payload or token.
   const success = await tx(readerA, payload('Kısa seçim'));
   same(success.status, 200, 'enabled translation 200');
-  same(success.data.translation, 'OK', 'translation body');
-  check(!success.text.includes('RAW_PROVIDER_SENTINEL') && !success.text.includes(token), 'response does not leak provider/token');
+  same(success.data.translation, 'OK', 'translation field in successful response');
+  same(Object.keys(success.data).sort(), ['sourceLang', 'targetLang', 'translation'], 'success contract has only translation/languages');
+  check(!('usage' in success.data) && !('used' in success.data), 'successful response exposes no counters');
+  check(!success.text.includes('RAW_PROVIDER_SENTINEL') && !success.text.includes(token), 'successful response does not leak provider/token');
   same(providerState.calls, 1, 'one provider call');
 
   // Concurrent global quota: two tenants and three users, cap 2.
@@ -212,17 +216,22 @@ async function main() {
   same((await tx(readerA, payload())).status, 200, 'per-user first success');
   same((await tx(readerA, payload())).status, 429, 'per-user second blocked');
 
-  // Provider failure and timeout refund quota. Use separate users to avoid prior counters.
+  // Provider failure and timeout refund completed-use quota, but keep attempt counts.
   await admin.query('truncate translation_usage_daily');
-  await request(base, '/api/admin/translation-settings', adminA, { method: 'PUT', body: { enabled: true, perMinute: 10, perUserDay: 5, perGlobalDay: 10 } });
+  await request(base, '/api/admin/translation-settings', adminA, { method: 'PUT', body: { enabled: true, perMinute: 10, perUserDay: 5, perGlobalDay: 10, perUserAttemptsDay: 10, perGlobalAttemptsDay: 20 } });
   const fail = await tx(readerA, payload('__FAIL__'));
   same(fail.status, 502, 'provider failure 502');
+  check(!fail.text.includes('__FAIL__') && !fail.text.includes(token) && !fail.text.includes('RAW_PROVIDER_SENTINEL'), 'error response does not leak content/token/raw');
   const failUsed = (await admin.query("select coalesce(sum(used),0)::int as n from translation_usage_daily where day=(now() at time zone 'utc')::date")).rows[0].n;
-  same(failUsed, 0, 'provider failure refunds quota');
+  same(failUsed, 0, 'provider failure refunds completed-use quota');
+  const failAttempts = (await admin.query("select coalesce(sum(attempts),0)::int as n from translation_usage_daily where day=(now() at time zone 'utc')::date")).rows[0].n;
+  same(failAttempts, 2, 'failure remains counted in global+user attempts');
   const timeout = await tx(readerB, payload('__TIMEOUT__'));
   same(timeout.status, 504, 'provider timeout 504');
   const timeoutUsed = (await admin.query("select coalesce(sum(used),0)::int as n from translation_usage_daily where day=(now() at time zone 'utc')::date")).rows[0].n;
-  same(timeoutUsed, 0, 'timeout refunds quota');
+  same(timeoutUsed, 0, 'timeout refunds completed-use quota');
+  const timeoutAttempts = (await admin.query("select coalesce(sum(attempts),0)::int as n from translation_usage_daily where day=(now() at time zone 'utc')::date")).rows[0].n;
+  same(timeoutAttempts, 4, 'timeout remains counted in global+user attempts');
   await pause(1200);
   same(providerState.active, 0, 'no in-flight provider request after timeout');
   provider.closeAllConnections?.();
@@ -239,18 +248,50 @@ async function main() {
   await pending;
   await pause(700);
   const cancelUsed = (await admin.query("select coalesce(sum(used),0)::int as n from translation_usage_daily where day=(now() at time zone 'utc')::date")).rows[0].n;
-  same(cancelUsed, 0, 'client cancellation refunds quota');
+  same(cancelUsed, 0, 'client cancellation refunds completed-use quota');
   same(providerState.active, 0, 'no in-flight provider request after cancellation');
   provider.closeAllConnections?.();
   await pause(100);
   const openAfterCancel = await new Promise((resolve) => provider.getConnections((e, n) => resolve(n)));
   same(openAfterCancel, 0, 'provider sockets closed after cancellation');
 
+  // Repeated cancellation must hit the independent attempt limit; refunded
+  // completed-use quota cannot create unbounded provider calls.
+  await admin.query('truncate translation_usage_daily');
+  await request(base, '/api/admin/translation-settings', adminA, {
+    method: 'PUT', body: { enabled: true, perMinute: 10, perUserDay: 1, perGlobalDay: 2, perUserAttemptsDay: 2, perGlobalAttemptsDay: 10 },
+  });
+  const beforeAttemptCalls = providerState.calls;
+  for (let i = 0; i < 2; i += 1) {
+    const ac = new AbortController();
+    const p = tx(readerA, payload('__SLOW__'), { signal: ac.signal }).catch(() => null);
+    await pause(100);
+    ac.abort();
+    await p;
+    await pause(150);
+  }
+  const attemptsUsed = (await admin.query("select used, attempts from translation_usage_daily where scope='user' and subject=$1 and day=(now() at time zone 'utc')::date", [users.readerA])).rows[0];
+  same(attemptsUsed.used, 0, 'cancelled attempts leave completed use at zero');
+  same(attemptsUsed.attempts, 2, 'two cancelled attempts counted independently');
+  const attemptLimited = await tx(readerA, payload());
+  same(attemptLimited.status, 429, 'third attempt blocked before provider call');
+  same(attemptLimited.data.error, 'attempt_user_limit', 'attempt quota error code');
+  await pause(200);
+  same(providerState.calls, beforeAttemptCalls + 2, 'attempt cap prevents an additional provider call');
+
   // Migration/role/RLS facts.
+  const columns = (await admin.query(
+    "select column_name from information_schema.columns where table_name='translation_usage_daily' order by ordinal_position",
+  )).rows.map((row) => row.column_name);
+  same(columns, ['day', 'scope', 'subject', 'used', 'attempts'], 'counter table columns');
   const table = (await admin.query("select relrowsecurity from pg_class where relname='translation_usage_daily'")).rows[0];
-  same(table.relrowsecurity, false, 'translation counters intentionally have no RLS (global counters)');
-  same((await admin.query("select has_table_privilege('akademik_app','translation_usage_daily','insert') as ok")).rows[0].ok, true, 'app role can insert counters');
-  same((await admin.query("select has_table_privilege('akademik_app','translation_usage_daily','select') as ok")).rows[0].ok, true, 'app role can select counters');
+  same(table.relrowsecurity, false, 'translation counters intentionally have no RLS (global counters, no tenant content)');
+  for (const privilege of ['select', 'insert', 'update', 'delete']) {
+    same((await admin.query(`select has_table_privilege('akademik_app','translation_usage_daily',$1) as ok`, [privilege])).rows[0].ok, true, `app role ${privilege} permission`);
+  }
+  const readerSettings = await request(base, '/api/admin/translation-settings', readerA);
+  same(readerSettings.status, 403, 'reader cannot read counter usage through settings API');
+  check(!readerSettings.text.includes('usage') && !readerSettings.text.includes('attempts'), 'reader response exposes no counters');
 
   // Logs must not contain selected text, token or raw provider payload.
   const appLog = logs();
@@ -269,6 +310,7 @@ finally {
   await docker('rm', '--force', container).catch(() => {});
   if (tempDir) await rm(tempDir, { recursive: true, force: true });
 }
+
 
 
 

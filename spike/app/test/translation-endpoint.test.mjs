@@ -27,7 +27,10 @@ function fakeDb({ global = true, user = true } = {}) {
           queries.push({ sql, params });
           if (sql.includes('insert into translation_usage_daily')) {
             const allowed = params[0] === 'global' ? global : user;
-            return allowed ? { rowCount: 1, rows: [{ used: 1 }] } : { rowCount: 0, rows: [] };
+            return allowed ? { rowCount: 1, rows: [{ used: 1, attempts: 1 }] } : { rowCount: 0, rows: [] };
+          }
+          if (sql.includes('select used, attempts')) {
+            return { rowCount: 1, rows: [{ used: (params[0] === 'global' && !global) || (params[0] === 'user' && !user) ? 1000 : 0, attempts: 0 }] };
           }
           return { rowCount: 0, rows: [] };
         },
@@ -118,3 +121,5 @@ test('metadata, oversize, daily quota and provider truncation map to distinct er
   assert.equal((await make(fakeDb(), async () => { throw new GemmaTranslationError('provider_truncated'); }).handle({ userId: 'u', body: { text: 'x', sourceLang: 'tr', targetLang: 'en' } })).status, 502);
   assert.equal(called, false);
 });
+
+

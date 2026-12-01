@@ -15,6 +15,8 @@ function intFrom(value, fallback, min, max) {
 }
 
 export function readTranslationEnv(env = process.env) {
+  const perUserDay = intFrom(env.TRANSLATION_USER_PER_DAY, DEFAULT_LIMITS.perUserDay, 1, 100);
+  const perGlobalDay = intFrom(env.TRANSLATION_GLOBAL_PER_DAY, DEFAULT_LIMITS.perGlobalDay, 1, 300);
   return {
     switchedOn: String(env.TRANSLATION_ENABLED || '0') === '1',
     accountId: String(env.TRANSLATION_CLOUDFLARE_ACCOUNT_ID || '').trim(),
@@ -26,8 +28,12 @@ export function readTranslationEnv(env = process.env) {
       ? String(env.TRANSLATION_CLOUDFLARE_API_BASE || 'https://api.cloudflare.com').trim()
       : 'https://api.cloudflare.com',
     perMinute: intFrom(env.TRANSLATION_USER_PER_MINUTE, DEFAULT_LIMITS.perMinute, 1, 10),
-    perUserDay: intFrom(env.TRANSLATION_USER_PER_DAY, DEFAULT_LIMITS.perUserDay, 1, 100),
-    perGlobalDay: intFrom(env.TRANSLATION_GLOBAL_PER_DAY, DEFAULT_LIMITS.perGlobalDay, 1, 300),
+    perUserDay,
+    perGlobalDay,
+    // Attempts are independent of completed-use refunds. They must be at least
+    // the completed-use limit so a legitimate success is always possible.
+    perUserAttemptsDay: Math.max(perUserDay, intFrom(env.TRANSLATION_USER_ATTEMPTS_PER_DAY, Math.max(perUserDay, 40), 1, 200)),
+    perGlobalAttemptsDay: Math.max(perGlobalDay, intFrom(env.TRANSLATION_GLOBAL_ATTEMPTS_PER_DAY, Math.max(perGlobalDay, 120), 1, 600)),
     timeoutMs: intFrom(env.TRANSLATION_TIMEOUT_MS, 60_000, 1_000, 120_000),
   };
 }
@@ -53,23 +59,41 @@ export function createLimiter({ perMinute, now = Date.now } = {}) {
 }
 
 const RESERVE_SQL = `
-  insert into translation_usage_daily (day, scope, subject, used)
-  values ((now() at time zone 'utc')::date, $1, $2, 1)
+  insert into translation_usage_daily (day, scope, subject, used, attempts)
+  values ((now() at time zone 'utc')::date, $1, $2, 1, 1)
   on conflict (day, scope, subject)
-  do update set used = translation_usage_daily.used + 1
+  do update set
+    used = translation_usage_daily.used + 1,
+    attempts = translation_usage_daily.attempts + 1
   where translation_usage_daily.used + 1 <= $3
-  returning used`;
+    and translation_usage_daily.attempts + 1 <= $4
+  returning used, attempts`;
+
+async function reserveScope(client, scope, subject, usageLimit, attemptLimit, usageCode, attemptCode) {
+  const result = await client.query(RESERVE_SQL, [scope, subject, usageLimit, attemptLimit]);
+  if (result.rowCount) return { ok: true, used: result.rows[0].used, attempts: result.rows[0].attempts };
+  // The conditional upsert did not fire. Read the current row to say which
+  // quota blocked it; the transaction is rolled back immediately by the caller.
+  const current = (await client.query(
+    `select used, attempts from translation_usage_daily
+      where day = (now() at time zone 'utc')::date and scope = $1 and subject = $2`,
+    [scope, subject],
+  )).rows[0] || { used: 0, attempts: 0 };
+  return { ok: false, code: current.used >= usageLimit ? usageCode : attemptCode, current };
+}
 
 export async function reserveTranslationBudget(withDb, userId, config) {
   return withDb(async (client) => {
     await client.query('begin');
     try {
-      const global = await client.query(RESERVE_SQL, ['global', '-', config.perGlobalDay]);
-      if (!global.rowCount) { await client.query('rollback'); return { ok: false, code: 'daily_budget_exhausted' }; }
-      const user = await client.query(RESERVE_SQL, ['user', String(userId), config.perUserDay]);
-      if (!user.rowCount) { await client.query('rollback'); return { ok: false, code: 'daily_user_limit' }; }
+      const global = await reserveScope(client, 'global', '-', config.perGlobalDay, config.perGlobalAttemptsDay,
+        'daily_budget_exhausted', 'attempt_global_limit');
+      if (!global.ok) { await client.query('rollback'); return global; }
+      const user = await reserveScope(client, 'user', String(userId), config.perUserDay, config.perUserAttemptsDay,
+        'daily_user_limit', 'attempt_user_limit');
+      if (!user.ok) { await client.query('rollback'); return user; }
       await client.query('commit');
-      return { ok: true, globalUsed: global.rows[0].used, userUsed: user.rows[0].used };
+      return { ok: true, globalUsed: global.used, userUsed: user.used, globalAttempts: global.attempts, userAttempts: user.attempts };
     } catch (error) {
       await client.query('rollback').catch(() => {});
       throw error;
@@ -111,6 +135,8 @@ const STATUS = {
   busy: 429,
   daily_user_limit: 429,
   daily_budget_exhausted: 429,
+  attempt_user_limit: 429,
+  attempt_global_limit: 429,
   translation_unavailable: 503,
   provider_error: 502,
   provider_timeout: 504,
@@ -211,3 +237,4 @@ export function createTranslationService({
 
   return { enabled, isEnabled, current, handle, config: envConfig };
 }
+

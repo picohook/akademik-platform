@@ -8,14 +8,18 @@ export const DEFAULTS = Object.freeze({
   perMinute: 3,
   perUserDay: 20,
   perGlobalDay: 60,
+  perUserAttemptsDay: 40,
+  perGlobalAttemptsDay: 120,
 });
 export const CEILINGS = Object.freeze({
   perMinute: 10,
   perUserDay: 100,
   perGlobalDay: 300,
+  perUserAttemptsDay: 200,
+  perGlobalAttemptsDay: 600,
 });
 
-const FIELDS = new Set(['enabled', 'perMinute', 'perUserDay', 'perGlobalDay']);
+const FIELDS = new Set(['enabled', 'perMinute', 'perUserDay', 'perGlobalDay', 'perUserAttemptsDay', 'perGlobalAttemptsDay']);
 function whole(value, max) {
   return Number.isInteger(value) && value >= 1 && value <= max ? value : null;
 }
@@ -30,7 +34,14 @@ export function validateTranslationSettings(input) {
     if (n === null) return { ok: false, error: 'invalid_field', field: key, max: CEILINGS[key] };
     value[key] = n;
   }
+  for (const key of ['perUserAttemptsDay', 'perGlobalAttemptsDay']) {
+    const n = input[key] === undefined ? DEFAULTS[key] : whole(input[key], CEILINGS[key]);
+    if (n === null) return { ok: false, error: 'invalid_field', field: key, max: CEILINGS[key] };
+    value[key] = n;
+  }
   if (value.perUserDay > value.perGlobalDay) return { ok: false, error: 'invalid_field', field: 'perUserDay' };
+  if (value.perUserAttemptsDay < value.perUserDay) return { ok: false, error: 'invalid_field', field: 'perUserAttemptsDay' };
+  if (value.perGlobalAttemptsDay < value.perGlobalDay) return { ok: false, error: 'invalid_field', field: 'perGlobalAttemptsDay' };
   return { ok: true, value };
 }
 
@@ -46,6 +57,8 @@ export function applyTranslationSettings(envConfig, stored) {
     perMinute: pick('perMinute'),
     perUserDay: pick('perUserDay'),
     perGlobalDay: pick('perGlobalDay'),
+    perUserAttemptsDay: pick('perUserAttemptsDay'),
+    perGlobalAttemptsDay: pick('perGlobalAttemptsDay'),
   };
 }
 
