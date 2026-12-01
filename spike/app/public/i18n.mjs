@@ -103,6 +103,41 @@ const DICT = {
   'Yapay zekâ özelliği şu anda kullanılamıyor.': 'The AI feature is not available right now.',
   'Yapay zekâ yanıt veremedi. Biraz sonra tekrar deneyin.': 'The AI could not answer. Try again in a moment.',
   'Yapay zekâ zamanında yanıt vermedi. Biraz sonra tekrar deneyin.': 'The AI did not answer in time. Try again in a moment.',
+  'Çeviri': 'Translation',
+  'Çeviri özelliği açık': 'Translation feature is on',
+  'Sunucuda kapalı: çeviri yapılandırması ya da TRANSLATION_ENABLED açık değil. Panelden açılamaz.': 'Disabled on the server: translation configuration or TRANSLATION_ENABLED is not enabled. It cannot be enabled here.',
+  'Varsayılan kapalıdır. Yalnızca platform yöneticisi açabilir; sağlayıcı anahtarı sunucuda kalır.': 'Off by default. Only a platform administrator can enable it; the provider key stays on the server.',
+  'Kullanıcı denemesi / gün': 'User attempts / day',
+  'Toplam deneme / gün': 'Total attempts / day',
+  'Deneme sınırı, iptal/hata/timeout sonrası sağlayıcı çağrılarının sınırsız tekrarlanmasını engeller; kullanım kotası iade edilir, deneme sayısı edilmez.': 'The attempt limit prevents unlimited provider calls after cancellations/errors/timeouts; completed-use quota is refunded, attempts are not.',
+  'Çeviri ayarı kaydedilemedi. Sınırları kontrol edin.': 'Translation settings could not be saved. Check the limits.',
+  'Çeviri ayarı okunamadı.': 'Translation settings could not be read.',
+  'Çeviri varsayılan kapalıdır ve yalnızca platform yöneticisine açıktır.': 'Translation is off by default and is available only to a platform administrator.',
+  'Seçili metin': 'Selected text',
+  'Kaynak dil': 'Source language',
+  'Hedef dil': 'Target language',
+  'Tek kelime seçildi; bağlam sınırlı olduğu için çeviri yanıltıcı olabilir.': 'A single word was selected; without context the translation may be misleading.',
+  'Yerel belge:': 'Local document:',
+  'seçili metin, çeviri için': 'the selected text will be sent for translation to',
+  'servisine gönderilecek. Dosya adı, notlar veya belgenin tamamı gönderilmez.': 'No file name, notes or full document is sent.',
+  'Bu metni çeviri için göndermeyi onaylıyorum.': 'I consent to sending this text for translation.',
+  'Çeviri hazırlanıyor…': 'Preparing translation…',
+  'Çeviri yapılamadı.': 'Translation could not be completed.',
+  'Seçili metni çevir': 'Translate selected text',
+  'Çeviri şu anda kullanılamıyor.': 'Translation is not available right now.',
+  'Seçim çok uzun; daha kısa bir bölüm seçin.': 'The selection is too long; select a shorter passage.',
+  'Bu dil çifti desteklenmiyor.': 'This language pair is not supported.',
+  'Çok hızlı istek gönderdiniz; biraz bekleyin.': 'You are sending requests too quickly; wait a moment.',
+  'Önceki çeviri sürüyor; bitmesini bekleyin.': 'The previous translation is still running; wait for it.',
+  'Bugünkü çeviri hakkınız doldu. Yarın tekrar deneyin.': 'You have used today’s translation allowance. Try again tomorrow.',
+  'Bugünkü çeviri deneme hakkınız doldu. Yarın tekrar deneyin.': 'You have used today’s translation attempt allowance. Try again tomorrow.',
+  'Çeviri özelliği bugün için kullanım sınırına ulaştı.': 'The translation feature has reached today’s usage limit.',
+  'Çeviri özelliği bugün için deneme sınırına ulaştı.': 'The translation feature has reached today’s attempt limit.',
+  'Çeviri servisi yanıt veremedi. Biraz sonra tekrar deneyin.': 'The translation service could not respond. Try again in a moment.',
+  'Çeviri servisi zamanında yanıt vermedi. Biraz sonra tekrar deneyin.': 'The translation service did not respond in time. Try again in a moment.',
+  'Çeviri yanıtı tamamlanmadı; yeniden deneyin.': 'The translation response was incomplete; try again.',
+  'Yerel belge için aktarım onayı gerekiyor.': 'Transfer consent is required for a local document.',
+  'Çeviri yalnızca bu seçim için gönderilir; belge metni, notlar ve okuma konumu değişmez.': 'Only this selection is sent; the document text, notes and reading position do not change.',
   'LibEdge hesabınla giriş yap': 'Sign in with your LibEdge account',
   'Yönetici girişi': 'Administrator sign-in',
   'Seçim': 'Selection',
@@ -1095,6 +1130,8 @@ export function translateDom(root = document.body) {
     }
   }
 }
+
+
 
 
 
