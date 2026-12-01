@@ -137,6 +137,31 @@ local documents were not opened or changed.
 - No `/api/ocr` request; no local document id/name/note/payload sent to any API.
 - No page JavaScript errors in acceptance context.
 
+## #110 collection live acceptance — session-authenticated API, not browser UI
+
+This check used the existing admin SSO cookie and CSRF token through the production API
+(`POST`, `PATCH`, `POST /items`, `DELETE /items`, `GET /api/admin/activity`). It was **not**
+a browser form interaction and is not a UI acceptance.
+
+Test collection:
+
+```text
+Title: TEST v162 live acceptance 2026-12-01T19:49:55Z
+ID:    8aaef768-6fc1-422c-b860-9d8fbea4c298
+```
+
+Results:
+
+- 201-character title: **400** `title too long: max 200 characters`
+- 200-character title: **201 Created**
+- rename: **200**
+- add work `0de0fa03-a7ba-5500-87a2-c5010ec90c8f`: **201**, `item_count` 1
+- remove that work: **200**, `item_count` 0
+- audit events verified for `collection.create`, `collection.update`,
+  `collection.item.add`, and `collection.item.remove`
+- no collection-delete API exists; the test collection was left **empty**
+- no SQL delete was used; existing works and grants were not changed
+
 ## Rollback
 
 Primary (v161, current pre-translation release):
