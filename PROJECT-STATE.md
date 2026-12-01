@@ -14,7 +14,7 @@ Notlarım). GET /api/admin/workspace now also carries the tenant name, groups an
 user's group membership.
 
 Belgelerim lists single files and files from linked folders. Folder linking uses the File
-System Access API (handle in IndexedDB, permission asked again on every visit) with a
+System Access API (handle in IndexedDB, permission checked on every visit and requested only if it has lapsed) with a
 webkitdirectory fallback; no folder content is copied into IndexedDB and the source is
 read-only. Missing and changed files keep their notes and never open with stale notes;
 "remove the link" and "delete local notes" are separate actions.
@@ -233,6 +233,7 @@ Verified live: image `libedge-v134` (ID `00bf4340bca2`, LABEL `b6aa81a`/`134`), 
 **The book itself was still broken at the time of this deploy.** v134 only built the correct failure path; the reader could not download it yet. **Repaired on 2026-10-28** — see the versions block at the top and `docs/runbooks/epub-repair-2026-10-27.md` §11.
 
 **Open:** `download-tickets` and `/opds` bound to the env tenant; SSO; offline-launch EPUB never exercised. Both follow-ups found during this deploy were closed in v135. docs/deployments/2026-10-28-v134.md.
+
 
 
 
