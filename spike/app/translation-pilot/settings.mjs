@@ -78,7 +78,9 @@ export function googleTranslationEnvConfig(env = process.env) {
     ...base,
     provider: 'google',
     projectId: String(env.TRANSLATION_GOOGLE_PROJECT || '').trim(),
+    quotaProjectId: String(env.TRANSLATION_GOOGLE_QUOTA_PROJECT || env.TRANSLATION_GOOGLE_PROJECT || '').trim(),
     location: String(env.TRANSLATION_GOOGLE_LOCATION || 'global').trim(),
     accessToken: String(env.TRANSLATION_GOOGLE_ACCESS_TOKEN || '').trim(),
   };
 }
+

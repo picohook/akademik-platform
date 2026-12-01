@@ -1,79 +1,98 @@
-# Google Cloud Translation Advanced — pilot hazırlık durumu
+# Google Cloud Translation Advanced — pilot durumu
 
 **Tarih:** 2026-12-01  
-**Durum:** Adaptör ve testler hazır; **canlı Google pilotu çalıştırılmadı**.
+**Durum:** API etkinleştirildi; **48/48 teknik çağrı tamamlandı**. İnsan kalite değerlendirmesi yapılmadı; `PASS` değil.
 
-## Yetki / kota kontrolü
-
-`gcloud auth login agursel@gmail.com` sonrası salt-okunur kontrol:
+## Proje / hesap
 
 ```text
 active account:  agursel@gmail.com
 project:         libedge-drive-integration (819576189288)
-token refresh:   OK
 billing:         getBillingInfo OK — billingEnabled: true
-service:         translate.googleapis.com — state: DISABLED
-quota:           translate.googleapis.com/default — 3.000.000 chars/min proje
+service:         translate.googleapis.com — state: ENABLED
+quota project:   libedge-drive-integration
 ```
 
-Bu nedenle:
+- `altan@libedge.com` bu projede servis/faturalandırma okuma izinlerine sahip değildi.
+- `agursel@gmail.com` ile proje düzeyi `getBillingInfo`, servis durumu ve kota okunabildi.
+- `testIamPermissions` şu izinleri doğruladı:
+  - `cloudtranslate.generalModels.predict`
+  - `cloudtranslate.generalModels.get`
+  - `cloudtranslate.locations.get`
+  - `serviceusage.services.use`
 
-- Faturalandırma **açık**; yeni faturalandırma gerekmiyor.
-- Cloud Translation API **kapalı** (`state: DISABLED`).
-- Proje kotası okunabildi: genel model **3.000.000 karakter/dakika/proje**, **3.000 istek/dakika/proje**, günlük limit `-1` (sınırsız). Bu pilot için yeterli; **kota artırımı gerekmiyor**.
-- API kapalı olduğu için **hiç çeviri çağrısı yapılmadı**.
-- Servis hesabı/anahtarı **oluşturulmadı**; yeni ücretli plan/faturalandırma/kota artırımı **yapılmadı**.
+## Yapılan tek değişiklik
 
-## Tam olarak gereken değişiklik
+Proje yöneticisi yetkisiyle **yalnız Cloud Translation API** etkinleştirildi:
 
-Tek zorunlu değişiklik:
-
-> Proje yöneticisi `libedge-drive-integration` projesinde **Cloud Translation API**’yi (`translate.googleapis.com`) etkinleştirmeli.
-
-Bu işlem proje yöneticisi/owner tarafından konsolda veya yetkili Service Usage Admin ile yapılabilir. **Pilot hesabına Service Usage Admin verilmesi gerekmez.** API’yi ben açmayacağım.
-
-API açıldıktan sonra, yalnız gerekirse:
-
-- Çağrı `PERMISSION_DENIED` verirse hesaba **Cloud Translation User** (`roles/cloudtranslate.user`) verilmeli.
-- Çağrı `serviceusage.services.use` hatası verirse **Service Usage Consumer** (`roles/serviceusage.serviceUsageConsumer`) verilmeli.
-- Her iki durumda da yalnız eksik izin/rol eklenir; servis hesabı veya anahtar oluşturulmaz.
-
-## Pilot durumu
-
-- 48 örnek / 11.000 karakter sınırı kodda hazır; otomatik tekrar yok.
-- API kapalı olduğu için pilot **çalıştırılmadı**.
-- API açıldıktan sonra yalnız 48 çağrı yapılacak; yeni faturalandırma/kota artışı olmayacak.
-
-Pilot komutu (token komut satırına yazılmaz):
-
-```bash
-TRANSLATION_GOOGLE_PROJECT=libedge-drive-integration \
-TRANSLATION_GOOGLE_LOCATION=global \
-TRANSLATION_GOOGLE_ACCESS_TOKEN=... \
-node spike/app/translation-pilot/run-google-pilot.mjs
+```text
+translate.googleapis.com: DISABLED → ENABLED
 ```
 
-## Kapsam ve maliyet
+- Yeni faturalandırma hesabı açılmadı.
+- Kota artırımı yapılmadı.
+- Servis hesabı/anahtarı oluşturulmadı.
+- Başka Google servisi etkinleştirilmedi.
+- Pilot hesabına Service Usage Admin verilmedi.
 
-- Aynı **40 sentetik örnek**
-- Ek **8 uzun pasaj**: 250/500/1.000/2.000 karakter civarı, iki yönde dörder
-- Toplam **48 örnek**, **10.257 karakter**, 48 çağrı
-- Google Advanced liste fiyatı ~**$20 / 1M karakter** varsayımıyla yaklaşık **$0,21**
-- Projenin ücretsiz aylık karakter kotası varsa bu pilotun ücret doğurması beklenmez; **kotayı/faturayı etkinleştirmeden önce teyit gerekir.**
+## Quota project düzeltmesi
 
-## Hazır olanlar
+İlk 48 çağrı, OAuth isteğinde `x-goog-user-project` olmadığı için `403 SERVICE_DISABLED / quota project` döndü. Tek bir tanılama çağrısı nedeni gösterdi; adaptöre
 
-- `google-adapter.mjs`: v3 `projects/{project}/locations/{location}:translateText`; OAuth access token; yalnız `contents`, `mimeType`, kaynak/hedef dil; 2.000 karakter üstünü istek öncesi reddeder; içerik loglamaz.
-- `google.test.mjs`: 13 test (adaptör, hata/timeout, ayrı Google env, fixture son cümle kontrolü).
-- `long-examples.json`: 8 uzun sentetik pasaj; her son cümlede sayı + olumsuzluk + sonuç/öneri.
-- `run-google-pilot.mjs`: 48 örnek, sıralı, metrik + yerel sonuç dosyası; stdout’a kaynak metin basmaz.
-- `blind-comparison.template.csv`: 48 satır; kaynak ve sağlayıcı adı yok.
-- `evaluation-words.csv`, `evaluation-terms.csv`, `evaluation-passages.csv`: ayrı insan puanlama dosyaları.
+```text
+x-goog-user-project: libedge-drive-integration
+```
+
+eklendi. Pilot **bir kez** yeniden çalıştırıldı; otomatik retry döngüsü yok.
+
+## Pilot sonucu
+
+| Metrik | Değer |
+|---|---:|
+| İstenen | 48 |
+| Başarılı | **48** |
+| Hata | **0** |
+| Hata oranı | **0%** |
+| Ortalama gecikme | **309 ms** |
+| Medyan | 321 ms |
+| p95 | 430 ms |
+| En düşük / en yüksek | 143 / 699 ms |
+| Giriş karakteri | **10.257** |
+| Çıktı karakteri | 11.000 |
+| Tahmini liste maliyeti | **~$0,21** (`~$20/1M karakter`; mevcut billing) |
+
+İlk 403’lü 48 istek **teknik altyapı hatasıydı**, kalite hatası değil. Nihai pilot 48/48 başarılıdır; yine de insan değerlendirmesi olmadan kalite `PASS` değildir.
+
+## Gözlenen çeviri sorunları — ön inceleme
+
+İnsan puanlaması değildir; yalnızca açık hata taramasıdır.
+
+- **Kritik sayı hatası:** `long-tr-500`: 128 öğrenci → “Twelve undergraduate students” (128→12).
+- **Kritik sayı hatası:** `long-tr-2000`: 312 öğrenci → “Thirty-two undergraduate students” (312→32).
+- `construct validity` → “yapısal geçerlilik”; yaygın karşılık “yapı geçerliliği”.
+- `randomized controlled trial` → “randomized controlled experiment” (standart terim değil).
+- Tek kelimelerde bağlam yetersizliği: `significant` → “önemli”, `bias` → “ön yargı”; istatistiksel anlam kaybı.
+- Belirgin son-cümle atlaması görülmedi; yine de cümle atlama/ekleme insan tarafından ayrıca puanlanmalı.
+
+## Kör karşılaştırma tablosu
+
+- [blind-comparison.csv](blind-comparison.csv): 48 satır.
+- Kaynak metin + çeviri yönü görünür.
+- Sağlayıcı adı yok.
+- A/B sırası her örnek için ayrı rastgeleleştirildi.
+- 47/48 çift tam; `word-tr-04` m2m100 sağlayıcı hatası nedeniyle bir taraf `[ÇEVİRİ ALINAMADI]`.
+- Koordinatör eşlemesi `pilot-output/blind-key.coordinator.json` içinde ve commit edilmedi.
 
 ## İnsan değerlendirmesi
 
-**YAPILMADI.** Google çıktısı olmadığı için kör A/B tablosu doldurulamadı. `threshold_result` **NOT_EVALUATED**; insan değerlendirmesi olmadan PASS yok.
+**YAPILMADI.** `threshold_result: NOT_EVALUATED`. Beş boyutlu rubrik ve ayrı dosyalar:
 
-## Sonraki adım
+- `evaluation-words.csv` (10)
+- `evaluation-terms.csv` (10)
+- `evaluation-passages.csv` (28)
 
-Google yetkisi yenilendikten ve API/kota teyit edildikten sonra `run-google-pilot.mjs` çalıştırılacak; iki sağlayıcının çıktıları `build-blind-table.mjs` ile kör tabloya dönüştürülecek. Sağlayıcı otomatik değiştirilmeyecek; ücretli plan/faturalandırma açılmayacak; production entegrasyonu yapılmayacak.
+PASS kararı, insan puanları ve kritik hata kontrolü tamamlanmadan verilemez.
+
+## Üretim sınırı
+
+Production entegrasyonu yok; admin/kullanıcı arayüzü dosyalarına dokunulmadı. Sağlayıcı otomatik değiştirilmedi.

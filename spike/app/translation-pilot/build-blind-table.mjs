@@ -21,8 +21,8 @@ const blindTablePath = path.join(here, template ? 'blind-comparison.template.csv
 
 if (template) {
   await writeFile(blindTablePath, [
-    ['sample_id', 'source', 'direction', 'kind', 'translation_A', 'translation_B'].join(','),
-    ...all.map((example) => [example.id, example.text, example.direction, example.kind, '', ''].map(quote).join(',')),
+    ['sample_id', 'source', 'direction', 'kind', 'translation_A', 'translation_B', 'pair_complete'].join(','),
+    ...all.map((example) => [example.id, example.text, example.direction, example.kind, '', '', ''].map(quote).join(',')),
   ].join('\n') + '\n', 'utf8');
   console.log(JSON.stringify({ template: true, rows: all.length, file: path.relative(process.cwd(), blindTablePath) }));
   process.exit(0);
@@ -44,24 +44,31 @@ const key = [];
 for (const example of all) {
   const a = cf.get(example.id);
   const b = gg.get(example.id);
-  if (!a?.ok || !b?.ok) throw new Error(`missing successful pair for ${example.id}`);
+  // A failed pair stays visible as a technical gap; the table does not claim a
+  // translation exists. Provider identity remains hidden.
+  const at = a?.ok ? a.translation : '[ÇEVİRİ ALINAMADI]';
+  const bt = b?.ok ? b.translation : '[ÇEVİRİ ALINAMADI]';
+  const pairComplete = Boolean(a?.ok && b?.ok);
   // Independent randomized A/B order per sample; provider labels stay out of CSV.
   const swap = randomInt(0, 2) === 1;
-  const translationA = swap ? b.translation : a.translation;
-  const translationB = swap ? a.translation : b.translation;
-  rows.push([example.id, example.text, example.direction, example.kind, translationA, translationB]);
+  const translationA = swap ? bt : at;
+  const translationB = swap ? at : bt;
+  rows.push([example.id, example.text, example.direction, example.kind, translationA, translationB, pairComplete]);
   key.push({
     sample_id: example.id,
     source: example.text,
     direction: example.direction,
     kind: example.kind,
+    pair_complete: pairComplete,
     provider_A: swap ? 'google' : 'cloudflare-m2m100',
     provider_B: swap ? 'cloudflare-m2m100' : 'google',
+    provider_A_ok: swap ? Boolean(b?.ok) : Boolean(a?.ok),
+    provider_B_ok: swap ? Boolean(a?.ok) : Boolean(b?.ok),
   });
 }
 await mkdir(path.join(here, 'pilot-output'), { recursive: true });
 await writeFile(blindTablePath, [
-  ['sample_id', 'source', 'direction', 'kind', 'translation_A', 'translation_B'].join(','),
+  ['sample_id', 'source', 'direction', 'kind', 'translation_A', 'translation_B', 'pair_complete'].join(','),
   ...rows.map((row) => row.map(quote).join(',')),
 ].join('\n') + '\n', 'utf8');
 const keyPath = path.join(here, 'pilot-output', 'blind-key.coordinator.json');

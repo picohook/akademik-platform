@@ -51,6 +51,7 @@ export async function translateSelectionGoogle({
   sourceLang,
   targetLang,
   projectId,
+  quotaProjectId = projectId,
   location = 'global',
   accessToken,
   fetchImpl = fetch,
@@ -70,7 +71,11 @@ export async function translateSelectionGoogle({
       `https://translation.googleapis.com/v3/projects/${encodeURIComponent(projectId)}/locations/${encodeURIComponent(location)}:translateText`,
       {
         method: 'POST',
-        headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },
+        headers: {
+          authorization: `Bearer ${accessToken}`,
+          'content-type': 'application/json',
+          ...(quotaProjectId ? { 'x-goog-user-project': quotaProjectId } : {}),
+        },
         body: JSON.stringify({
           contents: [request.text],
           mimeType: 'text/plain',
@@ -105,3 +110,4 @@ export async function translateSelectionGoogle({
     latencyMs: Math.max(0, now() - started),
   };
 }
+

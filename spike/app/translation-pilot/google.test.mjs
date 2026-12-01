@@ -33,6 +33,7 @@ test('Google adapter sends only text/languages and no extra document metadata', 
   assert.equal(result.outputChars, 17);
   assert.equal(seen.url, 'https://translation.googleapis.com/v3/projects/demo-project/locations/global:translateText');
   assert.equal(seen.options.headers.authorization, 'Bearer oauth-token');
+  assert.equal(seen.options.headers['x-goog-user-project'], 'demo-project');
   assert.deepEqual(JSON.parse(seen.options.body), {
     contents: ['Ölçüm hatası'], mimeType: 'text/plain',
     sourceLanguageCode: 'tr', targetLanguageCode: 'en',
@@ -95,3 +96,4 @@ test('Google settings are separate from Explain/Summarise credentials', () => {
   assert.equal(env.accountId, '');
   assert.equal(env.switchedOn, false);
 });
+

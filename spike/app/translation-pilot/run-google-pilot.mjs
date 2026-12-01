@@ -48,6 +48,7 @@ for (const example of selected) {
       sourceLang: example.direction === 'tr-en' ? 'tr' : 'en',
       targetLang: example.direction === 'tr-en' ? 'en' : 'tr',
       projectId: config.projectId,
+      quotaProjectId: config.quotaProjectId,
       location: config.location,
       accessToken: config.accessToken,
     });
@@ -92,4 +93,5 @@ console.log(JSON.stringify({
   totalInputChars: output.totalInputChars, totalOutputChars: output.totalOutputChars,
   resultsFile: path.relative(process.cwd(), file), human_evaluation: output.human_evaluation,
 }));
+
 
