@@ -12,7 +12,7 @@ import { handleBridgeRequest } from './libedge-bridge-api.mjs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createReadStream, createWriteStream, readFileSync } from 'node:fs';
 import { mkdir, open, readFile, readdir, rename, stat, unlink } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
@@ -228,6 +228,35 @@ async function withSsoSession(tenantId, fn) {
     await client.query('begin');
     await client.query("select set_config('app.tenant_id', $1, true)", [String(tenantId)]);
     const result = await fn(client);
+    await client.query('commit');
+    return result;
+  } catch (error) {
+    await client.query('rollback').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+// One transaction, one bound tenant, for a write that must not survive a failed
+// companion write (the collection mutations below write the row and its audit line
+// together: an audit insert that fails has to take the mutation with it, otherwise the
+// trail claims nothing happened while the row is there).
+//
+// Same shape as withSsoSession: begin first, then bind the tenant with
+// `set_config(..., true)`. The `true` matters - a session-level bind
+// (`set_config(..., false)`, the one withTenant uses) would outlive the commit and leak
+// the tenant of this request to whichever request picks the connection up next; see the
+// comment on withSsoSession and migrations 024/025. withTenantSearch still binds at
+// session level while also opening a transaction; that is an open item (the pg_trgm
+// threshold only needs the transaction), and it is deliberately not changed here.
+async function withTenantTx(fn) {
+  const tenantId = requestTenant();
+  const client = await pool.connect();
+  try {
+    await client.query('begin');
+    await client.query("select set_config('app.tenant_id', $1, true)", [tenantId]);
+    const result = await fn(client, tenantId);
     await client.query('commit');
     return result;
   } catch (error) {
@@ -1013,58 +1042,113 @@ function collectionSlug(title) {
   return base || `koleksiyon-${randomUUID().slice(0, 8)}`;
 }
 
-async function auditCollection(client, auth, collectionId, action, detail) {
+// Test seam: when COLLECTION_AUDIT_FAIL_SQL_FILE names a file, its contents replace the audit
+// insert, so an integration test can show that a mutation with no audit row is rolled back
+// rather than left behind. Nothing happens unless the variable is set, an empty (or
+// unreadable) file is not a failure, and the file is read on every call - a cached copy would
+// also cache the "not there yet" case of a test that writes the file after boot.
+function collectionAuditFailureSql() {
+  if (!process.env.COLLECTION_AUDIT_FAIL_SQL_FILE) return null;
+  try {
+    return readFileSync(process.env.COLLECTION_AUDIT_FAIL_SQL_FILE, 'utf8').trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+async function auditCollection(client, auth, tenantId, collectionId, action, detail) {
+  const stub = collectionAuditFailureSql();
+  if (stub) {
+    await client.query(stub);
+    return;
+  }
   await client.query(
     `insert into audit_events (tenant_id, actor_id, action, object_type, object_id, payload)
      values ($1, $2, $3, 'collection', $4, $5::jsonb)`,
-    [requestTenant(), auth.userId, action, collectionId, JSON.stringify(detail || {})],
+    [tenantId, auth.userId, action, collectionId, JSON.stringify(detail || {})],
   );
 }
 
-async function createAdminCollection(auth, body) {
+// Server-side input limits. The browser limits the same fields, but a limit that only
+// the browser enforces is not a limit: this endpoint is reachable with curl and with a
+// stolen CSRF token. 200/2000 are generous for a collection name and its blurb; the item
+// cap is the one that matters for storage - one collection could otherwise be filled with
+// rows until the database said stop, and one tenant's mistake would degrade the catalogue
+// for everyone sharing it.
+const COLLECTION_TITLE_MAX = 200;
+const COLLECTION_DESCRIPTION_MAX = 2000;
+const COLLECTION_ITEMS_MAX = 5000;
+
+function collectionText(body) {
   const title = String(body?.title || '').trim();
   if (!title) throw Object.assign(new Error('title required'), { statusCode: 400 });
+  if (title.length > COLLECTION_TITLE_MAX) {
+    throw Object.assign(new Error(`title too long: max ${COLLECTION_TITLE_MAX} characters`), { statusCode: 400, code: 'title_too_long' });
+  }
+  // description is absent-safe: undefined/null stay null, an empty string stays empty.
+  const description = body?.description === undefined || body?.description === null ? null : String(body.description);
+  if (description !== null && description.length > COLLECTION_DESCRIPTION_MAX) {
+    throw Object.assign(new Error(`description too long: max ${COLLECTION_DESCRIPTION_MAX} characters`), { statusCode: 400, code: 'description_too_long' });
+  }
+  return { title, description };
+}
+
+// The four collection write routes below share one failure shape. A statusCode set by the
+// handler means the message was written for the client ("title required", "not found"), so
+// it is returned as-is; anything else - a driver error, a constraint violation, a bug -
+// is an unexpected failure, and its message can carry SQL, table names or row data. Those
+// answer 500 with a fixed body and the detail goes to the server log only.
+function collectionError(error, res, route) {
+  if (error?.statusCode) {
+    json(res, error.statusCode, { error: error.message });
+    return;
+  }
+  console.error('[admin-collections] %s failed: %s: %s', route, error?.name || 'Error', String(error?.message || error).slice(0, 500));
+  json(res, 500, { error: 'internal error' });
+}
+
+async function createAdminCollection(auth, body) {
+  const { title, description } = collectionText(body);
   const visibility = ['public', 'tenant', 'private'].includes(body?.visibility) ? body.visibility : 'tenant';
   if (!pool) {
     const collection = {
       id: randomUUID(), tenant_id: requestTenant(), title, slug: collectionSlug(title),
-      description: body?.description || null, visibility, created_at: new Date().toISOString(),
+      description, visibility, created_at: new Date().toISOString(),
     };
     demoCollections.push(collection);
     return collection;
   }
-  return withTenant(async (client) => {
+  return withTenantTx(async (client, tenantId) => {
     const { rows } = await client.query(
       `insert into collections (tenant_id, title, slug, description, visibility)
        values ($1, $2, $3, $4, $5)
        returning id, title, slug, description, visibility, created_at`,
-      [requestTenant(), title, collectionSlug(title), body?.description || null, visibility],
+      [tenantId, title, collectionSlug(title), description, visibility],
     );
     const collection = rows[0];
-    await auditCollection(client, auth, collection.id, 'collection.create', { title, visibility });
+    await auditCollection(client, auth, tenantId, collection.id, 'collection.create', { title, visibility });
     return collection;
   });
 }
 
 async function updateAdminCollection(auth, collectionId, body) {
-  const title = String(body?.title || '').trim();
-  if (!title) throw Object.assign(new Error('title required'), { statusCode: 400 });
+  const { title, description } = collectionText(body);
   const visibility = ['public', 'tenant', 'private'].includes(body?.visibility) ? body.visibility : 'tenant';
   if (!pool) {
     const collection = demoCollections.find((row) => row.id === collectionId && row.tenant_id === requestTenant());
     if (!collection) throw Object.assign(new Error('collection not found'), { statusCode: 404 });
-    Object.assign(collection, { title, description: body?.description || null, visibility });
+    Object.assign(collection, { title, description, visibility });
     return collection;
   }
-  return withTenant(async (client) => {
+  return withTenantTx(async (client, tenantId) => {
     const { rows } = await client.query(
       `update collections set title = $1, description = $2, visibility = $3, slug = $4
         where id = $5 and tenant_id = $6
         returning id, title, slug, description, visibility, created_at`,
-      [title, body?.description || null, visibility, collectionSlug(title), collectionId, requestTenant()],
+      [title, description, visibility, collectionSlug(title), collectionId, tenantId],
     );
     if (!rows[0]) throw Object.assign(new Error('collection not found'), { statusCode: 404 });
-    await auditCollection(client, auth, collectionId, 'collection.update', { title, visibility });
+    await auditCollection(client, auth, tenantId, collectionId, 'collection.update', { title, visibility });
     return rows[0];
   });
 }
@@ -1075,25 +1159,50 @@ async function addAdminCollectionWork(auth, collectionId, workId) {
     const collection = demoCollections.find((row) => row.id === collectionId);
     const work = demoBooks.find((book) => book.id === workId || book.asset_id === workId);
     if (!collection || !work) throw Object.assign(new Error('not found'), { statusCode: 404 });
-    if (!demoCollectionItems.some((item) => item.collection_id === collectionId && item.work_id === work.id)) {
+    const already = demoCollectionItems.some((item) => item.collection_id === collectionId && item.work_id === work.id);
+    if (!already && demoCollectionItems.filter((item) => item.collection_id === collectionId).length >= COLLECTION_ITEMS_MAX) {
+      throw Object.assign(new Error(`collection item limit reached: max ${COLLECTION_ITEMS_MAX} items`), { statusCode: 409, code: 'collection_items_limit' });
+    }
+    if (!already) {
       demoCollectionItems.push({ collection_id: collectionId, work_id: work.id, tenant_id: requestTenant(), position: 0 });
     }
     return { ok: true };
   }
-  return withTenant(async (client) => {
-    const collection = (await client.query('select id from collections where id = $1 and tenant_id = $2', [collectionId, requestTenant()])).rows[0];
+  return withTenantTx(async (client, tenantId) => {
+    // The count is read in the same transaction as the insert. A repeated add is a no-op
+    // (`on conflict do nothing`), so the cap only refuses when the collection already holds
+    // the maximum number of *other* works - re-adding a member never fails on the cap.
+    const collection = (await client.query('select id from collections where id = $1 and tenant_id = $2', [collectionId, tenantId])).rows[0];
     if (!collection) throw Object.assign(new Error('collection not found'), { statusCode: 404 });
     const work = (await client.query(
       'select id from works where id = $1 and (tenant_id is null or tenant_id = $2) and withdrawn_at is null',
-      [workId, requestTenant()],
+      [workId, tenantId],
     )).rows[0];
     if (!work) throw Object.assign(new Error('work not found'), { statusCode: 404 });
-    await client.query(
-      `insert into collection_items (collection_id, work_id, tenant_id, position)
-       values ($1, $2, $3, 0) on conflict (collection_id, work_id) do nothing`,
-      [collectionId, workId, requestTenant()],
-    );
-    await auditCollection(client, auth, collectionId, 'collection.item.add', { work_id: workId });
+    const existing = (await client.query(
+      'select 1 from collection_items where collection_id = $1 and work_id = $2',
+      [collectionId, workId],
+    )).rows[0];
+    if (!existing) {
+      const count = (await client.query(
+        'select count(*)::int as n from collection_items where collection_id = $1',
+        [collectionId],
+      )).rows[0].n;
+      if (count >= COLLECTION_ITEMS_MAX) {
+        throw Object.assign(new Error(`collection item limit reached: max ${COLLECTION_ITEMS_MAX} items`), { statusCode: 409, code: 'collection_items_limit' });
+      }
+      // `tenant_id` is the collection's tenant, read from the row selected inside this
+      // transaction - never re-read from the request context here. 022 made the membership
+      // line carry its own tenant, and a line naming a different tenant than its collection
+      // would be invisible to the owning tenant under collection_items_tenant.
+      await client.query(
+        `insert into collection_items (collection_id, work_id, tenant_id, position)
+         values ($1, $2, $3, 0) on conflict (collection_id, work_id) do nothing`,
+        [collectionId, workId, tenantId],
+      );
+      await auditCollection(client, auth, tenantId, collectionId, 'collection.item.add', { work_id: workId });
+    }
+    // An add that changed nothing is not an event: an audit row has to mean "this happened".
     return { ok: true };
   });
 }
@@ -1106,13 +1215,19 @@ async function removeAdminCollectionWork(auth, collectionId, workId) {
     demoCollectionItems.splice(index, 1);
     return { ok: true };
   }
-  return withTenant(async (client) => {
+  return withTenantTx(async (client, tenantId) => {
+    // Scoped through the collection as well as the line: `collection_items` also matches
+    // global (tenant_id NULL) lines, and a global collection is not this tenant's to edit.
     const result = await client.query(
-      'delete from collection_items where collection_id = $1 and work_id = $2 and tenant_id = $3',
-      [collectionId, workId, requestTenant()],
+      `delete from collection_items ci
+        using collections c
+        where c.id = ci.collection_id
+          and ci.collection_id = $1 and ci.work_id = $2
+          and c.tenant_id = $3 and ci.tenant_id = $3`,
+      [collectionId, workId, tenantId],
     );
     if (!result.rowCount) throw Object.assign(new Error('item not found'), { statusCode: 404 });
-    await auditCollection(client, auth, collectionId, 'collection.item.remove', { work_id: workId });
+    await auditCollection(client, auth, tenantId, collectionId, 'collection.item.remove', { work_id: workId });
     return { ok: true };
   });
 }
@@ -3450,7 +3565,7 @@ async function handleRequest(req, res) {
       try {
         json(res, 201, await createAdminCollection(auth, await readJson(req, 10_000)));
       } catch (error) {
-        json(res, error.statusCode || 400, { error: error.message });
+        collectionError(error, res, 'POST /api/admin/collections');
       }
       return;
     }
@@ -3463,7 +3578,7 @@ async function handleRequest(req, res) {
       try {
         json(res, 200, await updateAdminCollection(auth, collectionId, await readJson(req, 10_000)));
       } catch (error) {
-        json(res, error.statusCode || 400, { error: error.message });
+        collectionError(error, res, 'PATCH /api/admin/collections/:id');
       }
       return;
     }
@@ -3476,7 +3591,7 @@ async function handleRequest(req, res) {
       try {
         json(res, 201, await addAdminCollectionWork(auth, collectionId, String((await readJson(req, 10_000))?.workId || '').trim()));
       } catch (error) {
-        json(res, error.statusCode || 400, { error: error.message });
+        collectionError(error, res, 'POST /api/admin/collections/:id/items');
       }
       return;
     }
@@ -3490,7 +3605,7 @@ async function handleRequest(req, res) {
       try {
         json(res, 200, await removeAdminCollectionWork(auth, decodeURIComponent(match[1]), decodeURIComponent(match[2])));
       } catch (error) {
-        json(res, error.statusCode || 400, { error: error.message });
+        collectionError(error, res, 'DELETE /api/admin/collections/:id/items/:workId');
       }
       return;
     }

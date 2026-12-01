@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes, randomUUID, scryptSync } from 'node:crypto';
 import { once } from 'node:events';
-import { cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +21,12 @@ const dbPassword = randomBytes(18).toString('hex');
 const appPassword = randomBytes(18).toString('hex');
 const userPassword = randomBytes(18).toString('hex');
 let tempDir, admin, child;
+// The seed a section needs is only paid for by the section that needs it: the 5003-row bulk
+// seed is the slow part of setup(), and a failed run should not wait for it to prove a point
+// that has nothing to do with collection items. `COLLECTION_TEST_SECTION` picks the section;
+// every section runs the shared checks that come before it.
+const SECTION = process.env.COLLECTION_TEST_SECTION || 'all';
+const section = (...names) => SECTION === 'all' || names.includes(SECTION);
 let checks = 0;
 const check = (v, m) => { assert.ok(v, m); checks += 1; };
 const same = (a, b, m) => { assert.deepEqual(a, b, m); checks += 1; };
@@ -75,20 +81,38 @@ async function setup() {
     [users.adminB, B, 'admin-b@test', 'Admin B', 'admin', hash]);
   const works = { global: randomUUID(), privateA: randomUUID(), privateB: randomUUID() };
   const editions = { global: randomUUID(), privateA: randomUUID(), privateB: randomUUID() };
-  const collections = { a: randomUUID(), b: randomUUID(), global: randomUUID() };
+  const collections = { a: randomUUID(), b: randomUUID(), global: randomUUID(), full: randomUUID() };
   await admin.query(`insert into works(id,tenant_id,title,language,subjects) values ($1,null,'Global Work','en','{Science}'),($2,$3,'Private A','tr','{Medicine}'),($4,$5,'Private B','en','{Law}')`, [works.global, works.privateA, A, works.privateB, B]);
   await admin.query(`insert into editions(id,tenant_id,work_id,publisher) values ($1,null,$2,'Global Publisher'),($3,$4,$5,'A Publisher'),($6,$7,$8,'B Publisher')`, [editions.global, works.global, editions.privateA, A, works.privateA, editions.privateB, B, works.privateB]);
   await admin.query(`insert into assets(id,tenant_id,edition_id,format,storage_key,access_status) values ($1,null,$2,'pdf','test/global.pdf','open'),($3,$4,$5,'pdf','test/a.pdf','open'),($6,$7,$8,'epub','test/b.epub','open')`, [randomUUID(), editions.global, randomUUID(), A, editions.privateA, randomUUID(), B, editions.privateB]);
-  await admin.query(`insert into collections(id,tenant_id,title,slug) values ($1,$2,'A Collection','a-collection'),($3,$4,'B Collection','b-collection'),($5,null,'Global Collection','global-collection')`, [collections.a, A, collections.b, B, collections.global]);
+  await admin.query(`insert into collections(id,tenant_id,title,slug) values ($1,$2,'A Collection','a-collection'),($3,$4,'B Collection','b-collection'),($5,null,'Global Collection','global-collection'),($6,$2,'Full Collection','full-collection')`, [collections.a, A, collections.b, B, collections.global, collections.full]);
+  if (section('limits', 'all')) {
+    // 5003 rows: three past the 5000-item cap the server is expected to enforce. The works
+    // carry each asset's storage_key on purpose, so a leaked 5xx body would have something
+    // recognisable to leak; the items belong to tenant A's own collection.
+    await admin.query(`insert into works(id,tenant_id,title,language)
+      select gen_random_uuid(), $1, 'Bulk item ' || g, 'tr' from generate_series(1, 5003) g`, [A]);
+    await admin.query(`insert into editions(id,tenant_id,work_id) select gen_random_uuid(), $1, id from works where tenant_id = $1 and title like 'Bulk item %'`, [A]);
+    await admin.query(`insert into assets(id,tenant_id,edition_id,format,storage_key) select gen_random_uuid(), $1, ed.id, 'pdf', 'test/bulk-' || ed.work_id || '.pdf' from editions ed where ed.tenant_id = $1`, [A]);
+    await admin.query(`insert into collection_items(collection_id,work_id,tenant_id,position)
+      select $1, w.id, $2, 0 from works w where w.tenant_id = $2 and w.title like 'Bulk item %'`, [collections.full, A]);
+  }
   await admin.query("insert into grants(tenant_id,subject_type,subject_id,scope_type,scope_id,source,status) values ($1,'user',$2,'collection',$3,'manual','active')", [A, users.readerA, collections.a]);
+  const stubFile = path.join(tempDir, 'collection-audit-failure.sql');
+  // The file has to exist before the server starts: an unreadable path is cached as "no
+  // stub" on the first audit write.
+  await writeFile(stubFile, '');
   const appPort = await freePort();
-  child = spawn(process.execPath, ['server.mjs'], { cwd: sandbox, env: { ...process.env, DATABASE_URL: `postgres://akademik_app:${appPassword}@127.0.0.1:${port}/admin_ws`, PORT: String(appPort), DEMO_TENANT_ID: A, SESSION_SECRET: randomBytes(32).toString('hex') }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  child = spawn(process.execPath, ['server.mjs'], { cwd: sandbox, env: { ...process.env, DATABASE_URL: `postgres://akademik_app:${appPassword}@127.0.0.1:${port}/admin_ws`, PORT: String(appPort), DEMO_TENANT_ID: A, SESSION_SECRET: randomBytes(32).toString('hex'), COLLECTION_AUDIT_FAIL_SQL_FILE: stubFile }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   let log = ''; for (const s of [child.stdout, child.stderr]) s.on('data', c => { log += c; });
   await eventually('app ready', async () => { assert.equal(child.exitCode, null, log); return (await fetch(`http://127.0.0.1:${appPort}/api/health`)).ok; }, 60_000);
-  return { base: `http://127.0.0.1:${appPort}`, users, works, collections };
+  // Warm the paths the 5xx test walks (session lookup, catalogue, collections) so the audit
+  // stub below fires on the audit insert rather than on whatever runs first.
+  for (const route of ['/api/me', '/api/books', '/api/admin/workspace']) await fetch(`http://127.0.0.1:${appPort}${route}`);
+  return { base: `http://127.0.0.1:${appPort}`, users, works, collections, stubFile, log: () => log };
 }
 async function main() {
-  const { base, users, works, collections } = await setup();
+  const { base, users, works, collections, stubFile, log } = await setup();
   const adminA = await login(base, 'admin-a@test');
   const librarianA = await login(base, 'librarian-a@test');
   const readerA = await login(base, 'reader-a@test');
@@ -145,6 +169,119 @@ async function main() {
   same((await request(base, `/api/admin/collections/${cid}`, adminB, { method: 'PATCH', body: { title: 'Hijack' } })).status, 404, 'B cannot rename A collection');
   const audit = (await admin.query("select count(*)::int as n from audit_events where action like 'collection.%' and tenant_id=$1", [A])).rows[0].n;
   check(audit >= 4, 'collection audit rows written');
+
+  // Scope: CSRF on the PATCH/DELETE/items routes, foreign-collection writes, roles, anonymous.
+  // Every 4xx here has to leave the database untouched, so the assertions after each block
+  // read the rows back rather than trusting the status code alone.
+  if (section('scope', 'all')) {
+    same((await request(base, `/api/admin/collections/${collections.a}`, adminA, { method: 'PATCH', body: { title: 'No Csrf' }, csrf: false })).status, 403, 'PATCH without CSRF is rejected');
+    same((await request(base, `/api/admin/collections/${collections.a}/items`, adminA, { method: 'POST', body: { workId: works.privateA }, csrf: false })).status, 403, 'item add without CSRF is rejected');
+    same((await request(base, `/api/admin/collections/${collections.a}/items/${works.privateA}`, adminA, { method: 'DELETE', csrf: false })).status, 403, 'item remove without CSRF is rejected');
+    same((await admin.query('select title from collections where id=$1', [collections.a])).rows[0].title, 'A Collection', 'CSRF-less PATCH changed nothing');
+    // Tenant leakage: B's collection is invisible to A on every write route, and the answer is
+    // 404 (not 403) so the existence of B's rows is not confirmed either way.
+    same((await request(base, `/api/admin/collections/${collections.b}`, adminA, { method: 'PATCH', body: { title: 'Hijack B' } })).status, 404, 'A cannot PATCH B collection');
+    same((await request(base, `/api/admin/collections/${collections.b}/items`, adminA, { method: 'POST', body: { workId: works.global } })).status, 404, 'A cannot add an item to B collection');
+    same((await request(base, `/api/admin/collections/${collections.b}/items/${works.privateB}`, adminA, { method: 'DELETE' })).status, 404, 'A cannot remove an item from B collection');
+    same((await admin.query('select title from collections where id=$1', [collections.b])).rows[0].title, 'B Collection', 'B collection untouched by A');
+    same((await admin.query('select count(*)::int n from collection_items where collection_id=$1', [collections.b])).rows[0].n, 0, 'B collection still has no items');
+    // A global collection is not A's to edit either: the policy would allow reading it, not writing it.
+    same((await request(base, `/api/admin/collections/${collections.global}/items`, adminA, { method: 'POST', body: { workId: works.global } })).status, 404, 'A cannot add an item to a global collection');
+    same((await request(base, `/api/admin/collections/${collections.global}/items/${works.global}`, adminA, { method: 'DELETE' })).status, 404, 'A cannot remove an item from a global collection');
+    same((await admin.query('select count(*)::int n from collection_items where collection_id=$1', [collections.global])).rows[0].n, 0, 'global collection still has no items');
+    // The reader role writes nothing, on every write route.
+    same((await request(base, '/api/admin/collections', readerA, { method: 'POST', body: { title: 'Reader Made This' } })).status, 403, 'reader cannot create');
+    same((await request(base, `/api/admin/collections/${collections.a}`, readerA, { method: 'PATCH', body: { title: 'Reader Renamed' } })).status, 403, 'reader cannot rename');
+    same((await request(base, `/api/admin/collections/${collections.a}/items`, readerA, { method: 'POST', body: { workId: works.privateA } })).status, 403, 'reader cannot add an item');
+    same((await request(base, `/api/admin/collections/${collections.a}/items/${works.privateA}`, readerA, { method: 'DELETE' })).status, 403, 'reader cannot remove an item');
+    same((await admin.query("select count(*)::int n from collections where title='Reader Made This'")).rows[0].n, 0, 'reader created nothing');
+    // Anonymous writes never reach the handler at all.
+    same((await request(base, '/api/admin/collections', null, { method: 'POST', body: { title: 'Anon' } })).status, 401, 'anonymous create is 401');
+    same((await request(base, `/api/admin/collections/${collections.a}`, null, { method: 'PATCH', body: { title: 'Anon' } })).status, 401, 'anonymous PATCH is 401');
+    same((await request(base, `/api/admin/collections/${collections.a}/items`, null, { method: 'POST', body: { workId: works.privateA } })).status, 401, 'anonymous item add is 401');
+    same((await request(base, `/api/admin/collections/${collections.a}/items/${works.privateA}`, null, { method: 'DELETE' })).status, 401, 'anonymous item remove is 401');
+    same((await admin.query('select title from collections where id=$1', [collections.a])).rows[0].title, 'A Collection', 'nothing renamed by an anonymous request');
+  }
+  // Row/user counts over every tenant: the 5xx attempts below have to leave them unchanged.
+  const totalRows = async () => (await admin.query(`select (select count(*)::int from collections) c,
+    (select count(*)::int from collection_items) i, (select count(*)::int from audit_events) a`)).rows[0];
+
+  if (section('limits', 'all')) {
+    // Server-side input limits. 200 title characters and 2000 description characters pass;
+    // one more than that is a 400 that names the limit and changes nothing.
+    const longestTitle = 'T'.repeat(200);
+    const longestDescription = 'D'.repeat(2000);
+    const atLimit = await request(base, '/api/admin/collections', adminA, { method: 'POST', body: { title: longestTitle, description: longestDescription } });
+    same(atLimit.status, 201, 'title 200 + description 2000 are accepted');
+    same(atLimit.data.title.length, 200, 'title stored at the limit');
+    same(atLimit.data.description.length, 2000, 'description stored at the limit');
+    const tooLongTitle = await request(base, '/api/admin/collections', adminA, { method: 'POST', body: { title: 'T'.repeat(201) } });
+    same(tooLongTitle.status, 400, 'title 201 is 400');
+    check(/title too long/i.test(String(tooLongTitle.data?.error)), 'title 201 says why');
+    const tooLongDescription = await request(base, '/api/admin/collections', adminA, { method: 'POST', body: { title: 'Limit Description', description: 'D'.repeat(2001) } });
+    same(tooLongDescription.status, 400, 'description 2001 is 400');
+    check(/description too long/i.test(String(tooLongDescription.data?.error)), 'description 2001 says why');
+    same((await request(base, `/api/admin/collections/${cid}`, adminA, { method: 'PATCH', body: { title: 'X'.repeat(201) } })).status, 400, 'rename past the title limit is 400');
+    same((await admin.query('select title from collections where id=$1', [cid])).rows[0].title, 'Renamed A', 'a rejected rename changed nothing');
+    same((await admin.query("select count(*)::int n from collections where title='Limit Description'")).rows[0].n, 0, 'a rejected create wrote nothing');
+    // The item cap: the collection seeded with 5003 rows refuses a new member with 409, and a
+    // member it already holds is still a no-op 201 (idempotent add), not a 409.
+    const fullItems = (await admin.query('select count(*)::int n from collection_items where collection_id=$1', [collections.full])).rows[0].n;
+    check(fullItems > 5000, `seed is over the cap (${fullItems})`);
+    same((await request(base, `/api/admin/collections/${collections.full}/items`, adminA, { method: 'POST', body: { workId: works.privateA } })).status, 409, 'item cap is 409');
+    same((await admin.query('select count(*)::int n from collection_items where collection_id=$1', [collections.full])).rows[0].n, fullItems, 'a capped add wrote nothing');
+    const memberWork = (await admin.query('select work_id from collection_items where collection_id=$1 limit 1', [collections.full])).rows[0].work_id;
+    same((await request(base, `/api/admin/collections/${collections.full}/items`, adminA, { method: 'POST', body: { workId: memberWork } })).status, 201, 're-adding an existing member is still 201');
+    same((await admin.query('select count(*)::int n from collection_items where collection_id=$1', [collections.full])).rows[0].n, fullItems, 're-adding a member added nothing');
+  }
+
+  if (section('failure', 'all')) {
+    // F1: the mutation and its audit row are one transaction. The stub SQL makes the audit
+    // insert fail from inside the transaction, so a mutation that survives it would be a
+    // mutation with no trail.
+    const auditFailure = 'insert into audit_events (action) values (null)';
+    const stubOn = (sql) => writeFile(stubFile, sql);
+    const stubOff = () => writeFile(stubFile, '');
+    const auditRowsFor = async (action, objectId) => (await admin.query('select count(*)::int n from audit_events where action=$1 and object_id=$2', [action, objectId])).rows[0].n;
+    await stubOn(auditFailure);
+    const createFailed = await request(base, '/api/admin/collections', adminA, { method: 'POST', body: { title: 'Atomic Create' } });
+    same(createFailed.status, 500, 'a failed audit turns the create into a 500');
+    same(createFailed.data, { error: 'internal error' }, 'the 500 body is the fixed message');
+    same((await admin.query("select count(*)::int n from collections where title='Atomic Create'")).rows[0].n, 0, 'a failed audit rolled the created collection back');
+    await stubOff();
+    const atomicCollection = await request(base, '/api/admin/collections', adminA, { method: 'POST', body: { title: 'Atomic Survivor' } });
+    same(atomicCollection.status, 201, 'the same create succeeds once the audit can be written');
+    same(await auditRowsFor('collection.create', atomicCollection.data.id), 1, 'the succeeded create has its audit row');
+    await stubOn(auditFailure);
+    const renameFailed = await request(base, `/api/admin/collections/${collections.a}`, adminA, { method: 'PATCH', body: { title: 'Rename Rolled Back' } });
+    same(renameFailed.status, 500, 'a failed audit turns the rename into a 500');
+    same((await admin.query('select title from collections where id=$1', [collections.a])).rows[0].title, 'A Collection', 'a failed audit rolled the rename back');
+    const addFailed = await request(base, `/api/admin/collections/${atomicCollection.data.id}/items`, adminA, { method: 'POST', body: { workId: works.privateA } });
+    same(addFailed.status, 500, 'a failed audit turns the item add into a 500');
+    same((await admin.query('select count(*)::int n from collection_items where collection_id=$1', [atomicCollection.data.id])).rows[0].n, 0, 'a failed audit rolled the item add back');
+    await stubOff();
+    const addBack = await request(base, `/api/admin/collections/${atomicCollection.data.id}/items`, adminA, { method: 'POST', body: { workId: works.privateA } });
+    same(addBack.status, 201, 'the item add succeeds once the audit can be written');
+    same(await auditRowsFor('collection.item.add', atomicCollection.data.id), 1, 'the succeeded add has exactly one audit row');
+    await stubOn(auditFailure);
+    const removeFailed = await request(base, `/api/admin/collections/${atomicCollection.data.id}/items/${works.privateA}`, adminA, { method: 'DELETE' });
+    same(removeFailed.status, 500, 'a failed audit turns the item remove into a 500');
+    same((await admin.query('select count(*)::int n from collection_items where collection_id=$1', [atomicCollection.data.id])).rows[0].n, 1, 'a failed audit rolled the item remove back');
+    await stubOff();
+
+    // An unexpected failure must not hand the client the driver's message: the request carries
+    // a string that would be recognisable if the body were the raw message, and the row counts
+    // prove the failed request wrote nothing on any table.
+    const beforeLeak = await totalRows();
+    await stubOn(auditFailure);
+    const leak = await request(base, '/api/admin/collections', adminA, { method: 'POST', body: { title: 'Leak Probe', description: 'test/global.pdf' } });
+    await stubOff();
+    same(leak.status, 500, 'an unexpected failure is a 500');
+    same(leak.data, { error: 'internal error' }, 'an unexpected failure has a fixed body');
+    check(!/duplicate|constraint|audit_events|relation|select|insert|storage_key|test\/global/i.test(leak.text), `the 500 body leaked detail: ${leak.text}`);
+    same(await totalRows(), beforeLeak, 'the 500 wrote nothing');
+    check(/\[admin-collections\] POST \/api\/admin\/collections failed/.test(log()), 'the detail went to the server log');
+  }
 
   if (process.env.PLAYWRIGHT_MODULE) {
     const pw = await import(process.env.PLAYWRIGHT_MODULE);

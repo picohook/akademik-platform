@@ -53,7 +53,9 @@
 // would keep the old markup.
 // v52: the library sort select is 16px on phones so iOS stops zooming the page on focus (library-designs.css); a
 // cached v51 shell would keep the 12.5px rule.
-const CACHE = 'akademik-shell-v52';
+// v53: the format badge for a linked asset whose file is not attached now has an English string (i18n.mjs); a
+// cached v52 shell would keep showing the Turkish label in the English UI.
+const CACHE = 'akademik-shell-v53';
 const SHELL = [
   '/',
   '/styles.css',
