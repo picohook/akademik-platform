@@ -90,6 +90,12 @@ try {
   const localFrame = page.frameLocator('#epubView iframe');
   await localFrame.locator('#short').click({ clickCount: 3, delay: 50 });
   await page.locator('#hlBar').waitFor({ state: 'visible' });
+  const localApiPaths = [];
+  const recordLocalApi = (request) => {
+    const url = new URL(request.url());
+    if (url.origin === base && url.pathname.startsWith('/api/')) localApiPaths.push(url.pathname);
+  };
+  page.on('request', recordLocalApi);
   await page.locator('#hlTranslate').click();
   await page.locator('#translationModal').waitFor({ state: 'visible' });
   check(await page.locator('#translationConsent').isVisible(), 'local EPUB consent shown');
@@ -100,6 +106,8 @@ try {
   await page.locator('#translationSubmit').click();
   await page.locator('#translationResultWrap').waitFor({ state: 'visible' });
   check(calls === before + 1, 'local EPUB sends only after consent');
+  check(localApiPaths.every((path) => path === '/api/translation'), 'local EPUB sends only /api/translation');
+  page.off('request', recordLocalApi);
   check((await page.locator('#translationResult').innerText()) === 'EPUB çevirisi', 'local EPUB translation result');
   // A new selection invalidates the prior consent.
   await page.locator('#translationClose').click();

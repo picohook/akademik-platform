@@ -195,6 +195,12 @@ try {
   await page.locator('#textLayer span').first().waitFor();
   await page.locator('#textLayer span', { hasText: phrase.slice(0, 20) }).first().click({ clickCount: 3, delay: 50 });
   await page.locator('#hlBar').waitFor({ state: 'visible' });
+  const localApiPaths = [];
+  const recordLocalApi = (request) => {
+    const url = new URL(request.url());
+    if (url.origin === base && url.pathname.startsWith('/api/')) localApiPaths.push(url.pathname);
+  };
+  page.on('request', recordLocalApi);
   await page.locator('#hlTranslate').click();
   await page.locator('#translationModal').waitFor({ state: 'visible' });
   check(await page.locator('#translationConsent').isVisible(), 'local transfer consent shown');
@@ -206,6 +212,9 @@ try {
   await page.locator('#translationSubmit').click();
   await page.locator('#translationResultWrap').waitFor({ state: 'visible' });
   same(translationCalls, callsBeforeLocal + 1, 'local request sent after consent');
+  check(localApiPaths.every((path) => path === '/api/translation'), 'local translation sends only /api/translation');
+  check(!localApiPaths.some((path) => /ocr|books|annotations|progress|notes/.test(path)), 'local translation sends no OCR/file/note/progress request');
+  page.off('request', recordLocalApi);
   check((await page.locator('#translationResult').innerText()).length > 0, 'local translation result');
   check(translationBody && !('document' in translationBody), 'local request sends no document object');
   console.log(JSON.stringify({ passed: true, checks }));
