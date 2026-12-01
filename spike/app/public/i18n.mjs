@@ -520,6 +520,7 @@ const DICT = {
   'var · erişim kısıtlı': 'present · access restricted',
   'var · açılabilir': 'present · openable',
   'var · dosya bağlı': 'present · file linked',
+  'var · dosya bağlı değil': 'present · file not linked',
   'içerik erişimi açık': 'content access open',
   'içerik erişimi kısıtlı': 'content access restricted',
   'Kullanıcı erişimi ayrı teşhis sekmesinde gösterilir.': 'User access is shown separately in the diagnosis tab.',
