@@ -1,0 +1,170 @@
+// Default-off translation endpoint service. Separate from Explain/Summarise:
+// distinct settings key, daily counter table and environment credentials.
+// Selected text is sent only to the provider and is never logged or stored.
+
+import { MAX_CHARS, GemmaTranslationError, translateWithGemma } from './gemma-translation.mjs';
+import { applyTranslationSettings } from './translation-settings.mjs';
+
+export const DEFAULT_LIMITS = Object.freeze({ perMinute: 3, perUserDay: 20, perGlobalDay: 60 });
+const ALLOWED_FIELDS = new Set(['text', 'sourceLang', 'targetLang']);
+const FORBIDDEN_FIELDS = ['document', 'fullDocument', 'fileName', 'filename', 'path', 'notes', 'note'];
+
+function intFrom(value, fallback, min, max) {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= min && n <= max ? n : fallback;
+}
+
+export function readTranslationEnv(env = process.env) {
+  return {
+    switchedOn: String(env.TRANSLATION_ENABLED || '0') === '1',
+    accountId: String(env.TRANSLATION_CLOUDFLARE_ACCOUNT_ID || '').trim(),
+    token: String(env.TRANSLATION_CLOUDFLARE_API_TOKEN || '').trim(),
+    model: String(env.TRANSLATION_MODEL || '@cf/google/gemma-4-26b-a4b-it').trim(),
+    perMinute: intFrom(env.TRANSLATION_USER_PER_MINUTE, DEFAULT_LIMITS.perMinute, 1, 10),
+    perUserDay: intFrom(env.TRANSLATION_USER_PER_DAY, DEFAULT_LIMITS.perUserDay, 1, 100),
+    perGlobalDay: intFrom(env.TRANSLATION_GLOBAL_PER_DAY, DEFAULT_LIMITS.perGlobalDay, 1, 300),
+    timeoutMs: intFrom(env.TRANSLATION_TIMEOUT_MS, 60_000, 1_000, 120_000),
+  };
+}
+
+export function createLimiter({ perMinute, now = Date.now } = {}) {
+  const hits = new Map();
+  const busy = new Set();
+  return {
+    take(userId, limit = perMinute) {
+      const t = now();
+      if (busy.has(userId)) return { ok: false, code: 'busy', retryAfter: 2 };
+      const recent = (hits.get(userId) || []).filter((stamp) => t - stamp < 60_000);
+      if (recent.length >= limit) {
+        return { ok: false, code: 'rate_limited', retryAfter: Math.max(1, Math.ceil((60_000 - (t - recent[0])) / 1000)) };
+      }
+      recent.push(t);
+      hits.set(userId, recent);
+      busy.add(userId);
+      return { ok: true };
+    },
+    release(userId) { busy.delete(userId); },
+  };
+}
+
+const RESERVE_SQL = `
+  insert into translation_usage_daily (day, scope, subject, used)
+  values ((now() at time zone 'utc')::date, $1, $2, 1)
+  on conflict (day, scope, subject)
+  do update set used = translation_usage_daily.used + 1
+  where translation_usage_daily.used + 1 <= $3
+  returning used`;
+
+export async function reserveTranslationBudget(withDb, userId, config) {
+  return withDb(async (client) => {
+    await client.query('begin');
+    try {
+      const global = await client.query(RESERVE_SQL, ['global', '-', config.perGlobalDay]);
+      if (!global.rowCount) { await client.query('rollback'); return { ok: false, code: 'daily_budget_exhausted' }; }
+      const user = await client.query(RESERVE_SQL, ['user', String(userId), config.perUserDay]);
+      if (!user.rowCount) { await client.query('rollback'); return { ok: false, code: 'daily_user_limit' }; }
+      await client.query('commit');
+      return { ok: true, globalUsed: global.rows[0].used, userUsed: user.rows[0].used };
+    } catch (error) {
+      await client.query('rollback').catch(() => {});
+      throw error;
+    }
+  });
+}
+
+const STATUS = {
+  translation_disabled: 503,
+  invalid_input: 400,
+  document_metadata_forbidden: 400,
+  selection_too_long: 413,
+  unsupported_language: 400,
+  rate_limited: 429,
+  busy: 429,
+  daily_user_limit: 429,
+  daily_budget_exhausted: 429,
+  translation_unavailable: 503,
+  provider_error: 502,
+  provider_timeout: 504,
+  provider_truncated: 502,
+};
+
+function validateBody(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { error: 'invalid_input' };
+  for (const key of FORBIDDEN_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(body, key)) return { error: 'document_metadata_forbidden' };
+  }
+  if (Object.keys(body).some((key) => !ALLOWED_FIELDS.has(key))) return { error: 'invalid_input' };
+  const text = String(body.text ?? '').trim();
+  if (!text) return { error: 'invalid_input' };
+  if (text.length > MAX_CHARS) return { error: 'selection_too_long', maxChars: MAX_CHARS, actualChars: text.length };
+  if (!['tr', 'en'].includes(body.sourceLang) || !['tr', 'en'].includes(body.targetLang)) return { error: 'unsupported_language' };
+  if (body.sourceLang === body.targetLang) return { error: 'unsupported_language' };
+  return { text, sourceLang: body.sourceLang, targetLang: body.targetLang };
+}
+
+export function createTranslationService({
+  env = process.env,
+  withDb,
+  settings = null,
+  translateImpl = translateWithGemma,
+  now = Date.now,
+  log = console.log,
+} = {}) {
+  const envConfig = readTranslationEnv(env);
+  const enabled = Boolean(withDb) && envConfig.switchedOn && Boolean(envConfig.accountId && envConfig.token);
+  const limiter = createLimiter({ perMinute: envConfig.perMinute, now });
+
+  async function current() {
+    const stored = settings ? await settings.get() : null;
+    const cfg = applyTranslationSettings(envConfig, stored);
+    return { cfg, active: enabled && cfg.enabled === true };
+  }
+  const isEnabled = async () => enabled && (await current()).active;
+
+  const fail = (code, extra = {}) => ({ status: STATUS[code] || 500, body: { error: code }, ...extra });
+
+  async function handle({ userId, body } = {}) {
+    const started = now();
+    let outcome = 'ok';
+    let chars = 0;
+    let held = false;
+    try {
+      const { cfg: live, active } = await current();
+      if (!active) { outcome = 'translation_disabled'; return fail('translation_disabled'); }
+      const parsed = validateBody(body);
+      if (parsed.error) { outcome = parsed.error; return fail(parsed.error, parsed); }
+      chars = parsed.text.length;
+      const slot = limiter.take(userId, live.perMinute);
+      if (!slot.ok) { outcome = slot.code; return { ...fail(slot.code), retryAfter: slot.retryAfter }; }
+      held = true;
+      let budget;
+      try { budget = await reserveTranslationBudget(withDb, userId, live); }
+      catch { outcome = 'translation_unavailable'; return fail('translation_unavailable'); }
+      if (!budget.ok) { outcome = budget.code; return fail(budget.code); }
+      try {
+        const result = await translateImpl({
+          text: parsed.text,
+          sourceLang: parsed.sourceLang,
+          targetLang: parsed.targetLang,
+          accountId: live.accountId,
+          token: live.token,
+          model: live.model,
+          timeoutMs: live.timeoutMs,
+        });
+        return { status: 200, body: { translation: result.text, sourceLang: parsed.sourceLang, targetLang: parsed.targetLang } };
+      } catch (error) {
+        outcome = error?.code || 'provider_error';
+        if (error instanceof GemmaTranslationError || error?.name === 'GemmaTranslationError') {
+          return fail(error.code);
+        }
+        return fail('provider_error');
+      }
+    } finally {
+      if (held) limiter.release(userId);
+      // Counts only: never the selected text or translation.
+      log(JSON.stringify({ translation: 'selection', user: String(userId || ''), chars, outcome, ms: now() - started }));
+    }
+  }
+
+  return { enabled, isEnabled, current, handle, config: envConfig };
+}
