@@ -10,6 +10,7 @@ import { mutateAnnotation, memoryAnnotationMutations, purgeAnnotationReceipts } 
 import { currentTenant, runWithTenant } from './tenant-context.mjs';
 import { handleBridgeRequest } from './libedge-bridge-api.mjs';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, open, readFile, readdir, rename, stat, unlink } from 'node:fs/promises';
@@ -308,9 +309,41 @@ function parseCookies(header) {
   return cookies;
 }
 
+// Who this request is from, for the login limiter, the SSO limiter and the `ip` column of
+// user_sessions. One identity, three consumers: they must agree, or a client can be counted
+// against one address and recorded under another.
+//
+// Only two sources are trusted, and neither is a header a client can choose freely:
+//
+//  1. `cf-connecting-ip`. The app listens on 0.0.0.0 inside a container published to
+//     127.0.0.1:3001, and the only thing in front of it is the Cloudflare Tunnel
+//     (docs/DEPLOY.md "Varyant 2", docs/TODO.md "Altyapı", contract §7.1), which *sets* this
+//     header - a request arriving from the internet cannot, and Cloudflare replaces whatever
+//     the client sent. It must be a single, well-formed address. Anything else (a list, a
+//     hostname, "1.2.3.4:443", empty) is not something the tunnel wrote, so it is ignored
+//     rather than used as key material: a client that could choose its key would be choosing
+//     its own bucket again.
+//  2. The connection's own address, when the header is absent or unusable. That is the tunnel
+//     container in a deployment (and the Docker bridge gateway when the port is forwarded), so
+//     it preserves the old single-bucket behaviour instead of inventing a new one.
+//
+// X-Forwarded-For is deliberately NOT read, not even as a fallback. The client writes it, so
+// keying on it let anyone send a fresh value per request and never meet LOGIN_MAX_ATTEMPTS or
+// SSO_RATE_LIMIT, and let anyone send a victim's address and have that address locked out.
+// There is also deliberately no "trust the header only when the connection is loopback" rule:
+// behind Docker's port forwarding req.socket.remoteAddress is the bridge gateway rather than
+// 127.0.0.1, so that rule would discard the header in production and put every reader in one
+// bucket - a lockout for everyone, which is worse than the bug it would fix.
+const TRUSTED_CLIENT_IP_HEADER = 'cf-connecting-ip';
+
 function clientIp(req) {
-  const forwarded = req.headers['x-forwarded-for'];
-  return String(forwarded ? forwarded.split(',')[0] : req.socket.remoteAddress || 'unknown').trim();
+  const forwarded = req.headers[TRUSTED_CLIENT_IP_HEADER];
+  // A repeated header arrives as an array; either way there must be exactly one value, and it
+  // must parse as an address. isIP() rejects "1.2.3.4:443", hostnames, and "a, b" alike.
+  const candidate = typeof forwarded === 'string' ? forwarded.trim() : '';
+  if (candidate && net.isIP(candidate) !== 0) return candidate;
+  const socketAddress = req.socket?.remoteAddress;
+  return String(socketAddress || 'unknown').trim();
 }
 
 function isSecureRequest(req) {
@@ -2868,7 +2901,18 @@ async function readForm(req, limit = 8192) {
 // the browser to LibEdge with only its hash. The state is generated per request, never
 // reused, and never appears in a URL or a log.
 function ssoStart(req, res, url) {
-  recordSsoAttempt(clientIp(req));
+  // The start route is the unauthenticated half of the flow, so it is the one that has to be
+  // bounded. It was the only SSO route that recorded an attempt without ever checking the
+  // budget, which made SSO_RATE_LIMIT apply to the callback alone. Same identity and same
+  // answer as the callback: clientIp() (never X-Forwarded-For) and a 429 with Retry-After.
+  const ip = clientIp(req);
+  const retryAfter = ssoRateStatus(ip);
+  if (retryAfter > 0) {
+    res.setHeader('retry-after', String(retryAfter));
+    json(res, 429, { error: 'too many attempts', retryAfter });
+    return;
+  }
+  recordSsoAttempt(ip);
   const state = newStateValue();
   const target = startUrl({
     handoffBase: SSO_HANDOFF_URL,
