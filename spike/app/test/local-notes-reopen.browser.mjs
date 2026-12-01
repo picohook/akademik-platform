@@ -85,12 +85,15 @@ async function reader(page) {
 async function openNotePanel(page) {
   if (await page.locator('#notesPanel').isHidden()) {
     await page.locator('#toggleNotes').click();
-    await page.waitForTimeout(300);
   }
-  await page.locator('#notesList').waitFor({ state: 'visible' });
+  // An empty list has no height, so waiting for #notesList to be 'visible' would be a false
+  // negative; assert that the panel itself opened, then let the caller count the items.
+  await page.waitForFunction(() => document.querySelector('#notesPanel')?.hidden === false, null, { timeout: 5000 });
+  await page.waitForTimeout(250);
 }
 async function epubHighlights(page) {
   // marks-pane draws the highlight in an SVG overlay next to the iframe, not inside it.
+  await page.waitForFunction(() => document.querySelectorAll('#epubView .app-epub-highlight').length > 0, null, { timeout: 8000 }).catch(() => {});
   return page.locator('#epubView .app-epub-highlight').count();
 }
 async function openRow(page, name) {
@@ -99,6 +102,9 @@ async function openRow(page, name) {
   if (name.endsWith('.pdf')) {
     await page.waitForSelector('#textLayer span', { timeout: 20000 });
     await page.waitForTimeout(900);
+  } else {
+    await page.locator('#epubView iframe').first().waitFor({ timeout: 20000 });
+    await page.waitForTimeout(1200);
   }
 }
 async function closeReader(page) {
@@ -294,6 +300,9 @@ try {
   await new Promise((r) => setTimeout(r, 200));
   await rm(temp, { recursive: true, force: true }).catch(() => {});
 }
+
+
+
 
 
 
