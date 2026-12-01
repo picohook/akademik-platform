@@ -360,7 +360,8 @@ function parseCookies(header) {
 //
 // X-Forwarded-For is deliberately NOT read, not even as a fallback. The client writes it, so
 // keying on it let anyone send a fresh value per request and never meet LOGIN_MAX_ATTEMPTS or
-// SSO_RATE_LIMIT, and let anyone send a victim's address and have that address locked out.
+// the SSO start/failure budgets, and let anyone send a victim's address and have that address
+// locked out.
 // There is also deliberately no "trust the header only when the connection is loopback" rule:
 // behind Docker's port forwarding req.socket.remoteAddress is the bridge gateway rather than
 // 127.0.0.1, so that rule would discard the header in production and put every reader in one
@@ -3003,7 +3004,14 @@ const SSO_SESSION_HOURS = ssoSessionHours();
 // configuration is read: `ssoSessionHours()` exits the process on a bad value, and a top-level
 // `const` below it would still be in its temporal dead zone when the callback handler runs.
 const SSO_SESSION_TTL_MS = SSO_SESSION_HOURS * 3600_000;
-const SSO_RATE_LIMIT = { max: 20, window: 15 * 60 * 1000 };
+// Two budgets, one identity. A successful browser login is two requests (start + callback);
+// the old single 20/15m budget therefore stopped a campus NAT after ten readers. The start
+// budget is generous but still bounded (120 requests = at most 60 successful logins per IP
+// per quarter hour). Callback failures keep the old 20/15m abuse budget; a successful
+// callback refunds its own failure reservation, so success traffic does not consume it.
+const SSO_START_LIMIT = { max: 120, window: 15 * 60 * 1000 };
+const SSO_FAILURE_LIMIT = { max: 20, window: 15 * 60 * 1000 };
+
 
 // The research board on the main LibEdge site can receive a passage from the reader. Off unless the
 // inbox address is set; the address must be https (plain http only for a local test server).
@@ -3019,7 +3027,8 @@ function boardInboxUrl(value) {
 const BOARD_INBOX_URL = boardInboxUrl(process.env.LIBEDGE_BOARD_INBOX_URL);
 // Pages of the LibEdge site that may read the signed-in user's book list (read only, with cookies).
 const BOARD_ORIGINS = String(process.env.LIBEDGE_BOARD_ORIGINS || 'https://libedge.com,https://www.libedge.com').split(',').map((item) => item.trim()).filter(Boolean);
-const ssoAttempts = new Map();
+const ssoStartAttempts = new Map();
+const ssoFailureAttempts = new Map();
 
 // The reason page for a rejected handoff. Deliberately plain: no error code, no reason, no
 // echo of anything the browser sent. The single message comes from callback.mjs so the
@@ -3057,26 +3066,39 @@ function ssoSessionHours() {
   }
 }
 
-// Per-IP, per-route budget for the two SSO endpoints (7.4). Separate from the login
-// limiter so that hammering the callback cannot lock a reader out of the password login,
-// and vice versa. It bounds the unauthenticated work: signature verification and, worse,
-// audit writes - an unbounded callback is an unbounded way to grow sso_auth_events.
-function ssoRateStatus(ip) {
+// Per-IP budgets for the two SSO endpoints (7.4). Separate from the password-login limiter
+// so hammering one route cannot lock a reader out of the other. Start is bounded because it
+// is unauthenticated work (state minting and audit); callback verification is bounded by a
+// smaller failure-only budget. A successful callback releases its reserved failure slot:
+// campus NAT success traffic must not spend the abuse budget, while failed handoffs still do.
+function ssoBudgetStatus(bucket, limit, ip) {
   const now = Date.now();
-  const entry = ssoAttempts.get(ip);
+  const entry = bucket.get(ip);
   if (!entry || entry.reset <= now) return 0;
-  return entry.count >= SSO_RATE_LIMIT.max ? Math.ceil((entry.reset - now) / 1000) : 0;
+  return entry.count >= limit.max ? Math.ceil((entry.reset - now) / 1000) : 0;
 }
 
-function recordSsoAttempt(ip) {
+function recordSsoBudget(bucket, limit, ip) {
   const now = Date.now();
-  const entry = ssoAttempts.get(ip);
+  const entry = bucket.get(ip);
   if (!entry || entry.reset <= now) {
-    ssoAttempts.set(ip, { count: 1, reset: now + SSO_RATE_LIMIT.window });
+    bucket.set(ip, { count: 1, reset: now + limit.window });
     return;
   }
   entry.count += 1;
 }
+
+function refundSsoBudget(bucket, ip) {
+  const entry = bucket.get(ip);
+  if (!entry || entry.reset <= Date.now()) return;
+  entry.count = Math.max(0, entry.count - 1);
+}
+
+const ssoStartStatus = (ip) => ssoBudgetStatus(ssoStartAttempts, SSO_START_LIMIT, ip);
+const recordSsoStart = (ip) => recordSsoBudget(ssoStartAttempts, SSO_START_LIMIT, ip);
+const ssoFailureStatus = (ip) => ssoBudgetStatus(ssoFailureAttempts, SSO_FAILURE_LIMIT, ip);
+const recordSsoFailure = (ip) => recordSsoBudget(ssoFailureAttempts, SSO_FAILURE_LIMIT, ip);
+const refundSsoFailure = (ip) => refundSsoBudget(ssoFailureAttempts, ip);
 
 // application/x-www-form-urlencoded, from the callback's form POST (2.1/4). Read with a
 // hard cap: this endpoint is unauthenticated and reachable from any page.
@@ -3101,17 +3123,17 @@ async function readForm(req, limit = 8192) {
 // reused, and never appears in a URL or a log.
 function ssoStart(req, res, url) {
   // The start route is the unauthenticated half of the flow, so it is the one that has to be
-  // bounded. It was the only SSO route that recorded an attempt without ever checking the
-  // budget, which made SSO_RATE_LIMIT apply to the callback alone. Same identity and same
-  // answer as the callback: clientIp() (never X-Forwarded-For) and a 429 with Retry-After.
+  // bounded. Same identity as the callback: clientIp() (never X-Forwarded-For) and a 429
+  // with Retry-After. Its budget is separate and deliberately larger: one successful reader
+  // login spends one start, not one of the callback failure slots.
   const ip = clientIp(req);
-  const retryAfter = ssoRateStatus(ip);
+  const retryAfter = ssoStartStatus(ip);
   if (retryAfter > 0) {
     res.setHeader('retry-after', String(retryAfter));
     json(res, 429, { error: 'too many attempts', retryAfter });
     return;
   }
-  recordSsoAttempt(ip);
+  recordSsoStart(ip);
   const state = newStateValue();
   const target = startUrl({
     handoffBase: SSO_HANDOFF_URL,
@@ -3133,13 +3155,16 @@ function ssoStart(req, res, url) {
 // browser had before is neither reused nor trusted.
 async function ssoCallback(req, res) {
   const ip = clientIp(req);
-  const retryAfter = ssoRateStatus(ip);
+  const retryAfter = ssoFailureStatus(ip);
   if (retryAfter > 0) {
     res.setHeader('retry-after', String(retryAfter));
     json(res, 429, { error: 'too many attempts', retryAfter });
     return;
   }
-  recordSsoAttempt(ip);
+  // Reserve a callback-failure slot for the duration of this attempt. A successful handoff
+  // refunds it below; every failure path keeps it. Successful campus-NAT traffic therefore
+  // does not fill the 20/15m abuse budget.
+  recordSsoFailure(ip);
 
   let form;
   try {
@@ -3222,6 +3247,9 @@ async function ssoCallback(req, res) {
   const csrfMaxAge = Number.isFinite(session.expiresAt)
     ? Math.max(0, Math.floor((session.expiresAt - Date.now()) / 1000))
     : SSO_SESSION_TTL_MS / 1000;
+  // This handoff succeeded: give the reserved failure slot back. The start budget remains
+  // spent (one per reader login), which is the bounded part of the success path.
+  refundSsoFailure(ip);
   res.writeHead(303, {
     location: '/',
     'cache-control': 'no-store',

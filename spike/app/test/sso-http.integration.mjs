@@ -231,7 +231,8 @@ async function start() {
   const response = await fetch(`http://127.0.0.1:${httpPort}/auth/libedge/start?ctx=institution`, {
     redirect: 'manual',
   });
-  const location = new URL(response.headers.get('location'));
+  const locationHeader = response.headers.get('location');
+  const location = locationHeader ? new URL(locationHeader) : null;
   const cookie = response.headers.getSetCookie()
     .find((line) => line.startsWith('__Host-sso_state=')) ?? '';
   return {
@@ -247,13 +248,14 @@ async function start() {
 
 // The callback as the Worker's form posts it: `token` and nothing else. A test that added a
 // `nonce` field here would be hiding the very bug this file was written to catch.
-async function postCallback({ token, cookie }) {
+async function postCallback({ token, cookie, headers: extraHeaders = {} }) {
   const response = await fetch(`http://127.0.0.1:${httpPort}/auth/libedge/callback`, {
     method: 'POST',
     redirect: 'manual',
     headers: {
       'content-type': 'application/x-www-form-urlencoded',
       ...(cookie ? { cookie } : {}),
+      ...extraHeaders,
     },
     body: new URLSearchParams({ token }).toString(),
   });
@@ -570,6 +572,41 @@ async function transactionControls() {
     `the failed sign-in is audited, saw ${JSON.stringify(auditRows)}`);
 }
 
+// Campus NAT: many distinct readers share one public address. A successful browser login is
+// exactly two HTTP requests (start + callback), so the start budget must not turn a normal
+// campus into ten logins. The failure budget stays per-IP and must still stop a client that
+// sends a forged forwarding header.
+async function campusNatRateLimit() {
+  let requests = 0;
+  for (let i = 0; i < 12; i += 1) {
+    const started = await start();
+    requests += 1;
+    check(started.response.status === 302, `campus ${i + 1}: start ${started.response.status}`);
+    const grant = mint({ overrides: { sub: `lu_campus_${i}`, email: `campus${i}@example.edu.tr` } });
+    const token = signToken(signer, { alg: 'EdDSA', kid: vectorKeys.kid }, {
+      ...grant.claims,
+      nonce: createHash('sha256').update(started.state, 'utf8').digest('base64url'),
+    });
+    const result = await postCallback({ token, cookie: started.cookie });
+    requests += 1;
+    check(result.response.status === 303, `campus ${i + 1}: callback ${result.response.status}`);
+  }
+  check(requests === 24, `each successful login uses two HTTP requests, saw ${requests}`);
+
+  for (let i = 0; i < 20; i += 1) {
+    const failed = await postCallback({ token: mint().token });
+    check(failed.response.status === 403, `failure ${i + 1}: ${failed.response.status}`);
+  }
+  const spoofed = await postCallback({
+    token: mint().token,
+    headers: { 'x-forwarded-for': '203.0.113.77' },
+  });
+  check(spoofed.response.status === 429,
+    `a forged X-Forwarded-For must not bypass the same-IP failure budget, got ${spoofed.response.status}`);
+  check(Number(spoofed.response.headers.get('retry-after')) > 0,
+    'the SSO failure budget still sends Retry-After');
+}
+
 // ---------------------------------------------------------------------------
 // The run
 // ---------------------------------------------------------------------------
@@ -589,6 +626,11 @@ async function main() {
     await stateControls();
     await skewControls();
     await transactionControls();
+    // The limiter lives in process memory; restart once so the campus-NAT budget starts at
+    // zero after the failure-path controls above.
+    await stopServer(child);
+    child = await startServer(serverEnv());
+    await campusNatRateLimit();
   } catch (error) {
     // The server's own output is the answer when a request dies mid-flight, so it is printed
     // with the failure rather than left in a pipe nobody reads.
