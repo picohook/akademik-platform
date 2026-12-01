@@ -57,13 +57,14 @@ try {
     return route.fulfill({ status: translationResponse.status, contentType: 'application/json', body: JSON.stringify(translationResponse.body) });
   });
   await page.route(/\/api\/books\/55555555-5555-5555-5555-555555555555\/file/, (route) => route.fulfill({ status: 200, contentType: 'application/pdf', body: pdfBytes }));
+  let translationSettingsPayload = {
+    envEnabled: true, active: true, stored: { enabled: true, perMinute: 3, perUserDay: 20, perGlobalDay: 60, perUserAttemptsDay: 40, perGlobalAttemptsDay: 120 },
+    ceilings: { perMinute: 10, perUserDay: 100, perGlobalDay: 300, perUserAttemptsDay: 200, perGlobalAttemptsDay: 600 },
+    defaults: { enabled: false }, usage: [],
+    effective: { enabled: true, perMinute: 3, perUserDay: 20, perGlobalDay: 60, perUserAttemptsDay: 40, perGlobalAttemptsDay: 120 },
+  };
   await page.route('**/api/admin/translation-settings', (route) => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify({
-      envEnabled: true, active: true, stored: { enabled: true, perMinute: 3, perUserDay: 20, perGlobalDay: 60, perUserAttemptsDay: 40, perGlobalAttemptsDay: 120 },
-      ceilings: { perMinute: 10, perUserDay: 100, perGlobalDay: 300, perUserAttemptsDay: 200, perGlobalAttemptsDay: 600 },
-      defaults: { enabled: false }, usage: [],
-      effective: { enabled: true, perMinute: 3, perUserDay: 20, perGlobalDay: 60, perUserAttemptsDay: 40, perGlobalAttemptsDay: 120 },
-    }),
+    status: 200, contentType: 'application/json', body: JSON.stringify(translationSettingsPayload),
   }));
   await page.route('**/api/admin/workspace', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ tenant: { id: 'demo', name: 'Demo', status: 'active' }, collections: [], works: [], users: [] }) }));
   await page.route('**/api/admin/ai', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ envEnabled: false, active: false, ceilings: { perMinute: 10, perUserDay: 100, perGlobalDay: 150 }, stored: null, effective: { enabled: false, perMinute: 3, perUserDay: 20, perGlobalDay: 60, collectionIds: [] }, collections: [], usage: { days: [], topToday: [] } }) }));
@@ -187,6 +188,14 @@ try {
   check(await page.locator('#adminTranslationUserAttempts').count() === 1, 'admin attempt limit field');
   await page.locator('#adminTranslationEnabled').uncheck();
   check(await page.locator('#adminTranslationEnabled').isChecked() === false, 'admin toggle can be changed');
+  translationSettingsPayload = {
+    ...translationSettingsPayload, envEnabled: false, active: false,
+    effective: { ...translationSettingsPayload.effective, enabled: false },
+  };
+  await page.reload();
+  await page.locator('#adminTranslationForm').waitFor({ state: 'visible' });
+  check(await page.locator('#adminTranslationEnabled').isDisabled(), 'environment-off disables admin toggle');
+  check((await page.locator('#adminContent').innerText()).includes('Kapalı'), 'environment-off shows closed state');
   // Local document: explicit transfer consent and selected-text-only request.
   await page.goto(`${base}/documents`);
   await page.waitForSelector('#documentsPage:not([hidden])');
