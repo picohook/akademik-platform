@@ -6,7 +6,7 @@
 
 TR↔EN için Cloudflare `@cf/meta/m2m100-1.2b` çeviri kalitesini, gerçek gecikme/hata davranışını ve 2.000 karakter sınırını insan değerlendirmesine hazırlamak. Bu pilot **kaliteyi otomatik olarak “geçti” ilan etmez**.
 
-## Durum: m2m100 durduruldu, Google karşılaştırması hazırlanıyor
+## Durum: m2m100 durduruldu; Google ve Gemma pilotları hazır
 
 m2m100 pilotunda cümle atlamaları ve ciddi terim hataları görüldü; **production geliştirmesi durduruldu**. Bu dalda Google Cloud Translation Advanced adaptörü, 48 örneklik genişletilmiş set ve kör değerlendirme tablosu hazırlanıyor. Ayrıntılar:
 
@@ -97,4 +97,5 @@ node spike/app/translation-pilot/run-pilot.mjs --limit=40
 ## Karar sınırı
 
 Cloudflare pilotu kalite kapısını geçerse bile bu, nihai sağlayıcı seçimi değildir. Kalite yetersizse **Google Cloud Translation Advanced karşılaştırması önerilir**; otomatik sağlayıcı değişimi yapılmaz. Ücretli plan/kota artırımı ve production entegrasyonu bu çalışmanın dışındadır.
+
 
