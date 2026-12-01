@@ -25,6 +25,8 @@ const TEXT = {
   workspace: ['ÇALIŞMA ALANIM', 'MY WORKSPACE'],
   library: ['Kütüphane', 'Library'],
   favorites: ['Favoriler', 'Favourites'],
+  documents: ['Belgelerim', 'My documents'],
+  notes: ['Notlarım', 'My notes'],
   history: ['Okuma geçmişi', 'Reading history'],
   note: ['Bir sayfa daha.<br>Bir fikir daha.', 'Another page.<br>Another idea.'],
   help: ['Yardım ve kısayollar', 'Help and shortcuts'],
@@ -146,12 +148,15 @@ export function createDesigns({ library, openShortcuts, isOffline = () => false 
     const view = detail?.view || library.getView();
     const counts = library.counts();
     const signedIn = detail ? detail.signedIn : Boolean(owner);
-    document.querySelectorAll('.lr-nav-item').forEach((button) => {
-      const active = button.dataset.view === view;
-      button.classList.toggle('active', active);
-      if (active) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
+    document.querySelectorAll('.lr-nav-item').forEach((item) => {
+      // The list now contains links to other pages (Belgelerim, Notlarım); the router marks
+      // those active, and this sync only owns the catalogue views.
+      if (!['all', 'favorites', 'history'].includes(item.dataset.view)) return;
+      const active = item.dataset.view === view;
+      item.classList.toggle('active', active);
+      if (active) item.setAttribute('aria-current', 'page'); else item.removeAttribute('aria-current');
       // Favourites and history live on the server: not available signed out or in the offline library
-      button.disabled = button.dataset.view !== 'all' && (!signedIn || isOffline());
+      item.disabled = item.dataset.view !== 'all' && (!signedIn || isOffline());
     });
     const badge = $('lrFavoriteCount');
     badge.textContent = String(counts.favorites);
@@ -160,9 +165,14 @@ export function createDesigns({ library, openShortcuts, isOffline = () => false 
   }
 
   document.addEventListener('library-view', (event) => sync(event.detail));
-  document.querySelectorAll('.lr-nav-item').forEach((button) => {
-    button.addEventListener('click', () => {
-      library.setView(button.dataset.view);
+  document.querySelectorAll('.lr-nav-item').forEach((item) => {
+    if (!['all', 'favorites', 'history'].includes(item.dataset.view)) return;
+    item.addEventListener('click', (event) => {
+      // Links to /favorites and /history navigate through the router; keep their href working
+      // and let the route handler pick the view, so the address bar never lies.
+      if (item.tagName === 'A') return;
+      event.preventDefault();
+      library.setView(item.dataset.view);
       closeDrawer(false);
       window.scrollTo({ top: 0 });
     });

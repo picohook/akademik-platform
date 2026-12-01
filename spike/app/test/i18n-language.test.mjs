@@ -36,7 +36,6 @@ test('directly assigned UI labels call t()', () => {
     "brandTag.textContent = t(tag)",
     "uploadSubmitButton.textContent = t('Yükleniyor…')",
     "uploadSubmitButton.textContent = t('Yükle')",
-    "grantsList.textContent = t('Grantlar yüklenemedi.')",
   ]) {
     assert.ok(app.includes(call), `missing localized direct assignment: ${call}`);
   }
@@ -47,3 +46,4 @@ test('toast translates its message internally', () => {
   const toastBody = app.match(/function toast\(message\) \{[\s\S]*?\n\}/)?.[0] || '';
   assert.match(toastBody, /toastEl\.textContent = t\(message\)/);
 });
+

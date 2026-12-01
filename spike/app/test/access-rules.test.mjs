@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { diagnoseAccess, grantAllows, grantMatchesBook, grantState } from '../access-rules.mjs';
+import { diagnoseAccess, grantAllows, grantMatchesBook, grantState } from '../public/access-rules.mjs';
 
 const NOW = new Date('2026-11-03T12:00:00Z');
 const hours = (n) => new Date(NOW.getTime() + n * 3600_000).toISOString();
@@ -93,3 +93,4 @@ test('hints: never signed in, and a grant that outlived its subscription lease',
   assert.equal(expired.grants[0].lease_expired, true);
   assert.equal(expired.decision.can_open, true, 'the diagnosis reports what the reader does today, and flags the lease');
 });
+

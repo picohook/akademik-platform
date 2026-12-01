@@ -53,7 +53,11 @@
 // would keep the old markup.
 // v52: the library sort select is 16px on phones so iOS stops zooming the page on focus (library-designs.css); a
 // cached v51 shell would keep the 12.5px rule.
-const CACHE = 'akademik-shell-v52';
+// v53: the admin area and Belgelerim are full pages with their own addresses (index.html, app.js,
+// shell.css, router.mjs, admin-panel.mjs, documents-page.mjs, notes-page.mjs, local-folders.mjs,
+// local-documents.mjs, ui.mjs, access-rules.mjs). A cached v52 shell would pair the old markup with
+// the new scripts; a deep link would also have no cached shell to fall back to offline.
+const CACHE = 'akademik-shell-v53';
 const SHELL = [
   '/',
   '/styles.css',
@@ -80,6 +84,15 @@ const SHELL = [
   '/book-variants.mjs',
   '/board-clip.mjs',
   '/book-links.mjs',
+  '/shell.css',
+  '/ui.mjs',
+  '/router.mjs',
+  '/access-rules.mjs',
+  '/admin-panel.mjs',
+  '/documents-page.mjs',
+  '/notes-page.mjs',
+  '/local-documents.mjs',
+  '/local-folders.mjs',
   '/vendor/pdfjs/pdf.mjs',
   '/vendor/pdfjs/pdf.worker.mjs',
   '/vendor/epubjs/jszip.min.js',
@@ -167,3 +180,4 @@ self.addEventListener('fetch', (event) => {
     }
   })());
 });
+

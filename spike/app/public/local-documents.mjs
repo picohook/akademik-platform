@@ -1,15 +1,19 @@
 // Local-only documents. Nothing here calls the network or the corporate catalogue.
 // Stored records intentionally live outside the downloaded-book stores in offline.mjs.
 const DB_NAME = 'libread-local-documents';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const DOCS = 'documents';
 const NOTES = 'annotations';
 const PROGRESS = 'progress';
+// Linked folders (v2). Only metadata and directory/file handles are stored here; the files
+// themselves stay in the folder the reader picked. See local-folders.mjs.
+const FOLDERS = 'folders';
+const FOLDER_FILES = 'folderFiles';
 const sessionDocuments = new Map();
 const sessionNotes = new Map();
 const sessionProgress = new Map();
 
-function openDb() {
+export function openLocalDb() {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
     request.onupgradeneeded = () => {
@@ -24,20 +28,31 @@ function openDb() {
         notes.createIndex('ownerId', 'ownerId');
       }
       if (!db.objectStoreNames.contains(PROGRESS)) db.createObjectStore(PROGRESS, { keyPath: 'key' });
+      if (!db.objectStoreNames.contains(FOLDERS)) {
+        const folders = db.createObjectStore(FOLDERS, { keyPath: 'id' });
+        folders.createIndex('ownerId', 'ownerId');
+      }
+      if (!db.objectStoreNames.contains(FOLDER_FILES)) {
+        const files = db.createObjectStore(FOLDER_FILES, { keyPath: 'key' });
+        files.createIndex('folderId', 'folderId');
+        files.createIndex('ownerId', 'ownerId');
+      }
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
 }
 
-function value(request) {
+const openDb = openLocalDb;
+
+export function value(request) {
   return new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
 }
 
-function done(tx) {
+export function done(tx) {
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
@@ -116,8 +131,7 @@ export async function saveLocalDocument({ ownerId, file, mode = 'session', title
   return publicDocument({ ...row, blob: file });
 }
 
-export async function findLocalDocumentByHash(ownerId, hash) {
-  const persistent = ownerId ? await readByOwner(DOCS, ownerId) : [];
+export async function findLocalDocumentByHash(ownerId, hash) {  const persistent = ownerId ? await readByOwner(DOCS, ownerId) : [];
   if (persistent.find((row) => row.hash === hash)) return publicDocument(persistent.find((row) => row.hash === hash));
   const session = [...sessionDocuments.values()].find((row) => row.ownerId === ownerId && row.hash === hash);
   return session ? publicDocument(session) : null;
@@ -194,7 +208,7 @@ export async function deleteLocalDocumentNote(id, ownerId) {
 
 export async function saveLocalDocumentProgress(docId, ownerId, anchor) {
   if (!docId || !ownerId || !anchor) return;
-  const row = { key: `${ownerId}:${docId}`, ownerId, docId, anchor };
+  const row = { key: `${ownerId}:${docId}`, ownerId, docId, anchor, updatedAt: new Date().toISOString() };
   if (sessionDocuments.has(docId)) sessionProgress.set(row.key, row); else await write(PROGRESS, row);
 }
 
@@ -248,4 +262,66 @@ export async function importLocalData(ownerId, payload) {
     imported.push(id);
   }
   return imported;
+}
+
+// A document that belongs to a linked folder. The bytes stay in the user's folder; this row
+// keeps identity (hash), notes and reading position only. No blob is written, so linking a
+// folder never copies its contents into browser storage.
+export async function registerFolderDocument({ ownerId, hash, format, title, filename, size, lastModified, folderId, relativePath, id = null }) {
+  if (!ownerId) throw new Error('OWNER_REQUIRED');
+  if (!['pdf', 'epub'].includes(format)) throw new Error('UNSUPPORTED_FORMAT');
+  const existing = id ? await read(DOCS, id) : null;
+  const row = {
+    id: id || crypto.randomUUID(), ownerId, hash, format,
+    title: String(title || filename || 'Belge').trim(), filename: filename || '',
+    size: Number(size) || 0, mode: 'folder', folderId, relativePath,
+    lastModified: Number(lastModified) || 0,
+    createdAt: existing?.createdAt || new Date().toISOString(),
+  };
+  await write(DOCS, row);
+  return publicDocument(row);
+}
+
+// Re-point a record at a file the user picked again (moved or renamed file). Notes and
+// progress follow the id, so they are kept. The caller has already compared the hashes.
+export async function updateFolderDocumentLink(id, ownerId, { folderId, relativePath, filename, size, lastModified, hash = null }) {
+  const row = await read(DOCS, id);
+  if (!row || row.ownerId !== ownerId) throw new Error('DOCUMENT_NOT_FOUND');
+  const next = {
+    ...row, folderId, relativePath, filename: filename || row.filename,
+    size: Number(size) || row.size, lastModified: Number(lastModified) || row.lastModified,
+    ...(hash ? { hash } : {}), relinkedAt: new Date().toISOString(),
+  };
+  await write(DOCS, next);
+  return publicDocument(next);
+}
+
+// "Remove the folder link" is not "delete my notes". Removing the link detaches the records
+// (folderId = null) and leaves documents, notes and progress in place; the caller can still
+// export them or re-link the file.
+export async function detachFolderDocuments(folderId, ownerId) {
+  const db = await openDb();
+  try {
+    const tx = db.transaction(DOCS, 'readwrite');
+    const rows = await value(tx.objectStore(DOCS).index('ownerId').getAll(ownerId));
+    for (const row of rows.filter((item) => String(item.folderId) === String(folderId))) {
+      tx.objectStore(DOCS).put({ ...row, folderId: null, detachedAt: new Date().toISOString() });
+    }
+    await done(tx);
+  } finally { db.close(); }
+}
+
+export async function findFolderDocument(ownerId, folderId, relativePath) {
+  const rows = await readByOwner(DOCS, ownerId);
+  return rows.find((row) => String(row.folderId) === String(folderId) && row.relativePath === relativePath) || null;
+}
+
+// One document leaves its folder link; the record and its notes stay. `detachedFrom` keeps
+// the folder id so a later re-link can offer to put it back where it came from.
+export async function detachFolderDocument(id, ownerId) {
+  const row = await read(DOCS, id);
+  if (!row || row.ownerId !== ownerId) throw new Error('DOCUMENT_NOT_FOUND');
+  const next = { ...row, detachedFrom: row.folderId || row.detachedFrom || null, folderId: null, detachedAt: new Date().toISOString() };
+  await write(DOCS, next);
+  return publicDocument(next);
 }

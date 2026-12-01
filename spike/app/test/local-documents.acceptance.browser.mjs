@@ -49,7 +49,7 @@ async function logout(page) {
   await page.locator('#logoutBtn').click();
   await page.waitForFunction(() => document.querySelector('#loginScreen')?.hidden === false, { timeout: 15000 });
 }
-async function panel(page) { if (await page.locator('#localDocsModal').isVisible()) return; await page.locator('#localDocsBtn').click(); await page.waitForSelector('#localDocsModal:not([hidden])'); }
+async function panel(page) { if (await page.locator('#documentsPage').isVisible()) return; await page.goto(base + '/documents', { waitUntil: 'domcontentloaded' }); await page.waitForSelector('#documentsPage:not([hidden])'); }
 async function addFile(page, file, mode = 'persist') {
   await panel(page);
   await page.locator('#localDocsFile').setInputFiles(file);
@@ -68,8 +68,9 @@ try {
   await login(page, 'librarian@example.edu.tr');
   const label = await page.locator('#localDocsBtn').textContent();
   same(label.trim(), 'My documents', 'local menu is translated');
-  check((await page.locator('#localDocsHeading').textContent()).includes('My documents'), 'local documents heading is translated');
-  check((await page.locator('#localDocsOpenArea').innerText()).includes('Open from device'), 'local open controls are translated');
+  await panel(page);
+  check((await page.locator('#documentsTitle').textContent()).includes('My documents'), 'local documents heading is translated');
+  check((await page.locator('#localDocsOpenArea').innerText()).includes('Pick file'), 'local open controls are translated');
   await addFile(page, samplePdf, 'persist');
   check(await page.locator('#reader').isVisible(), 'PDF reader opened');
   check(await page.locator('#pageWrap canvas').count() > 0, 'PDF rendered a canvas');
@@ -100,7 +101,7 @@ try {
   await page.waitForFunction(() => document.querySelector('#loginScreen')?.hidden === true, { timeout: 30000 });
   await page.waitForTimeout(600);
   await panel(page);
-  const afterReload = (await page.locator('#localDocsList').innerText()).replace(/\s+/g, ' ');
+  const afterReload = (await page.locator('#documentsPage').innerText()).replace(/\s+/g, ' ');
   check(afterReload.includes('sample.pdf'), 'persistent PDF survives reload');
   check(!afterReload.includes('session-only.pdf'), 'session-only PDF does not survive reload');
 
@@ -127,7 +128,7 @@ try {
   check(!(await page.locator('#notesPanel').isVisible()), 'account change closes the notes panel');
   await login(page, 'reader@example.edu.tr');
   await panel(page);
-  const otherUserRows = (await page.locator('#localDocsList').innerText()).replace(/\s+/g, ' ');
+  const otherUserRows = (await page.locator('#documentsPage').innerText()).replace(/\s+/g, ' ');
   check(!otherUserRows.includes('sample.pdf'), 'another user does not see the first user’s document');
 
   const localDataRequests = [...new Set(requests.filter(u => /\/api\/(upload|books\/[^/]+\/file|annotations|progress|ai|translate|board)/.test(u)))];
@@ -143,7 +144,7 @@ try {
   check(await offPage.locator('#localDocsBtn').isHidden(), 'setting off hides the menu');
   check(await offPage.locator('#localDataBtn').isVisible(), 'setting off keeps local data management');
   await offPage.locator('#localDataBtn').click();
-  await offPage.waitForSelector('#localDocsModal:not([hidden])');
+  await offPage.waitForSelector('#documentsPage:not([hidden])');
   check(await offPage.locator('#localDocsOpenArea').isHidden(), 'setting off blocks direct open controls');
   await off.close();
   // Offline config: cached-on allows local area; a first load with no cache is fail-closed.
@@ -168,6 +169,9 @@ try {
   server.kill();
   await new Promise(r => setTimeout(r, 200));
 }
+
+
+
 
 
 

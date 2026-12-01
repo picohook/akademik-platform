@@ -13,7 +13,10 @@ import { formatCitation, normalizePdfPageLabels, pdfPageLabel, pdfPageDescriptio
 import { EpubEngine } from '/epub-engine.mjs';
 import { initializeLanguage, toggleLanguage, setLanguage, t, translateDom, getLang, libraryText } from '/i18n.mjs?v=23';
 import { fetchDownloadBlob, saveOfflineDownload } from '/downloads.mjs';
-import { createAdminWorkspace } from '/admin-workspace.mjs';
+import { startRouter, parseRoute } from '/router.mjs';
+import { createAdminPanel } from '/admin-panel.mjs';
+import { createDocumentsPage } from '/documents-page.mjs';
+import { createNotesPage } from '/notes-page.mjs';
 import {
   listLocalDocuments, saveLocalDocument, findLocalDocumentByHash, getLocalDocument,
   relinkLocalDocument, deleteLocalDocument, listLocalDocumentNotes, saveLocalDocumentNote,
@@ -72,7 +75,7 @@ if ('serviceWorker' in navigator && (window.isSecureContext || location.hostname
   navigator.serviceWorker.register('/sw.js').catch((error) => console.warn('service worker:', error.message));
 }
 for (const button of document.querySelectorAll('[data-lang-toggle]')) {
-  button.addEventListener('click', toggleLanguage);
+  button.addEventListener('click', () => handleLanguageToggle());
 }
 import { findWholeWord, findFuzzyWord, foldChars, normalizeSearch } from '/search.mjs?v=1';
 
@@ -318,16 +321,6 @@ const editAllowDownload = $('editAllowDownload');
 const editAllowPrint = $('editAllowPrint');
 const editWatermark = $('editWatermark');
 const deleteBookBtn = $('deleteBook');
-const grantsModal = $('grantsModal');
-const adminModal = $('adminModal');
-const grantsList = $('grantsList');
-const grantForm = $('grantForm');
-const grantError = $('grantError');
-const grantUsage = $('grantUsage');
-const grantSubjectGroup = $('grantSubjectGroup');
-const grantCollection = $('grantCollection');
-const grantTitle = $('grantTitle');
-const grantAuditEl = $('grantAudit');
 const offlineModal = $('offlineModal');
 const offlineList = $('offlineList');
 const offlineStorage = $('offlineStorage');
@@ -859,473 +852,6 @@ function closeOffline() {
   closeModal(offlineModal);
 }
 
-// Admin grant rows carry database enum values; translate the labels, never the scope key.
-const GRANT_WORDS = {
-  tenant: ['Kurum', 'Institution'], all: ['Tümü', 'All'],
-  collection: ['Koleksiyon', 'Collection'], publisher: ['Yayıncı', 'Publisher'],
-  subject: ['Konu', 'Subject'], title: ['Başlık', 'Title'],
-  active: ['Aktif', 'Active'], revoked: ['İptal', 'Revoked'],
-  expired: ['Süresi doldu', 'Expired'], pending: ['Beklemede', 'Pending'],
-  not_started: ['Başlamadı', 'Not started'], ended: ['Bitti', 'Ended'],
-  seat: ['koltuk', 'seat'],
-};
-const grantWord = (key) => GRANT_WORDS[key]?.[getLang() === 'en' ? 1 : 0] || key;
-
-async function loadGrants() {
-  grantsList.replaceChildren();
-  try {
-    const response = await fetch('/api/grants');
-    if (!response.ok) throw new Error('grants failed');
-    const grants = await response.json();
-    try {
-      const usage = await fetch('/api/grants/usage').then((item) => item.ok ? item.json() : null);
-      if (usage) {
-        grantUsage.textContent = `${t('Aktif oturum')}: ${usage.activeSessions}${usage.seatLimit ? ` / ${usage.seatLimit}` : ''}`;
-      }
-    } catch { /* usage optional */ }
-    if (!grants.length) {
-      grantsList.textContent = t('Aktif grant yok.');
-      return;
-    }
-    grants.forEach((grant) => {
-      const row = document.createElement('div');
-      row.className = 'grant-row';
-      const label = document.createElement('span');
-      const subject = grant.subject_type === 'tenant'
-        ? grantWord('tenant')
-        : (grant.subject_email || grant.subject_id);
-      const scope = grant.scope_type === 'all'
-        ? grantWord('all')
-        : `${grantWord(grant.scope_type)}: ${grant.scope_key || grant.scope_id || '—'}`;
-      label.textContent = `${subject} · ${scope}${grant.seat_limit ? ` · ${grant.seat_limit} ${grantWord('seat')}` : ''} · ${grantWord(grant.status)}`;
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'mini-btn';
-      remove.textContent = t('Sil');
-      remove.addEventListener('click', () => deleteGrant(grant.id));
-      row.append(label, remove);
-      grantsList.appendChild(row);
-    });
-  } catch (error) {
-    console.error(error);
-    grantsList.textContent = t('Grantlar yüklenemedi.');
-  }
-}
-
-async function openGrants() {
-  grantError.hidden = true;
-  grantForm.reset();
-  grantScopeTypeChanged();
-  grantSubjectTypeChanged();
-  await loadGrantOptions();
-  loadGrants();
-  renderGrantAudit();
-  openModal(grantsModal, $('grantSubjectType'));
-}
-
-function closeGrants() {
-  closeModal(grantsModal);
-}
-
-// ---- Yönetim: the AI feature's switch, limits, collections, usage and change history ----
-// Everything shown here is counts and settings. The token, account id and model name are
-// never sent to the browser. Only the deployment's own administrator gets data back (403 else).
-const ADMIN_ERRORS = {
-  invalid_field: 'Geçersiz değer. Sınırları ve koleksiyon seçimini kontrol edin.',
-  unknown_field: 'Geçersiz değer. Sınırları ve koleksiyon seçimini kontrol edin.',
-  invalid_settings: 'Geçersiz değer. Sınırları ve koleksiyon seçimini kontrol edin.',
-};
-const ADMIN_WORDS = {
-  users: ['kullanıcı', 'users'], requests: ['istek', 'requests'], max: ['en çok', 'max'], yes: ['evet', 'yes'], no: ['hayır', 'no'],
-  noChange: ['değişiklik yok', 'no change'],
-  enabled: ['açık', 'on'], perMinute: ['dakika', 'per minute'], perUserDay: ['kullanıcı/gün', 'per user/day'],
-  perGlobalDay: ['toplam/gün', 'total/day'], collectionIds: ['koleksiyon', 'collections'],
-};
-const adminWord = (key) => ADMIN_WORDS[key][getLang() === 'en' ? 1 : 0];
-const ADMIN_LIMIT_LABELS = { perMinute: 'Kullanıcı / dakika', perUserDay: 'Kullanıcı / gün', perGlobalDay: 'Toplam / gün' };
-
-function adminChange(entry) {
-  const before = entry.detail?.before || {};
-  const after = entry.detail?.after || {};
-  const yesNo = (value) => (value === undefined ? '—' : adminWord(value ? 'yes' : 'no'));
-  const parts = ['enabled', 'perMinute', 'perUserDay', 'perGlobalDay', 'collectionIds']
-    .filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
-    .map((key) => {
-      const name = adminWord(key);
-      if (key === 'collectionIds') return name + ': ' + (before[key] || []).length + ' → ' + (after[key] || []).length;
-      if (key === 'enabled') return name + ': ' + yesNo(before[key]) + ' → ' + yesNo(after[key]);
-      return name + ': ' + (before[key] ?? '—') + ' → ' + after[key];
-    });
-  return parts.length ? parts.join(' · ') : adminWord('noChange');
-}
-
-// "Ayşe Yılmaz · ayse@uni.edu · tenant"; the name is left out when it is only the address again, and a
-// user the server could not name is shown by the start of the id.
-function adminPerson(row) {
-  if (!row.email) return String(row.user_id).slice(0, 8);
-  return [row.display_name && row.display_name !== row.email ? row.display_name : null, row.email, row.tenant_slug].filter(Boolean).join(' · ');
-}
-
-function adminRow(list, text, number) {
-  const row = document.createElement('div');
-  row.className = 'grant-row';
-  const label = document.createElement('span');
-  label.textContent = text;
-  row.appendChild(label);
-  if (number !== undefined) {
-    const value = document.createElement('span');
-    value.className = 'admin-num';
-    value.textContent = number;
-    row.appendChild(value);
-  }
-  list.appendChild(row);
-}
-
-function renderAdmin(data) {
-  const { effective, ceilings, collections, usage, envEnabled, active, stored } = data;
-  const form = stored || effective;
-  $('adminAiEnabled').checked = form.enabled !== false;
-  $('adminAiEnabled').disabled = !envEnabled;
-  for (const [id, key] of [['adminPerMinute', 'perMinute'], ['adminPerUserDay', 'perUserDay'], ['adminPerGlobalDay', 'perGlobalDay']]) {
-    $(id).value = form[key] ?? effective[key];
-    $(id).max = ceilings[key];
-    $(id + 'Label').textContent = t(ADMIN_LIMIT_LABELS[key]) + ' (' + adminWord('max') + ' ' + ceilings[key] + ')';
-  }
-  const chosen = new Set((form.collectionIds || effective.collectionIds).map((id) => String(id).toLowerCase()));
-  const box = $('adminCollections');
-  box.replaceChildren();
-  for (const collection of collections) {
-    const label = document.createElement('label');
-    label.className = 'check-label';
-    const input = document.createElement('input');
-    input.type = 'checkbox';
-    input.value = collection.id;
-    input.checked = chosen.has(String(collection.id).toLowerCase());
-    const text = document.createElement('span');
-    text.textContent = collection.title;
-    label.append(input, text);
-    box.appendChild(label);
-  }
-  $('adminStatus').textContent = !envEnabled
-    ? t('Sunucuda kapalı: yapılandırma eksik ya da LIBREAD_AI_ENABLED açık değil. Panelden açılamaz.')
-    : (active ? t('Şu anda açık ve çalışıyor.') : t('Panelden kapatılmış.'));
-
-  const today = usage.days[0] && usage.days[0].day === new Date().toISOString().slice(0, 10) ? usage.days[0] : null;
-  $('adminUsageBar').max = effective.perGlobalDay;
-  $('adminUsageBar').value = today ? Math.min(today.total, effective.perGlobalDay) : 0;
-  const usageList = $('adminUsage');
-  usageList.replaceChildren();
-  if (!usage.days.length) adminRow(usageList, t('Henüz kullanım yok.'));
-  usage.days.forEach((day) => adminRow(usageList, day.day + ' · ' + day.users + ' ' + adminWord('users'), day.total + ' ' + adminWord('requests')));
-  const top = $('adminTop');
-  top.replaceChildren();
-  if (!usage.topToday.length) adminRow(top, t('Bugün kullanım yok.'));
-  usage.topToday.forEach((row) => adminRow(top, adminPerson(row), row.used + ' ' + adminWord('requests')));
-}
-
-async function loadAdminAudit() {
-  const list = $('adminAudit');
-  list.replaceChildren();
-  try {
-    const response = await fetch('/api/admin/audit', { cache: 'no-store' });
-    if (!response.ok) throw new Error('audit failed');
-    const rows = await response.json();
-    if (!rows.length) adminRow(list, t('Henüz değişiklik yok.'));
-    rows.forEach((row) => adminRow(list, row.at.replace('T', ' ').replace('Z', ' UTC') + ' · ' + (row.actor_email || String(row.actor_id).slice(0, 8)) + ' · ' + adminChange(row)));
-  } catch { adminRow(list, t('Geçmiş yüklenemedi.')); }
-}
-
-let adminReady = false;
-let adminSaving = false;
-
-async function loadAdmin() {
-  adminReady = false;
-  $('saveAdmin').disabled = true;
-  $('adminAiForm').hidden = true;
-  for (const id of ['adminUsage', 'adminTop', 'adminAudit']) $(id).replaceChildren();
-  $('adminUsageBar').value = 0;
-  $('adminError').hidden = true;
-  const response = await fetch('/api/admin/ai', { cache: 'no-store' });
-  if (response.status === 403) {
-    $('adminStatus').textContent = t('Bu ayarlar yalnızca platform yöneticisine açık.');
-    $('adminAiForm').hidden = true;
-    return;
-  }
-  if (!response.ok) throw new Error('admin load failed');
-  renderAdmin(await response.json());
-  const localDocs = await fetch('/api/admin/local-documents', { cache: 'no-store' });
-  if (localDocs.ok) {
-    const setting = await localDocs.json();
-    $('adminLocalDocsEnabled').checked = setting.enabled === true;
-    $('adminLocalDocsStatus').textContent = setting.enabled
-      ? t('Belgelerim açık; cihazdaki belgeler ve notlar yerel kalır.')
-      : t('Belgelerim kapalı. Kapatmak cihazdaki belge ve notları silmez.');
-  } else {
-    $('adminLocalDocsEnabled').checked = false;
-    $('adminLocalDocsEnabled').disabled = true;
-    $('adminLocalDocsStatus').textContent = t('Belgelerim ayarı okunamadı; güvenli varsayılan kapalı.');
-  }
-  $('adminAiForm').hidden = false;
-  adminReady = true;
-  $('saveAdmin').disabled = adminSaving;
-  await loadAdminAudit();
-}
-
-async function openAdmin() {
-  $('adminStatus').textContent = t('Yükleniyor…');
-  openModal(adminModal, $('closeAdmin'));
-  try { await loadAdmin(); } catch (error) {
-    console.error(error);
-    $('adminStatus').textContent = t('Yönetim verisi yüklenemedi.');
-  }
-}
-
-function closeAdmin() {
-  closeModal(adminModal);
-}
-
-async function saveAdmin(event) {
-  event.preventDefault();
-  if (!adminReady || adminSaving) return;
-  adminSaving = true;
-  const error = $('adminError');
-  error.hidden = true;
-  const payload = {
-    enabled: $('adminAiEnabled').checked,
-    perMinute: Number($('adminPerMinute').value),
-    perUserDay: Number($('adminPerUserDay').value),
-    perGlobalDay: Number($('adminPerGlobalDay').value),
-    collectionIds: [...$('adminCollections').querySelectorAll('input:checked')].map((input) => input.value),
-  };
-  $('saveAdmin').disabled = true;
-  try {
-    const response = await fetch('/api/admin/ai', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      error.textContent = t(ADMIN_ERRORS[result.error] || 'Kaydedilemedi. Biraz sonra tekrar deneyin.');
-      error.hidden = false;
-      return;
-    }
-    const localDocsToggle = $('adminLocalDocsEnabled');
-    if (!localDocsToggle.disabled) {
-      const localDocsResponse = await fetch('/api/admin/local-documents', {
-        method: 'PUT', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ enabled: localDocsToggle.checked }),
-      });
-      if (!localDocsResponse.ok) {
-        error.textContent = t('Belgelerim ayarı kaydedilemedi.');
-        error.hidden = false;
-        return;
-      }
-    }
-    toast(t('Kaydedildi'));
-    try {
-      await loadAdmin();
-    } catch {
-      $('adminStatus').textContent = t('Ayarlar kaydedildi; güncel yönetim verisi alınamadı. Paneli yeniden açın.');
-    }
-    // the reader's own buttons follow the switch without a reload
-    try {
-      const config = await (await fetch('/api/config', { cache: 'no-store' })).json();
-      state.aiSelection = config.aiSelection === true;
-      state.localDocsEnabled = config.localDocumentsEnabled === true;
-      try { localStorage.setItem('localDocsEnabled', String(state.localDocsEnabled)); } catch { /* storage disabled */ }
-      applyRoleUi();
-      updateCopyControls();
-    } catch { /* the next page load picks it up */ }
-  } catch {
-    error.textContent = t('Kaydedilemedi. Biraz sonra tekrar deneyin.');
-    error.hidden = false;
-  } finally {
-    adminSaving = false;
-    $('saveAdmin').disabled = !adminReady;
-  }
-}
-
-function grantSubjectTypeChanged() {
-  const type = $('grantSubjectType').value;
-  $('grantEmailLabel').hidden = type !== 'user';
-  $('grantSubjectEmail').disabled = type !== 'user';
-  $('grantSubjectEmail').required = type === 'user';
-  $('grantGroupLabel').hidden = type !== 'group';
-}
-
-function grantScopeTypeChanged() {
-  const scope = $('grantScopeType').value;
-  const key = $('grantScopeKey');
-  $('grantKeyLabel').hidden = ['collection', 'title', 'all'].includes(scope);
-  $('grantCollectionLabel').hidden = scope !== 'collection';
-  $('grantTitleLabel').hidden = scope !== 'title';
-  key.disabled = ['collection', 'title', 'all'].includes(scope);
-  key.placeholder = scope === 'publisher' ? 'Yayıncı adı' : scope === 'subject' ? 'Konu adı' : '';
-}
-
-async function loadGrantOptions(selectedGroupId = '') {
-  const previousGroup = selectedGroupId || grantSubjectGroup.value;
-  const [groups, collections] = await Promise.all([
-    fetch('/api/groups').then((response) => response.ok ? response.json() : []).catch(() => []),
-    fetch('/api/collections').then((response) => response.ok ? response.json() : []).catch(() => []),
-  ]);
-  grantSubjectGroup.replaceChildren();
-  (groups || []).forEach((group) => {
-    const option = document.createElement('option');
-    option.value = group.id;
-    option.textContent = `${group.name} (${group.member_count || 0})`;
-    grantSubjectGroup.appendChild(option);
-  });
-  if (previousGroup && [...grantSubjectGroup.options].some((option) => option.value === previousGroup)) {
-    grantSubjectGroup.value = previousGroup;
-  }
-  grantCollection.replaceChildren();
-  (collections || []).forEach((collection) => {
-    const option = document.createElement('option');
-    option.value = collection.id;
-    option.textContent = `${collection.title} (${collection.item_count || 0})`;
-    grantCollection.appendChild(option);
-  });
-  grantTitle.replaceChildren();
-  state.books.forEach((book) => {
-    const option = document.createElement('option');
-    option.value = book.id;
-    option.textContent = book.title;
-    grantTitle.appendChild(option);
-  });
-}
-
-async function renderGrantAudit() {
-  const response = await fetch('/api/grants/audit').catch(() => null);
-  if (!response?.ok) return;
-  const rows = await response.json();
-  grantAuditEl.replaceChildren();
-  (rows || []).slice(0, 6).forEach((row) => {
-    const item = document.createElement('div');
-    item.className = 'grant-row';
-    item.textContent = `${row.action} · ${row.actor_email || row.actor_user_id || '—'} · ${new Date(row.created_at).toLocaleString(getLang() === 'en' ? 'en-GB' : 'tr-TR')}`;
-    grantAuditEl.appendChild(item);
-  });
-}
-
-async function removeGrantGroupMember() {
-  const groupId = grantSubjectGroup.value;
-  const email = $('grantGroupEmail').value.trim();
-  if (!groupId || !email) return;
-  try {
-    const response = await fetch(`/api/groups/${encodeURIComponent(groupId)}/members?email=${encodeURIComponent(email)}`, {
-      method: 'DELETE',
-    });
-    if (!response.ok) throw new Error('remove member failed');
-    $('grantGroupEmail').value = '';
-    await loadGrantOptions();
-    toast(t('Üye çıkarıldı'));
-  } catch (error) {
-    console.error(error);
-    toast(t('Üye çıkarılamadı'));
-  }
-}
-
-async function submitGrant(event) {
-  event.preventDefault();
-  grantError.hidden = true;
-  const scopeType = $('grantScopeType').value;
-  const subjectType = $('grantSubjectType').value;
-  try {
-    const response = await fetch('/api/grants', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        subjectType,
-        subjectEmail: $('grantSubjectEmail').value.trim(),
-        subjectGroup: grantSubjectGroup.value,
-        scopeType,
-        scopeKey: $('grantScopeKey').value.trim(),
-        scopeId: scopeType === 'collection' ? grantCollection.value : scopeType === 'title' ? grantTitle.value : '',
-        seatLimit: Number($('grantSeatLimit').value) || null,
-        source: $('grantSource').value,
-      }),
-    });
-    if (!response.ok) {
-      const payload = await response.json().catch(() => ({}));
-      throw new Error(payload.error || 'grant failed');
-    }
-    grantForm.reset();
-    grantScopeTypeChanged();
-    grantSubjectTypeChanged();
-    await loadGrants();
-    await renderGrantAudit();
-    toast(t('Grant eklendi'));
-  } catch (error) {
-    console.error(error);
-    grantError.textContent = error.message;
-    grantError.hidden = false;
-  }
-}
-
-async function createGrantGroup() {
-  const name = $('grantGroupName').value.trim();
-  if (!name) return;
-  try {
-    const response = await fetch('/api/groups', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name }),
-    });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(payload.error || 'group failed');
-    $('grantGroupName').value = '';
-    await loadGrantOptions(payload.id);
-    toast(t('Grup oluşturuldu'));
-  } catch (error) {
-    console.error(error);
-    toast(t('Grup oluşturulamadı'));
-  }
-}
-
-async function addGrantGroupMember() {
-  const groupId = grantSubjectGroup.value;
-  const email = $('grantGroupEmail').value.trim();
-  if (!groupId) {
-    toast(t('Önce bir grup oluşturun/seçin'));
-    return;
-  }
-  if (!email) {
-    toast(t('Kullanıcı e-postası gerekli'));
-    return;
-  }
-  try {
-    const response = await fetch(`/api/groups/${encodeURIComponent(groupId)}/members`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email }),
-    });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(payload.error || 'member failed');
-    $('grantGroupEmail').value = '';
-    await loadGrantOptions(groupId);
-    toast(t('Üye eklendi'));
-  } catch (error) {
-    console.error(error);
-    toast(error.message === 'user not found'
-      ? t('Kullanıcı bulunamadı')
-      : `${t('Üye eklenemedi')}: ${error.message}`);
-  }
-}
-
-async function deleteGrant(id) {
-  if (!window.confirm(t('Grant silinsin mi?'))) return;
-  try {
-    const response = await fetch(`/api/grants/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    if (!response.ok) throw new Error('delete failed');
-    await loadGrants();
-    toast(t('Grant silindi'));
-  } catch (error) {
-    console.error(error);
-    toast(t('Grant silinemedi'));
-  }
-}
 
 function openEdit(book) {
   editId.value = book.id;
@@ -1960,163 +1486,6 @@ async function submitUpload(event) {
 
 const PRODUCT_NAME = 'LibRead';
 
-// ---- Belgelerim: client-only local PDF/EPUB. No upload, catalogue or sync call. ----
-function localOwnerId() {
-  return state.user?.id || '';
-}
-
-function localDocsMessage(message) {
-  $('localDocsError').textContent = t(message);
-  $('localDocsError').hidden = false;
-}
-
-function localBook(row) {
-  return {
-    id: `local:${row.id}`, asset_id: `local:${row.id}`, title: row.title || row.filename || 'Belge',
-    format: row.format, language: 'tr', source: 'local', localDocumentId: row.id,
-    allow_copy: true, allow_download: false, allow_print: true,
-    publisher: null, publication_year: null, metadata: {},
-  };
-}
-
-async function refreshLocalDocs() {
-  const ownerId = localOwnerId();
-  const list = $('localDocsList');
-  list.replaceChildren();
-  if (!ownerId) return;
-  let rows = [];
-  try { rows = await listLocalDocuments(ownerId); }
-  catch (error) { localDocsMessage(error.message === 'LOCAL_STORAGE_FULL' ? 'Yerel depolama dolu.' : 'Yerel belgeler okunamadı.'); return; }
-  if (!rows.length) { list.textContent = t('Bu cihazda kayıtlı yerel belge yok.'); return; }
-  for (const row of rows) {
-    const item = document.createElement('div');
-    item.className = 'grant-row';
-    const label = document.createElement('span');
-    label.textContent = `${row.title} · ${String(row.format).toUpperCase()} · ${t(row.mode === 'session' ? 'Bu oturumda' : 'Bu cihazda')}${row.hasFile ? '' : ` · ${t('dosya yeniden bağlanmalı')}`}`;
-    const open = document.createElement('button');
-    open.className = 'mini-btn'; open.type = 'button'; open.textContent = t('Aç');
-    open.addEventListener('click', () => openLocalRow(row));
-    const relink = document.createElement('button');
-    relink.className = 'mini-btn'; relink.type = 'button'; relink.textContent = t('Yeniden bağla');
-    relink.addEventListener('click', () => {
-      if (!ensureLocalDocs()) return;
-      state.localRelinkId = row.id;
-      $('localDocsRelinkFile').click();
-    });
-    const remove = document.createElement('button');
-    remove.className = 'mini-btn'; remove.type = 'button'; remove.textContent = t('Kaydı kaldır');
-    remove.addEventListener('click', async () => {
-      if (!confirm(t('Yerel kayıt kaldırılsın mı? Kaynak dosyanız silinmez.'))) return;
-      await deleteLocalDocument(row.id, localOwnerId());
-      await refreshLocalDocs();
-    });
-    item.append(label, open, relink, remove);
-    list.appendChild(item);
-  }
-}
-
-function ensureLocalDocs() {
-  if (state.localDocsEnabled) return true;
-  localDocsMessage('Belgelerim şu anda platform yöneticisi tarafından kapalı.');
-  return false;
-}
-
-async function openLocalRow(row) {
-  if (!ensureLocalDocs()) return;
-  const ownerId = localOwnerId();
-  const full = await getLocalDocument(row.id, ownerId);
-  if (!full?.blob) {
-    localDocsMessage('Dosya bu cihazda bulunamadı; “Yeniden bağla” ile aynı dosyayı seçin.');
-    return;
-  }
-  $('localDocsModal').hidden = true;
-  const book = localBook(row);
-  if (book.format === 'epub') await openEpubBook(book, { offlineBlob: full.blob, localDocument: row });
-  else await openBook(book, { offlineBlob: full.blob, localDocument: row });
-}
-
-async function openLocalDocs(manageOnly = false) {
-  state.localDocsManagingOnly = manageOnly;
-  $('localDocsError').hidden = true;
-  const allowed = state.localDocsEnabled;
-  $('localDocsOpenArea').hidden = manageOnly || !allowed;
-  $('localDocsStatus').textContent = allowed
-    ? t('Belgeler bu cihazda kalır. Notlar tarayıcı verisiyle birlikte silinebilir; yedek alın.')
-    : t('Belgelerim kapalı. Kayıtlı belgelerinizi dışa aktarabilir veya kaldırabilirsiniz.');
-  await refreshLocalDocs();
-  openModal($('localDocsModal'), $('closeLocalDocs'));
-}
-
-async function openLocalPickedFile() {
-  if (!ensureLocalDocs()) return;
-  const file = $('localDocsFile').files?.[0];
-  if (!file) { localDocsMessage('Önce bir PDF veya EPUB seçin.'); return; }
-  try {
-    const ownerId = localOwnerId();
-    const hash = await hashFile(file);
-    const existing = await findLocalDocumentByHash(ownerId, hash);
-    if (existing) {
-      const stored = await getLocalDocument(existing.id, ownerId);
-      await openLocalRow({ ...existing, hasFile: Boolean(stored?.blob) });
-      return;
-    }
-    const row = await saveLocalDocument({ ownerId, file, mode: $('localDocsMode').value });
-    $('localDocsFile').value = '';
-    await openLocalRow(row);
-  } catch (error) {
-    console.error(error);
-    localDocsMessage(error.message === 'UNSUPPORTED_FORMAT' ? 'Yalnızca PDF veya EPUB açılabilir.'
-      : error.message === 'LOCAL_STORAGE_FULL' ? 'Yerel depolama dolu; belge kaydedilemedi.'
-        : 'Belge açılamadı.');
-  }
-}
-
-async function exportLocalBackup() {
-  try {
-    const payload = await exportLocalData(localOwnerId(), { includeFiles: $('localDocsIncludeFiles').checked });
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url; anchor.download = `libread-yerel-yedek-${new Date().toISOString().slice(0, 10)}.json`;
-    anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast(t('Yerel yedek dışa aktarıldı.'));
-  } catch (error) { console.error(error); localDocsMessage('Yerel yedek oluşturulamadı.'); }
-}
-
-async function importLocalBackup(file) {
-  if (!file) return;
-  try {
-    const payload = JSON.parse(await file.text());
-    await importLocalData(localOwnerId(), payload);
-    await refreshLocalDocs();
-    toast(t('Yerel yedek geri yüklendi. Dosyalar pakette değilse yeniden bağlayın.'));
-  } catch (error) { console.error(error); localDocsMessage('Yedek geçersiz veya içe aktarılamadı.'); }
-}
-
-function bindLocalDocs() {
-  $('localDocsBtn').addEventListener('click', () => openLocalDocs(false));
-  $('localDataBtn').addEventListener('click', () => openLocalDocs(true));
-  $('closeLocalDocs').addEventListener('click', () => closeModal($('localDocsModal')));
-  $('localDocsClose').addEventListener('click', () => closeModal($('localDocsModal')));
-  $('localDocsOpen').addEventListener('click', openLocalPickedFile);
-  $('localDocsExport').addEventListener('click', exportLocalBackup);
-  $('localDocsImport').addEventListener('change', () => importLocalBackup($('localDocsImport').files?.[0]));
-  $('localDocsRelinkFile').addEventListener('change', async () => {
-    const file = $('localDocsRelinkFile').files?.[0];
-    if (!file || !state.localRelinkId) return;
-    try {
-      const existing = await getLocalDocument(state.localRelinkId, localOwnerId());
-      await relinkLocalDocument(state.localRelinkId, localOwnerId(), file);
-      await refreshLocalDocs();
-      await openLocalRow({ ...existing, hasFile: true });
-    } catch (error) {
-      console.error(error);
-      localDocsMessage(error.message === 'FILE_HASH_MISMATCH'
-        ? 'Seçilen dosya farklı; eski notlar uygulanmadı.' : 'Dosya yeniden bağlanamadı.');
-    } finally { $('localDocsRelinkFile').value = ''; }
-  });
-}
-
 
 function applyBrand(name, tagline) {
   const title = String(name || 'Akademik Platform').trim();
@@ -2161,9 +1530,10 @@ function canEditBook(book) {
 
 function applyRoleUi() {
   $('openUpload').hidden = !canManage();
-  $('grantsBtn').hidden = !canManageAccess();
-  $('adminBtn').hidden = state.user?.role !== 'admin' || state.offlineLibrary;
-  $('adminWorkspaceBtn').hidden = !canManageAccess() || state.offlineLibrary;
+  // The admin panel is the one management entry point for admins and librarians. The panel's
+  // own pages check the role again server-side; this only keeps the button out of a reader's way.
+  $('adminBtn').hidden = !canManageAccess() || state.offlineLibrary;
+  // Belgelerim lives in the sidebar; it follows the platform switch and the offline library.
   $('localDocsBtn').hidden = !state.user || !state.localDocsEnabled || state.offlineLibrary;
 }
 
@@ -2188,13 +1558,16 @@ function setUser(user) {
     // An account change must not leave the previous account's document or notes on screen.
     closeReader();
     notesPanel.hidden = true;
-    $('localDocsModal').hidden = true;
+    resetShellForUserChange();
   }
   if (state.user?.id !== user?.id) {
     clearMessageHistory();
   }
   state.authEpoch = (state.authEpoch || 0) + 1;
   state.user = user;
+  // The documents and notes pages read the signed-in id from here; they never ask the server
+  // who the reader is just to scope IndexedDB records.
+  document.body.dataset.userId = user?.id || '';
   library.setUser(user);
   designs.setUser(user);
   syncShortcutControls();
@@ -2217,12 +1590,12 @@ async function showOfflineLibrary(entries) {
   setUser({ displayName: 'Çevrimdışı', role: 'reader' });
   logoutBtn.hidden = true;
   passwordBtn.hidden = true;
-  $('grantsBtn').hidden = true;
   $('adminBtn').hidden = true;
   $('openUpload').hidden = true;
   mode.textContent = t('Çevrimdışı');
   state.offlineMode = true;
   state.offlineLibrary = true;
+  applyRoleUi();
   state.books = entries.map((entry) => normalizeBookVariant(entry.book));
   library.setBooks(state.books, '');
   renderFilters();
@@ -2276,6 +1649,7 @@ async function handleLogin(event) {
     loginScreen.hidden = true;
     setUser(payload);
     await bootData();
+    startShell();
     syncOfflineAnnotations().then(() => {
       const assetId = state.book?.asset_id;
       if (assetId) return syncReaderAnnotations(assetId);
@@ -2814,7 +2188,9 @@ function updatePageUi() {
 }
 
 function updateUrl() {
-  if (!state.book) return;
+  // A local document has no server identity: putting it in ?book= would make a reload try to
+  // open a catalogue record that does not exist. The workspace page owns the address instead.
+  if (!state.book || state.localDocument) return;
   const url = new URL(window.location.href);
   url.searchParams.set('book', state.book.id);
   url.searchParams.set('asset', bookRequestId(state.book));
@@ -4441,6 +3817,7 @@ async function openEpubBook(book, options = {}) {
   announcedEpubChapter = null;
   state.annotations = [];
   reader.hidden = false;
+  document.body.classList.add('reader-open');
   setAppInert(true);
   tocPanel.hidden = true;
   notesPanel.hidden = true;
@@ -4653,6 +4030,7 @@ async function openBook(book, options = {}) {
   tocCollapsed.clear();
   tocPanel.hidden = true;
   reader.hidden = false;
+  document.body.classList.add('reader-open');
   setAppInert(true);
   document.body.style.overflow = 'hidden';
   readerTitle.textContent = readerHeading(book, 'pdf');
@@ -4795,9 +4173,13 @@ async function closeReader() {
   state.secondPage = null;
   state.secondViewport = null;
   reader.hidden = true;
+  document.body.classList.remove('reader-open');
   reader.setAttribute('aria-busy', 'false');
   document.body.style.overflow = '';
   document.body.classList.remove('print-blocked');
+  // Returning from a book to Belgelerim keeps the list's scroll position: the page was never
+  // unmounted, only covered by the reader.
+  if (documentsPage?.isVisible()) documentsPage.afterClose();
   downloadBtn.hidden = true;
   hlBar.hidden = true;
   pageLoading.hidden = true;
@@ -5352,14 +4734,6 @@ document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') closeEdit();
     return;
   }
-  if (!grantsModal.hidden) {
-    if (event.key === 'Escape') closeGrants();
-    return;
-  }
-  if (!adminModal.hidden) {
-    if (event.key === 'Escape') closeAdmin();
-    return;
-  }
   if (!offlineModal.hidden) {
     if (event.key === 'Escape') closeOffline();
     return;
@@ -5467,25 +4841,6 @@ $('offlineBtn').addEventListener('click', openOfflineModal);
 $('closeOffline').addEventListener('click', closeOffline);
 offlineModal.addEventListener('click', (event) => {
   if (event.target === offlineModal) closeOffline();
-});
-$('adminBtn').addEventListener('click', openAdmin);
-$('closeAdmin').addEventListener('click', closeAdmin);
-$('cancelAdmin').addEventListener('click', closeAdmin);
-$('adminAiForm').addEventListener('submit', saveAdmin);
-adminModal.addEventListener('click', (event) => {
-  if (event.target === adminModal) closeAdmin();
-});
-$('grantsBtn').addEventListener('click', openGrants);
-$('closeGrants').addEventListener('click', closeGrants);
-$('cancelGrant').addEventListener('click', closeGrants);
-$('grantScopeType').addEventListener('change', grantScopeTypeChanged);
-$('grantSubjectType').addEventListener('change', grantSubjectTypeChanged);
-$('createGroupBtn').addEventListener('click', createGrantGroup);
-$('addGroupMemberBtn').addEventListener('click', addGrantGroupMember);
-$('removeGroupMemberBtn').addEventListener('click', removeGrantGroupMember);
-grantForm.addEventListener('submit', submitGrant);
-grantsModal.addEventListener('click', (event) => {
-  if (event.target === grantsModal) closeGrants();
 });
 loginForm.addEventListener('submit', handleLogin);
 logoutBtn.addEventListener('click', logout);
@@ -6081,10 +5436,149 @@ window.addEventListener('resize', () => {
 
 window.__readerPerf = readerPerf;
 window.__readerStress = stressPages;
-const adminWorkspace = createAdminWorkspace({ t, openModal, closeModal, toast });
-$('adminWorkspaceBtn').addEventListener('click', () => adminWorkspace.open());
-$('readerLangBtn').addEventListener('click', toggleReaderLanguage);
-bindLocalDocs();
+
+// ---- full-page areas: the reader workspace pages and the admin panel ----
+// One router owns the address bar for both. Each area is a container in index.html; this
+// section only decides which one is visible, keeps the sidebar's current item in sync and
+// gives the pages the few app capabilities they need (opening a local file, opening a book).
+let adminPanel = null;
+let documentsPage = null;
+let notesPage = null;
+let appRouter = null;
+let shellStarted = false;
+
+function localBook(row) {
+  return {
+    id: `local:${row.id}`, asset_id: `local:${row.id}`, title: row.title || row.filename || 'Belge',
+    format: row.format, language: 'tr', source: 'local', localDocumentId: row.id,
+    allow_copy: true, allow_download: false, allow_print: true,
+    publisher: null, publication_year: null, metadata: {},
+  };
+}
+
+// Local records are scoped to the signed-in account. Notes, progress and reading positions
+// read the same id, so a second account on the same browser never sees the first one's data.
+function localOwnerId() {
+  return state.user?.id || '';
+}
+
+async function openLocalDocument(record, file) {
+  const book = localBook(record);
+  if (book.format === 'epub') await openEpubBook(book, { offlineBlob: file, localDocument: record });
+  else await openBook(book, { offlineBlob: file, localDocument: record });
+}
+
+async function openCatalogueAsset(assetId) {
+  const book = state.books.find((item) => String(item.asset_id) === String(assetId));
+  if (!book) { toast(t('Bu yayın erişiminizde değil.')); return; }
+  appRouter?.go('/');
+  await openCardBook(book);
+}
+
+function markNav(page) {
+  const view = { library: 'all', favorites: 'favorites', history: 'history', documents: 'documents', notes: 'notes' }[page] || 'all';
+  document.querySelectorAll('.lr-nav-item').forEach((item) => {
+    const active = item.dataset.view === view;
+    item.classList.toggle('active', active);
+    if (active) item.setAttribute('aria-current', 'page'); else item.removeAttribute('aria-current');
+  });
+  document.body.dataset.page = page;
+}
+
+function handleLanguageToggle() {
+  const fullPage = appRouter && (adminPanel?.route || documentsPage?.isVisible() || notesPage?.isVisible());
+  if (!fullPage) { toggleLanguage(); return; }
+  // In-place switch: no reload, so filters, a half-filled form and the reading position stay.
+  const next = getLang() === 'en' ? 'tr' : 'en';
+  setLanguage(next);
+  translateDom(document.body);
+  applyRoleUi();
+  documentsPage?.refreshLanguage();
+  notesPage?.refreshLanguage();
+  adminPanel?.refreshLanguage();
+  markNav(document.body.dataset.page || 'library');
+}
+
+function resetShellForUserChange() {
+  try { adminPanel?.hide(); } catch { /* panel may not be mounted yet */ }
+  try { documentsPage?.hide(); } catch { /* page may not be mounted yet */ }
+  try { notesPage?.reset?.(); } catch { /* page may not be mounted yet */ }
+  if (shellStarted) appRouter?.go('/', { replace: true });
+}
+
+function handleRoute(route) {
+  if (!state.user?.id) return;
+  if (route.name === 'not-found') { appRouter.go('/', { replace: true }); return; }
+  if (route.area === 'admin') {
+    if (!canManageAccess()) {
+      toast(t('Bu alan için yönetici veya kütüphaneci yetkisi gerekir.'));
+      appRouter.go('/', { replace: true });
+      return;
+    }
+    documentsPage?.hide();
+    notesPage?.hide();
+    adminPanel.show(route);
+    return;
+  }
+  adminPanel?.hide();
+  if (route.name === 'documents') {
+    notesPage?.hide();
+    documentsPage.show();
+    markNav('documents');
+    return;
+  }
+  if (route.name === 'notes') {
+    documentsPage?.hide();
+    notesPage.show();
+    markNav('notes');
+    return;
+  }
+  documentsPage?.hide();
+  notesPage?.hide();
+  if (!reader.hidden) closeReader();
+  const view = route.name === 'favorites' ? 'favorites' : route.name === 'history' ? 'history' : 'all';
+  library.setView(view);
+  markNav(route.name);
+  if (route.name !== 'documents') window.scrollTo({ top: 0 });
+}
+
+function startShell() {
+  if (shellStarted) return;
+  documentsPage = createDocumentsPage({
+    toast,
+    currentUser: () => state.user,
+    isEnabled: () => state.localDocsEnabled === true,
+    openDocument: openLocalDocument,
+  });
+  notesPage = createNotesPage({
+    currentUser: () => state.user,
+    openAsset: openCatalogueAsset,
+    navigate: (href) => appRouter.go(href),
+  });
+  adminPanel = createAdminPanel({
+    toast,
+    onSettingsChanged: async () => {
+      try {
+        const config = await (await fetch('/api/config', { cache: 'no-store' })).json();
+        state.aiSelection = config.aiSelection === true;
+        state.localDocsEnabled = config.localDocumentsEnabled === true;
+        try { localStorage.setItem('localDocsEnabled', String(state.localDocsEnabled)); } catch { /* storage disabled */ }
+        applyRoleUi();
+      } catch { /* the next page load picks it up */ }
+    },
+  });
+  appRouter = startRouter(handleRoute);
+  shellStarted = true;
+  // "Yerel veriler" in the footer opens the same page: it is where backup and removal live.
+  $('localDataBtn').addEventListener('click', () => appRouter.go('/documents'));
+  $('readerLangBtn').addEventListener('click', toggleReaderLanguage);
+  // The reader's left panel can be folded away while reading; the choice is per session.
+  $('readerPanelToggle').addEventListener('click', () => {
+    const collapsed = document.body.classList.toggle('sidebar-collapsed');
+    $('readerPanelToggle').setAttribute('aria-expanded', String(!collapsed));
+    $('readerPanelToggleText').textContent = collapsed ? t('Paneli göster') : t('Paneli gizle');
+  });
+}
 
 (async function init() {
   try {
@@ -6126,6 +5620,7 @@ bindLocalDocs();
     loginScreen.hidden = true;
     setUser(initialUser);
     await bootData();
+    startShell();
     syncOfflineAnnotations().catch(() => {});
   } catch (error) {
     console.error(error);

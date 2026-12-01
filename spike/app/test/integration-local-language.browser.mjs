@@ -28,7 +28,7 @@ async function login(page, email) {
   await page.waitForFunction(() => document.querySelector('#loginScreen')?.hidden === true, { timeout: 30000 });
   await page.waitForTimeout(700);
 }
-async function panel(page) { if (await page.locator('#localDocsModal').isVisible()) return; await page.locator('#localDocsBtn').click(); await page.waitForSelector('#localDocsModal:not([hidden])'); }
+async function panel(page) { if (await page.locator('#documentsPage').isVisible()) return; await page.goto(base + '/documents', { waitUntil: 'domcontentloaded' }); await page.waitForSelector('#documentsPage:not([hidden])'); }
 async function add(page, file, mode = 'persist') {
   await panel(page);
   await page.locator('#localDocsFile').setInputFiles(file);
@@ -65,7 +65,8 @@ try {
   const countBefore = await page.locator('#noteCount').textContent();
   await page.locator('#readerLangBtn').click();
   await page.waitForTimeout(300);
-  check((await page.locator('#themeBtn').textContent()).trim() === 'Appearance', 'reader control switches to English');
+  const themeText = (await page.locator('#themeBtn').textContent()).trim();
+  check(themeText === 'Appearance', 'reader control switches to English: ' + themeText);
   check((await page.locator('#readerTitle').textContent()) === title, 'local PDF title and format survive EN');
   same(await page.locator('#hlNote').inputValue(), 'Birleşik taslak', 'local PDF draft survives EN');
   same(await page.locator('#textLayer').innerText(), textBefore, 'local PDF text is not translated');
@@ -115,7 +116,7 @@ try {
   check(!(await page.locator('#notesPanel').isVisible()), 'account change closes local notes');
   await login(page, 'reader@example.edu.tr');
   await panel(page);
-  check(!(await page.locator('#localDocsList').innerText()).includes('sample.pdf'), 'account change hides previous local documents');
+  check(!(await page.locator('#documentsPage').innerText()).includes('sample.pdf'), 'account change hides previous local documents');
 
   const localApi = [...new Set(requests.filter(u => /\/api\/(upload|books\/[^/]+\/file|annotations|progress|ai|translate|board)/.test(u)))];
   same(localApi, [], 'local PDF/EPUB/note operations made no local data API requests');
@@ -129,10 +130,14 @@ try {
   check(await p.locator('#localDocsBtn').isHidden(), 'admin/off hides local menu');
   check(await p.locator('#localDataBtn').isVisible(), 'admin/off keeps local backup management');
   await p.locator('#localDataBtn').click();
-  await p.waitForSelector('#localDocsModal:not([hidden])');
+  await p.waitForSelector('#documentsPage:not([hidden])');
   check(await p.locator('#localDocsOpenArea').isHidden(), 'admin/off blocks local open controls');
+  await p.locator('#docBackup summary').click();
   check(await p.locator('#localDocsExport').isVisible(), 'admin/off keeps backup export available');
   await off.close();
   console.log(JSON.stringify({ passed: true, checks }, null, 2));
 } catch (error) { console.log(JSON.stringify({ passed: false, checks, error: String(error).slice(0, 1000) }, null, 2)); process.exitCode = 1; }
 finally { if (browser) await browser.close(); server.kill(); }
+
+
+

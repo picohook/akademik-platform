@@ -3,7 +3,7 @@ import { sortBooks } from './public/library-model.mjs';
 import { createStorage, serveStoredAsset } from './storage.mjs';
 import { updateGlobalWork, writeGlobalCover } from './catalog-edit.mjs';
 import { APP_CSP, appCsp } from './security-headers.mjs';
-import { grantAllows, diagnoseAccess } from './access-rules.mjs';
+import { grantAllows, diagnoseAccess } from './public/access-rules.mjs';
 import { assetVersionToken, versionShellAssets } from './asset-version.mjs';
 import { normalizeBookVariant } from './public/book-variants.mjs';
 import { mutateAnnotation, memoryAnnotationMutations, purgeAnnotationReceipts } from './annotation-sync.mjs';
@@ -911,7 +911,7 @@ async function adminWorkspace() {
   if (!pool) {
     const demoUser = { id: USER_ID, email: 'reader@example.edu.tr', display_name: 'Demo Okuyucu', role: 'reader' };
     return {
-      tenant: { id: tenantId, status: 'active' },
+      tenant: { id: tenantId, name: 'Demo kurum', status: 'active' },
       collections: demoCollections.map((collection) => ({
         id: collection.id, title: collection.title, visibility: collection.visibility,
         item_count: demoCollectionItems.filter((item) => item.collection_id === collection.id).length,
@@ -922,14 +922,19 @@ async function adminWorkspace() {
         collection_ids: demoCollectionItems.filter((item) => item.work_id === book.id).map((item) => item.collection_id),
         assets: [{ id: book.asset_id, format: book.format || 'pdf', storage_key: book.storage_key, access_status: 'open' }],
       })),
-      users: [demoUser],
+      users: [{ ...demoUser, group_ids: [] }],
+      groups: demoGroups.map((group) => ({
+        id: group.id, name: group.name,
+        member_count: demoGroupMembers.filter((member) => member.group_id === group.id).length,
+      })),
     };
   }
   return withTenant(async (client) => {
     const works = (await client.query(
-      `select w.id as work_id, w.title, w.language, w.subjects,
+      `select w.id as work_id, w.title, w.subtitle, w.language, w.subjects, w.content_type,
               e.publisher, e.publication_year,
-              a.id as asset_id, a.format, a.storage_key, a.access_status,
+              a.id as asset_id, a.format, a.storage_key, a.access_status, a.page_count,
+              a.allow_copy, a.allow_download, a.allow_print, a.watermark,
               coalesce((select array_agg(distinct ci.collection_id::text)
                           from collection_items ci where ci.work_id = w.id), '{}') as collection_ids
          from works w
@@ -944,7 +949,8 @@ async function adminWorkspace() {
     for (const row of works) {
       if (!grouped.has(row.work_id)) {
         grouped.set(row.work_id, {
-          id: row.work_id, title: row.title, language: row.language,
+          id: row.work_id, title: row.title, subtitle: row.subtitle, language: row.language,
+          content_type: row.content_type,
           publisher: row.publisher, publication_year: row.publication_year,
           subjects: row.subjects || [], collection_ids: row.collection_ids || [], assets: [],
         });
@@ -952,7 +958,9 @@ async function adminWorkspace() {
       if (row.asset_id) {
         grouped.get(row.work_id).assets.push({
           id: row.asset_id, format: row.format, storage_key: row.storage_key,
-          access_status: row.access_status,
+          access_status: row.access_status, page_count: row.page_count,
+          allow_copy: row.allow_copy, allow_download: row.allow_download,
+          allow_print: row.allow_print, watermark: row.watermark,
         });
       }
     }
@@ -970,7 +978,75 @@ async function adminWorkspace() {
          from users where tenant_id = $1 order by display_name, email limit 200`,
       [tenantId],
     )).rows;
-    return { tenant: { id: tenantId, status: 'active' }, collections, works: [...grouped.values()], users };
+    const groups = (await client.query(
+      `select g.id, g.name, count(m.user_id)::int as member_count
+         from user_groups g
+         left join user_group_members m on m.group_id = g.id
+        where g.tenant_id = $1
+        group by g.id, g.name
+        order by g.name`,
+      [tenantId],
+    )).rows;
+    const memberships = (await client.query(
+      `select m.user_id, m.group_id
+         from user_group_members m
+         join user_groups g on g.id = m.group_id
+        where g.tenant_id = $1`,
+      [tenantId],
+    )).rows;
+    const groupIds = new Map();
+    for (const member of memberships) {
+      const key = String(member.user_id);
+      if (!groupIds.has(key)) groupIds.set(key, []);
+      groupIds.get(key).push(String(member.group_id));
+    }
+    // The tenant name is part of the panel's scope line: an administrator must be able to
+    // see which institution they are acting for without guessing from the URL.
+    const tenant = (await client.query('select id, name, status from tenants where id = $1', [tenantId])).rows[0];
+    return {
+      tenant: tenant || { id: tenantId, name: '', status: 'active' },
+      collections,
+      works: [...grouped.values()],
+      users: users.map((user) => ({ ...user, group_ids: groupIds.get(String(user.id)) || [] })),
+      groups,
+    };
+  });
+}
+
+// Read-only tenant activity feed. Rows come from audit_events, which RLS already scopes to the
+// signed-in tenant; the explicit tenant_id filter keeps that true even if a policy is relaxed.
+// `work` events are collected from three places: catalogue edits (object_type work), asset
+// reads/downloads (object_type asset) and collection membership changes (payload.work_id).
+async function adminActivity({ objectType, objectId, limit = 50 } = {}) {
+  const bounded = Math.max(1, Math.min(Number(limit) || 50, 100));
+  if (!pool) {
+    const rows = [...demoGrantAudit].map((row) => ({
+      id: row.id, action: `grant.${row.action}`, object_type: 'grant', object_id: row.grant_id,
+      actor_email: null, actor_id: row.actor_user_id, payload: row.detail || {}, created_at: row.created_at,
+    }));
+    return objectType ? rows.filter((row) => row.object_type === objectType && String(row.object_id) === String(objectId)) : rows;
+  }
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const filtered = objectType && objectId && uuid.test(String(objectId));
+  return withTenant(async (client) => {
+    const { rows } = await client.query(
+      `select ev.id, ev.action, ev.object_type, ev.object_id, ev.payload, ev.created_at,
+              ev.actor_id, coalesce(u.display_name, u.email) as actor_email
+         from audit_events ev
+         left join users u on u.id = ev.actor_id and u.tenant_id = ev.tenant_id
+        where ev.tenant_id = $1
+          and ($2::text is null or (
+                ($2 = 'work' and (
+                   (ev.object_type = 'work' and ev.object_id = $3::uuid)
+                   or (ev.object_type = 'asset' and ev.object_id in (
+                         select a.id from assets a join editions e on e.id = a.edition_id where e.work_id = $3::uuid))
+                   or (ev.object_type = 'collection' and ev.payload->>'work_id' = $3::text)))
+             or ($2 = 'collection' and ev.object_type = 'collection' and ev.object_id = $3::uuid)))
+        order by ev.created_at desc, ev.id desc
+        limit $4`,
+      [requestTenant(), filtered ? objectType : null, filtered ? objectId : null, bounded],
+    );
+    return rows;
   });
 }
 
@@ -2113,15 +2189,25 @@ async function searchBooks(query, auth) {
   return books.filter((book) => grantAllows(book, grants)).map((book) => normalizeBookVariant(exposeCover(book)));
 }
 
-async function listAnnotations(assetId, userId) {
-  if (!pool) return demoAnnotations.filter((item) => item.asset_id === assetId && item.user_id === userId);
+async function listAnnotations(assetId, userId, { all = false } = {}) {
+  if (!pool) {
+    return demoAnnotations.filter((item) => item.user_id === userId && (all || item.asset_id === assetId));
+  }
   return withTenant(async (client) => {
+    // `all` backs the "Notlarım" page: the signed-in reader's own notes across books. It is
+    // scoped to user_id and to the session tenant by RLS; it is never an admin view.
     const { rows } = await client.query(
-      `select id, asset_id, anchor, color, note, selected_text, tags, status, created_at, updated_at, version
-         from annotations
-        where asset_id = $1 and user_id = $2
-        order by created_at asc`,
-      [assetId, userId],
+      all
+        ? `select id, asset_id, anchor, color, note, selected_text, tags, status, created_at, updated_at, version
+             from annotations
+            where user_id = $1 and status = 'active'
+            order by created_at desc
+            limit 500`
+        : `select id, asset_id, anchor, color, note, selected_text, tags, status, created_at, updated_at, version
+             from annotations
+            where asset_id = $1 and user_id = $2
+            order by created_at asc`,
+      all ? [userId] : [assetId, userId],
     );
     return rows;
   });
@@ -2547,8 +2633,13 @@ async function serveDemo(req, res, pathname) {
   await serveDemoFile(req, res, entry, noStore ? { cache: 'no-cache' } : undefined);
 }
 
-async function serveStatic(req, res, pathname) {
-  const requested = pathname === '/' ? '/index.html' : pathname;
+// Paths owned by the two full-page areas (reader workspace and admin panel). They are
+// answered with index.html so a reload, a bookmark or a shared link reaches the same screen;
+// the client router then picks the view. Kept as one expression on purpose: it is the list
+// the tests walk, and /api, /demo, /opds and static files must never match it.
+const APP_PAGE_PATH = /^\/(?:admin(?:\/(?:works(?:\/[^/]+)?|collections(?:\/[^/]+)?|files|users(?:\/[^/]+)?|settings|system|audit))?|documents|favorites|history|notes)\/?$/;
+
+async function serveStatic(req, res, pathname) {  const requested = pathname === '/' ? '/index.html' : pathname;
   const filePath = path.resolve(PUBLIC_DIR, '.' + requested);
   if (!filePath.startsWith(PUBLIC_DIR + path.sep)) {
     json(res, 403, { error: 'forbidden' });
@@ -2561,6 +2652,7 @@ async function serveStatic(req, res, pathname) {
     '/book-variants.mjs', '/board-clip.mjs', '/book-links.mjs', '/library.mjs', '/library-model.mjs', '/library.css', '/library-designs.mjs', '/library-covers.mjs','/reader-appearance.mjs','/subject-groups.mjs','/library-designs.css', '/design-init.js',
     '/index.html', '/app.js', '/styles.css', '/i18n.mjs', '/citations.mjs', '/pdf-structure.mjs',
     '/search.mjs', '/epub-engine.mjs', '/offline.mjs', '/downloads.mjs', '/ocr-layer.mjs', '/read-aloud.mjs', '/read-aloud-sources.mjs', '/local-documents.mjs', '/admin-workspace.mjs', '/sw.js', '/manifest.webmanifest',
+    '/router.mjs', '/admin-panel.mjs', '/documents-page.mjs', '/local-folders.mjs', '/notes-page.mjs', '/ui.mjs', '/access-rules.mjs', '/shell.css',
     // Browsers request /favicon.ico on their own when a page declares no icon,
     // and Safari still prefers it over <link rel="icon">. It is the only file at
     // the root that is not a module, so it is listed explicitly.
@@ -3455,7 +3547,51 @@ async function handleRequest(req, res) {
         json(res, 403, { error: 'yetkiniz yok' });
         return;
       }
-      json(res, 200, await adminWorkspace());
+      json(res, 200, {
+        ...(await adminWorkspace()),
+        scope: {
+          role: auth.role,
+          tenantId: auth.tenantId,
+          platform: auth.role === 'admin' && auth.tenantId === TENANT_ID,
+        },
+      });
+      return;
+    }
+    // Read-only activity feed for the panel's history pages. Tenant-scoped by RLS and by the
+    // explicit tenant filter; the optional object filter is a UUID, never a free-form column.
+    if (pathname === '/api/admin/activity' && req.method === 'GET') {
+      if (!canManageAccess(auth.role)) {
+        json(res, 403, { error: 'yetkiniz yok' });
+        return;
+      }
+      const requestedType = url.searchParams.get('objectType');
+      if (requestedType && !['work', 'collection'].includes(requestedType)) {
+        // An unknown filter must not silently turn into "show everything".
+        json(res, 400, { error: 'objectType must be work or collection' });
+        return;
+      }
+      const objectType = requestedType || null;
+      const objectId = objectType ? String(url.searchParams.get('objectId') || '').trim() : null;
+      if (objectType && !objectId) {
+        json(res, 400, { error: 'objectId is required' });
+        return;
+      }
+      if (objectType && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(objectId)) {
+        // A malformed filter must not silently turn into "show everything".
+        json(res, 400, { error: 'objectId must be a uuid' });
+        return;
+      }
+      try {
+        json(res, 200, {
+          scope: objectType ? { objectType, objectId } : { objectType: null },
+          events: await adminActivity({
+            objectType, objectId,
+            limit: url.searchParams.get('limit') || 50,
+          }),
+        });
+      } catch (error) {
+        json(res, error.statusCode || 400, { error: error.message });
+      }
       return;
     }
     if (pathname === '/api/admin/access-diagnosis' && req.method === 'GET') {
@@ -3883,7 +4019,9 @@ async function handleRequest(req, res) {
     const annotationBase = pathname.startsWith('/api/annotations/v1') ? '/api/annotations/v1' : '/api/annotations';
     if (pathname === annotationBase && req.method === 'GET') {
       if (url.searchParams.has('ownerId') && url.searchParams.get('ownerId') !== auth.userId) { json(res, 403, { error: 'annotation owner mismatch' }); return; }
-      json(res, 200, await listAnnotations(url.searchParams.get('assetId'), auth.userId));
+      const all = url.searchParams.get('all') === '1';
+      if (all && url.searchParams.has('assetId')) { json(res, 400, { error: 'assetId and all are mutually exclusive' }); return; }
+      json(res, 200, await listAnnotations(url.searchParams.get('assetId'), auth.userId, { all }));
       return;
     }
     if ((pathname === annotationBase && req.method === 'POST')
@@ -3994,6 +4132,13 @@ async function handleRequest(req, res) {
       json(res, 404, { error: 'api route not found' });
       return;
     }
+    // A reload of /admin/works/<id> must show that screen, not a 404. The page itself is
+    // the same shell; the client router reads the address. Only the two known areas are
+    // rewritten, so a typo still 404s instead of pretending to be a page.
+    if (APP_PAGE_PATH.test(pathname)) {
+      await serveStatic(req, res, '/index.html');
+      return;
+    }
     await serveStatic(req, res, pathname);
   } catch (error) {
     console.error('[request]', error);
@@ -4076,3 +4221,5 @@ server.once('close', () => {
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`[web] http://localhost:${PORT} (${pool ? 'db' : 'demo'} mode)`);
 });
+
+

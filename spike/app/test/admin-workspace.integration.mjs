@@ -146,6 +146,29 @@ async function main() {
   const audit = (await admin.query("select count(*)::int as n from audit_events where action like 'collection.%' and tenant_id=$1", [A])).rows[0].n;
   check(audit >= 4, 'collection audit rows written');
 
+  // --- groups, tenant name and the activity feed (the panel's data sources) ---
+  const group = await request(base, '/api/groups', adminA, { method: 'POST', body: { name: 'Browser Group' } });
+  same(group.status, 201, 'group created');
+  same((await request(base, `/api/groups/${group.data.id}/members`, adminA, { method: 'POST', body: { email: 'reader-a@test' } })).status, 201, 'group member added');
+  const wsAfter = (await request(base, '/api/admin/workspace', adminA)).data;
+  check(wsAfter.groups?.some(item => item.id === group.data.id && item.member_count === 1), 'workspace carries groups with member counts');
+  check(wsAfter.users.find(item => item.id === users.readerA)?.group_ids?.includes(group.data.id), 'workspace carries each user group membership');
+  check(typeof wsAfter.tenant?.name === 'string' && wsAfter.tenant.name.length > 0, 'workspace carries the tenant name for the scope line');
+  check(wsAfter.scope?.role === 'admin' && wsAfter.scope?.tenantId === A, 'workspace reports the acting role and tenant');
+  check(workspaceB.scope?.platform === false, 'another tenant admin is not the platform admin');
+  same((await request(base, '/api/admin/activity', null)).status, 401, 'anonymous activity 401');
+  same((await request(base, '/api/admin/activity', readerA)).status, 403, 'reader activity 403');
+  const activityA = (await request(base, '/api/admin/activity?limit=100', adminA)).data;
+  check(activityA.events.some(event => event.action === 'collection.item.add'), 'activity feed includes collection item changes');
+  check(activityA.events.every(event => event.object_type), 'every activity row carries an object type');
+  same((await request(base, '/api/admin/activity?objectType=work', adminA)).status, 400, 'object filter requires an id');
+  same((await request(base, '/api/admin/activity?objectType=work&objectId=not-a-uuid', adminA)).status, 400, 'object filter validates the id');
+  same((await request(base, '/api/admin/activity?objectType=tenant&objectId=' + works.privateA, adminA)).status, 400, 'unknown object type is ignored, not passed to SQL');
+  const workActivity = (await request(base, `/api/admin/activity?objectType=work&objectId=${works.privateA}`, adminA)).data;
+  check(workActivity.events.some(event => event.action === 'collection.item.add'), 'work filter finds collection membership changes');
+  const bSeesA = (await request(base, `/api/admin/activity?objectType=collection&objectId=${cid}`, adminB)).data;
+  same(bSeesA.events.length, 0, 'B cannot read A activity through an id');
+
   if (process.env.PLAYWRIGHT_MODULE) {
     const pw = await import(process.env.PLAYWRIGHT_MODULE);
     const chromium = pw.chromium || pw.default?.chromium;
@@ -153,6 +176,7 @@ async function main() {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     const pageErrors = [];
     page.on('pageerror', error => pageErrors.push(String(error).slice(0, 200)));
+    page.on('dialog', dialog => dialog.accept().catch(() => {}));
     try {
       await page.goto(base + '/?lang=tr', { waitUntil: 'domcontentloaded' });
       const loginStatus = await page.evaluate(async ({ email, password }) => (await fetch('/api/login', {
@@ -161,72 +185,111 @@ async function main() {
       same(loginStatus, 200, 'browser admin login');
       await page.reload({ waitUntil: 'domcontentloaded' });
       await page.waitForFunction(() => document.querySelector('#loginScreen')?.hidden === true, { timeout: 20_000 });
-      check(await page.locator('#adminWorkspaceBtn').isVisible(), 'browser workspace button');
-      await page.locator('#adminWorkspaceBtn').click();
-      await page.waitForSelector('#adminWorkspaceModal:not([hidden])');
-      await page.waitForTimeout(500);
-      await page.locator('[data-aw-new-title]').fill(' ');
-      await page.locator('#awCollections form button[type=submit]').click();
-      await page.waitForTimeout(500);
-      check((await page.locator('#toast').innerText()).includes('Koleksiyon adı gerekli'), 'browser empty-create error');
-      await page.locator('[data-aw-new-title]').fill('Browser Flow');
-      await page.locator('#awCollections form button[type=submit]').click();
-      await page.waitForTimeout(700);
-      check(await page.locator('#awCollections .grant-row input').evaluateAll(inputs => inputs.some(input => input.value === 'Browser Flow')), 'browser collection created');
-      const collectionRows = page.locator('#awCollections .grant-row');
-      let collectionIndex = -1;
-      for (let i = 0; i < await collectionRows.count(); i += 1) { if (await collectionRows.nth(i).locator('input').inputValue() === 'Browser Flow') { collectionIndex = i; break; } }
-      check(collectionIndex >= 0, 'browser created collection row found');
-      const collectionRow = collectionRows.nth(collectionIndex);
-      await collectionRow.locator('input').fill('Browser Flow Renamed');
-      await collectionRow.locator('button').filter({ hasText: 'Adı kaydet' }).click();
-      await page.waitForTimeout(700);
-      check(await page.locator('#awCollections .grant-row input').evaluateAll(inputs => inputs.some(input => input.value === 'Browser Flow Renamed')), 'browser collection renamed');
-      await page.locator('[data-aw-tab="works"]').click();
+
+      // The panel is a page with its own address, not a dialog.
+      check(await page.locator('#adminBtn').isVisible(), 'browser admin entry is visible');
+      await page.locator('#adminBtn').click();
+      await page.waitForSelector('#adminShell:not([hidden])');
+      same(new URL(page.url()).pathname, '/admin', 'browser admin entry lands on /admin');
+      await page.waitForFunction(() => document.querySelector('#adminContent h1')?.textContent === 'Genel bakış');
+      check((await page.locator('#adminContent').innerText()).includes('Genel bakış'), 'overview rendered');
+
+      // Collections: empty title is refused, a real one is created and renamed.
+      await page.locator('[data-admin-nav="/admin/collections"]').click();
+      await page.waitForFunction(() => document.querySelector('#adminContent h1')?.textContent === 'Koleksiyonlar');
+      const createForm = page.locator('#adminContent form').first();
+      await createForm.locator('input[name="title"]').fill(' ');
+      await createForm.locator('button[type="submit"]').click();
+      await page.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('Koleksiyon adı gerekli'));
+      await createForm.locator('input[name="title"]').fill('Browser Flow');
+      await createForm.locator('button[type="submit"]').click();
+      await page.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('Koleksiyon oluşturuldu'));
+      await page.waitForSelector('#adminContent a.adm-row-title', { hasText: 'Browser Flow' });
+      await page.locator('#adminContent a.adm-row-title', { hasText: 'Browser Flow' }).click();
+      await page.waitForFunction(() => document.querySelector('#adminContent h1')?.textContent === 'Browser Flow');
+      const collectionPath = new URL(page.url()).pathname;
+      check(/^\/admin\/collections\/[0-9a-f-]{36}$/.test(collectionPath), 'collection detail has its own address: ' + collectionPath);
+
+      // Add a work from the collection detail; the list and the access note update in place.
+      const addForm = page.locator('#adminContent .adm-inline-form').last();
+      await addForm.locator('select').selectOption({ label: 'Private A' });
+      await addForm.locator('button').filter({ hasText: 'Ekle' }).click();
+      await page.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('Eser koleksiyona eklendi'));
+      check((await page.locator('#adminContent').innerText()).includes('Private A'), 'work appears in the collection');
+      check((await page.locator('#adminContent').innerText()).includes('Erişime etkisi'), 'collection detail shows the access effect');
+
+      // Work detail tabs.
+      await page.locator('#adminContent a', { hasText: 'Private A' }).first().click();
+      await page.waitForFunction(() => document.querySelector('#adminContent h1')?.textContent === 'Private A');
+      same(await page.locator('.adm-tab').count(), 5, 'work detail has five tabs');
+      await page.locator('.adm-tab', { hasText: 'Dosyalar' }).click();
       await page.waitForTimeout(200);
-      const initialWorks = await page.locator('#awWorks').innerText();
-      check(initialWorks.includes('PDF var · dosya bağlı'), 'browser PDF file state');
-      check(initialWorks.includes('EPUB yok'), 'browser absent EPUB is not an error');
-      check(!initialWorks.includes('açılabilir'), 'browser format does not claim openable');
-      const workRow = page.locator('#awWorks .admin-table-row').filter({ hasText: 'Private A' });
-      await workRow.locator('select').selectOption({ label: 'Browser Flow Renamed' });
-      await workRow.locator('button').filter({ hasText: 'Koleksiyona ekle' }).click();
-      await page.waitForTimeout(700);
-      check((await page.locator('#awWorks').innerText()).includes('Browser Flow Renamed'), 'browser work added');
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await page.waitForFunction(() => document.querySelector('#loginScreen')?.hidden === true, { timeout: 20_000 });
-      await page.locator('#adminWorkspaceBtn').click();
-      await page.waitForSelector('#adminWorkspaceModal:not([hidden])');
-      await page.locator('[data-aw-tab="works"]').click();
+      check((await page.locator('#adminContent').innerText()).includes('Dosya bağlı'), 'file tab shows the linked PDF');
+      check(!(await page.locator('#adminContent').innerText()).includes('EPUB'), 'file tab does not invent an EPUB asset');
+      await page.locator('.adm-tab', { hasText: 'Koleksiyonlar' }).click();
+      await page.waitForTimeout(200);
+      check((await page.locator('#adminContent').innerText()).includes('Browser Flow'), 'work tab shows the collection membership');
+      await page.locator('.adm-tab', { hasText: 'Erişim' }).click();
+      await page.waitForTimeout(300);
+      check((await page.locator('#adminContent').innerText()).includes('Bu eseri kapsayan grant yok'), 'access tab is honest when no grant covers the work');
+      await page.locator('.adm-tab', { hasText: 'Erişim' }).click();
+      const userSelect = page.locator('#adminContent select').first();
+      await userSelect.selectOption({ label: 'Reader A · reader-a@test' });
+      await page.locator('#adminContent button', { hasText: 'Teşhis et' }).click();
+      await page.waitForSelector('.adm-verdict');
+      check((await page.locator('.adm-verdict').innerText()).length > 0, 'diagnosis returns a verdict');
+      check(/Açılabilir|eşleşen grant yok|Aktif grant yok/.test(await page.locator('.adm-verdict').innerText()), 'verdict uses the shared reason codes');
+
+      // A deep link reload shows the same collection; back returns to the panel.
+      await page.goto(base + collectionPath, { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => document.querySelector('#adminContent h1')?.textContent === 'Browser Flow');
+      check(true, 'reload of a collection address renders the same collection');
+      await page.goBack();
       await page.waitForTimeout(500);
-      check(await page.locator('#awCollections .grant-row input').evaluateAll(inputs => inputs.some(input => input.value === 'Browser Flow Renamed')), 'browser collection survives reload');
-      check((await page.locator('#awWorks .admin-table-row').filter({ hasText: 'Private A' }).innerText()).includes('Browser Flow Renamed'), 'browser membership survives reload');
-      const workRow2 = page.locator('#awWorks .admin-table-row').filter({ hasText: 'Private A' });
-      await workRow2.locator('select').selectOption({ label: 'Browser Flow Renamed' });
-      await workRow2.locator('button').filter({ hasText: 'Koleksiyondan çıkar' }).click();
-      await page.waitForTimeout(700);
-      check((await page.locator('#awWorks').innerText()).includes('Private A'), 'browser work remains after remove');
-      await page.locator('#closeAdminWorkspace').click();
-      await page.locator('[data-lang-toggle]:visible').first().click();
-      await page.waitForTimeout(1000);
-      await page.waitForFunction(() => document.querySelector('#loginScreen')?.hidden === true, { timeout: 20_000 });
-      await page.locator('#adminWorkspaceBtn').click();
-      await page.waitForSelector('#adminWorkspaceModal:not([hidden])');
-      check((await page.locator('[data-aw-tab="collections"]').innerText()).includes('Collections'), 'browser EN tabs');
-      check((await page.locator('[data-aw-tab="works"]').innerText()).includes('Works and formats'), 'browser EN works tab');
-      await page.locator('[data-aw-tab="works"]').click();
-      check((await page.locator('#awWorks').innerText()).includes('Private A'), 'browser work name unchanged in EN');
-      await page.locator('#closeAdminWorkspace').click();
-      await page.locator('[data-lang-toggle]:visible').first().click();
-      await page.waitForTimeout(1000);
-      await page.waitForFunction(() => document.querySelector('#loginScreen')?.hidden === true, { timeout: 20_000 });
-      check(pageErrors.length === 0, 'browser page errors none');
+
+      // Activity page shows the writes just made.
+      await page.locator('[data-admin-nav="/admin/audit"]').click();
+      await page.waitForFunction(() => document.querySelector('#adminContent h1')?.textContent === 'İşlem geçmişi');
+      await page.waitForTimeout(500);
+      const auditText = await page.locator('#adminContent').innerText();
+      check(auditText.includes('Koleksiyon oluşturuldu'), 'activity page shows the collection creation');
+      check(auditText.includes('Eser koleksiyona eklendi'), 'activity page shows the item addition');
+
+      // Users: list, detail, groups and a diagnosis.
+      await page.locator('[data-admin-nav="/admin/users"]').click();
+      await page.waitForFunction(() => document.querySelector('#adminContent h1')?.textContent === 'Kullanıcılar, gruplar ve erişim');
+      check((await page.locator('#adminContent').innerText()).includes('Reader A'), 'user list shows the tenant users');
+      await page.locator('#adminContent a.adm-row-title', { hasText: 'Reader A' }).first().evaluate((node) => node.click());
+      await page.waitForFunction(() => document.querySelector('#adminContent h1')?.textContent === 'Reader A');
+      check((await page.locator('#adminContent').innerText()).includes('Browser Group'), 'user detail shows group membership');
+      check((await page.locator('#adminContent').innerText()).includes('Erişim teşhisi'), 'user detail carries the diagnosis section');
+      await page.locator('#adminContent select').selectOption({ label: 'Private A' });
+      await page.locator('#adminContent button', { hasText: 'Teşhis et' }).click();
+      await page.waitForSelector('.adm-verdict');
+
+      // Tenant isolation is visible: B's work and user never appear.
+      await page.locator('[data-admin-nav="/admin/works"]').click();
+      await page.waitForTimeout(400);
+      const worksText = await page.locator('#adminContent').innerText();
+      check(worksText.includes('Private A'), 'own work is listed');
+      check(!worksText.includes('Private B'), 'another tenant work is not listed');
+      check(!worksText.includes('Admin B'), 'another tenant user is not listed');
+
+      // English in place, same address.
+      const beforeLang = page.url();
+      await page.locator('#adminLangToggle').click();
+      await page.waitForFunction(() => document.querySelector('#adminContent h1')?.textContent === 'Works');
+      same(page.url(), beforeLang, 'language switch keeps the address');
+      check((await page.locator('[data-admin-nav="/admin/collections"]').innerText()).includes('Collections'), 'navigation is translated');
+      check(pageErrors.length === 0, 'browser page errors none: ' + pageErrors.join(' | '));
     } finally { await browser.close(); }
   }
   console.log(JSON.stringify({ passed: true, checks }, null, 2));
 }
 try { await main(); }
 finally { if (child) child.kill(); if (admin) await admin.end().catch(() => {}); await docker('stop', container).catch(() => {}); await docker('rm', '--force', container).catch(() => {}); if (tempDir) await rm(tempDir, { recursive: true, force: true }); }
+
+
 
 
 
