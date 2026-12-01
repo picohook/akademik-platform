@@ -20,23 +20,40 @@
 
 İlk 48 çağrı, OAuth isteğinde quota project header’ı olmadığı için **403** döndü. Tek bir tanılama çağrısı nedeni `SERVICE_DISABLED / quota project` olarak gösterdi. `x-goog-user-project` eklendikten sonra pilot **bir kez** yeniden çalıştırıldı. Otomatik retry döngüsü yok.
 
+## Çağrı muhasebesi
+
+| Aşama | Deneme | Sonuç |
+|---|---:|---|
+| İlk yapılandırma batch’i | 48 | 48 × 403 |
+| Düzeltilmiş pilot batch’i | 48 | 48 × 200 |
+| **Pilot toplamı** | **96** | **48 başarı / 48 hata** |
+| Ayrı tanılama | 1 | 403 (quota project) |
+| Adli tekrar (yalnız 2 uzun örnek) | 2 | 2 × 200 |
+
+- **Düzeltilmiş batch hata oranı: %0.**
+- **Pilot batch’lerinin toplamı: %50 başarı** (48/96); bu, bütün sürecin hata oranıdır.
+- Tanılama ve adli tekrar pilot kalite verisinden ayrıdır.
+
+Ayrıntılı zincir: [LONG-CHAIN-FORENSICS.md](LONG-CHAIN-FORENSICS.md)
+
 ## Teknik sonuç
 
 | Metrik | Değer |
 |---|---:|
-| İstenen | 48 |
-| Başarılı | **48** |
-| Hata | **0** |
-| Hata oranı | **0%** |
+| Nihai batch istenen | 48 |
+| Nihai batch başarılı | **48** |
+| Nihai batch hata | **0** |
+| Nihai batch hata oranı | **0%** |
 | Ortalama gecikme | **309 ms** |
 | Medyan | 321 ms |
 | p95 | 430 ms |
 | En düşük / en yüksek | 143 / 699 ms |
 | Giriş karakteri | **10.257** |
 | Çıktı karakteri | 11.000 |
-| Tahmini liste maliyeti | **~$0,21** (`~$20/1M karakter`; mevcut billing) |
+| Pilot tahmini liste maliyeti | **~$0,205** (`~$20/1M karakter`; mevcut billing) |
+| Adli tekrar da faturalanırsa tahmini toplam | **~$0,253** |
 
-> İlk 403’lü 48 istek teknik başarısızlıktır; fakat nihai pilot 48/48 başarılıdır. Kalite puanı değildir.
+> İlk 403’lü 48 istek teknik başarısızlıktır; fakat nihai batch 48/48 başarılıdır. Kalite puanı değildir. Gerçek fatura kullanımı API yanıtından okunamaz; yukarıdakiler tahmindir.
 
 ## Gözlenen çeviri sorunları — ön inceleme
 
