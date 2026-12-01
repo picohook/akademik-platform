@@ -33,7 +33,10 @@ page remains reachable for backup and removal.
   the same file reuses the same document row, so its notes and position are found again. The
   old build could create a second row on reopen; page load now merges rows with the same path
   and hash into the oldest row, moving every note and the latest reading position first, and
-  only then deleting the duplicate. A changed file at the same path is a different hash and is
+  only then deleting the duplicate. The move is one IndexedDB transaction and an error calls
+`tx.abort()` explicitly, so notes or a position cannot commit while the source row is still
+there; running the repair again finishes it, and a second run on clean data is a no-op. A
+changed file at the same path is a different hash and is
   not merged, so old notes are not moved onto new bytes.
 
 ## Reading a file from a folder
@@ -115,6 +118,10 @@ node --test test/local-folders.test.mjs
 # Notes survive close/open, F5 and a re-open from the folder (PDF + EPUB), and an older
 # duplicate row is merged without losing notes or position
 PLAYWRIGHT_MODULE=... CHROME_PATH=... node test/local-notes-reopen.browser.mjs
+
+# The repair rolls back if interrupted and is idempotent: no source row is deleted before
+# the note and position move commits
+PLAYWRIGHT_MODULE=... CHROME_PATH=... node test/local-notes-merge-safety.browser.mjs
 ```
 
 ## Known limits

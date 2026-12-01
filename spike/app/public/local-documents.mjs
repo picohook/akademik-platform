@@ -303,8 +303,9 @@ export async function registerFolderDocument({ ownerId, hash, format, title, fil
 export async function mergeDuplicateFolderDocuments(ownerId) {
   if (!ownerId) return 0;
   const db = await openDb();
+  let tx = null;
   try {
-    const tx = db.transaction([DOCS, NOTES, PROGRESS, FOLDER_FILES], 'readwrite');
+    tx = db.transaction([DOCS, NOTES, PROGRESS, FOLDER_FILES], 'readwrite');
     const docs = (await value(tx.objectStore(DOCS).index('ownerId').getAll(ownerId)))
       .filter((row) => row.ownerId === ownerId && row.folderId && row.relativePath);
     const groups = new Map();
@@ -355,6 +356,12 @@ export async function mergeDuplicateFolderDocuments(ownerId) {
     }
     await done(tx);
     return merged;
+  } catch (error) {
+    // An exception after a queued put does not abort the transaction by itself; without this
+    // explicit abort the note writes could commit while the source row survives. Roll every
+    // write back so a retry starts from the untouched fixture.
+    try { tx?.abort(); } catch { /* already aborted or committed */ }
+    throw error;
   } finally { db.close(); }
 }
 
