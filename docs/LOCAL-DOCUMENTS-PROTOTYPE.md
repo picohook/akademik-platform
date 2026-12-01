@@ -1,75 +1,96 @@
-# Belgelerim — local document prototype
+# Belgelerim — local documents as a full page
 
-This is an isolated prototype on top of the current Reader. It is not wired to the
-catalogue, the admin upload path, AI, translation, the research board or server
-annotation sync.
+`/documents` is the reader's own workspace: documents that never leave the device. It is a
+normal page now, not the small dialog it started as. The platform switch is still owned by the
+platform administrator (`/admin/settings`); turning it off does not delete anything and the
+page remains reachable for backup and removal.
 
-## Run
+## What the page does
+
+- Lists single files the reader opened (session-only or stored on this device) **and** the
+  PDF/EPUB files found in folders the reader linked.
+- Search, sort (newest, title, size, status), format filter, list and cover views.
+- A compact "continue reading" strip for the most recent local reading position.
+- Linked folders and their subfolders in the left panel, with counts.
+- Note backup/export and import, with or without single-file blobs.
+
+## Linking a folder
+
+`Klasör bağla` asks for a folder and lists its supported files in place.
+
+- **File System Access API** (Chromium): a directory handle is kept in IndexedDB. Permission is
+  queried on every visit; "İzni yenile" calls `requestPermission({ mode: 'read' })` from a
+  click. Permission and continued access are never guaranteed: the browser can forget the
+  handle, the reader can revoke it, and a moved folder breaks it.
+- **Fallback** (Safari, Firefox): `<input type="file" webkitdirectory>` supplies the files for
+  this page load only. Metadata is stored; the files are not. After a reload the folder is
+  listed and "Klasörü yeniden seç" asks for it again.
+- Only read permission is requested. Nothing in this path uploads, edits or deletes a source
+  file, and no file name, path or content is sent to the server or a third party.
+- Folder contents are **not** copied into IndexedDB. A document record keeps the hash, notes
+  and reading position; the bytes are read from the folder when the document is opened.
+
+## Reading a file from a folder
+
+Opening reads the file, computes its SHA-256 and compares it with the stored hash:
+
+- first open: the hash and the file's size/timestamp snapshot are recorded;
+- hash matches: the document opens with its notes and reading position;
+- size or timestamp changed: the row says **İçerik değişti**, no plain "open" action is
+  offered, and the page says old notes will not be applied. "Yeniden bağla" expects a file
+  with the same content; "Bağlantıyı kaldır" detaches the record without deleting its notes;
+- file no longer in the folder: the row stays as **Dosya bulunamadı**; its notes stay, and
+  re-linking the same content brings them back.
+
+The hash check on the single-file path (`relinkLocalDocument`) is unchanged, so a different
+file is still refused rather than silently gaining another document's notes.
+
+## Two separate removals
+
+- **Bağlantıyı kaldır** (folder or single document): removes the link/file row and detaches
+  the record (`folderId: null`, `detachedAt`). Documents, notes, highlights and reading
+  positions are kept and remain exportable.
+- **Yerel notları sil** (on a detached or single-file record): deletes the local record, its
+  notes and its reading position. This is a separate, explicitly labelled action.
+
+## Backup
+
+`Not yedekleme ve geri yükleme` exports a JSON file with notes, highlights, positions and
+document metadata. Single-file blobs are optional. Folder contents are never added to the
+backup. Import restores the records; a record whose bytes are not in the package asks for a
+re-link.
+
+## Reader integration
+
+The existing PDF.js / epub.js reader is reused: `openDocument()` hands it the file and the
+local record, so notes and positions go through the same local code paths as before. The page
+keeps its folder selection, filters and scroll position when a document is opened and closed;
+while reading, the left panel can be folded away with the bottom-left button.
+
+## Tests
 
 ```bash
-cd spike/app
-npm install
-LOCAL_DOCUMENTS_PROTOTYPE=1 npm start
-```
-
-The platform setting defaults to **off**. In database mode an admin changes it at:
-
-```text
-GET /api/admin/local-documents
-PUT /api/admin/local-documents  {"enabled": true|false}
-```
-
-`LOCAL_DOCUMENTS_PROTOTYPE=1` is a local/demo override only and is ignored in
-production.
-
-## What is local
-
-- PDF and EPUB bytes are read with a file picker and stored in IndexedDB
-  (`libread-local-documents`), separate from `akademik-offline` downloaded books.
-- Notes, highlights, bookmarks and progress are kept in the same local database.
-- “Bu oturumda aç” keeps the blob in memory; “Bu cihazda sakla” persists it.
-- Re-linking uses the SHA-256 of the selected file. A changed file is rejected and
-  old notes are not applied.
-- Backup export can optionally include document files. Import without files leaves
-  the record needing a re-link.
-- Removing a local record deletes only the local copy; the source file is untouched.
-- Local document paths do not call `/api/upload`, `/api/books/:id/file`,
-  `/api/progress`, `/api/annotations`, `/api/ai/selection` or the research board.
-
-## Acceptance tests
-
-```bash
-# Real PostgreSQL for platform-admin authorization and audit
-node test/local-docs-admin.integration.mjs
-
-# Default-off / production demo-flag guard and store/audit unit tests
-node --test test/local-docs-settings.test.mjs test/local-docs-demo-flag.test.mjs
-
-# Real Chrome/Playwright: PDF/EPUB rendering, selection, isolation,
-# session-only files, network privacy and setting-off behavior
-PLAYWRIGHT_MODULE=file:///C:/Users/OWNER/node_modules/playwright/index.js \
+# Folder linking (fallback path), opening, notes, missing/changed files, unlink vs delete,
+# privacy and account isolation, against a real Chrome
+PLAYWRIGHT_MODULE=file:///C:/Users/OWNER/node_modules/playwright/index.mjs \
 CHROME_PATH='C:/Program Files/Google/Chrome/Application/chrome.exe' \
-  node test/local-documents.acceptance.browser.mjs
+  node test/documents-page.browser.mjs
 
-# Backup with/without files, re-link hash mismatch, quota failure
-PLAYWRIGHT_MODULE=file:///C:/Users/OWNER/node_modules/playwright/index.js \
-CHROME_PATH='C:/Program Files/Google/Chrome/Application/chrome.exe' \
-  node test/local-documents-backup.browser.mjs
+# Existing local-document guarantees, now driven through the page
+PLAYWRIGHT_MODULE=... CHROME_PATH=... node test/local-documents.acceptance.browser.mjs
+PLAYWRIGHT_MODULE=... CHROME_PATH=... node test/local-documents-backup.browser.mjs
+PLAYWRIGHT_MODULE=... CHROME_PATH=... node test/integration-local-language.browser.mjs
+
+# Folder scan, tree and path handling without a browser
+node --test test/local-folders.test.mjs
 ```
 
 ## Known limits
 
-- Browser storage can be cleared; export notes/positions.
-- File handles are not kept across reloads; persistent documents use the stored blob,
-  otherwise re-link is required.
-- The prototype does not encrypt IndexedDB. Account-scoped records are hidden after
-  logout, but this is not encryption.
-- The corporate catalogue, admin design, mixed reading lists, OCR, DOCX and translation
-  are out of scope.
-- The setting is checked again for every local open. Turning it off does not delete
-  existing local records; the footer “Yerel veriler” entry remains available for
-  export/removal, and an already-open reader is not interrupted.
-- First-load failure is fail-closed: no cached setting means off. If the server is
-  offline, the last known setting is used; an unknown setting is never treated as on.
-
-
+- Browser storage can still be cleared; export notes/positions.
+- The fallback folder path cannot re-read a folder without a new pick; that is a browser
+  limitation, stated in the UI.
+- A detached record whose bytes exist only in the file picker is "ready" for this page load;
+  after a reload it asks for the file again.
+- IndexedDB is not encrypted; account-scoped records are hidden after sign-out, not encrypted.
+- OCR, DOCX and translation are out of scope.

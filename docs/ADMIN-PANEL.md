@@ -1,0 +1,98 @@
+# Admin panel — full-page area
+
+The two admin dialogs that used to sit on top of the library are gone. Management now lives
+at `/admin`, with its own sidebar, its own addresses and the browser's history working.
+Every page reads and writes the existing authenticated admin routes; there is no second API.
+
+## Addresses
+
+| Address | Page |
+| --- | --- |
+| `/admin` | Overview: measured counts and what needs attention |
+| `/admin/works` | Works, with search and a format filter |
+| `/admin/works/<id>` | Work detail: record / files / collections / access / activity |
+| `/admin/collections` | Collections, create and list |
+| `/admin/collections/<id>` | Collection detail: search, add/remove works, effect on access |
+| `/admin/files` | Files and formats, linked/missing storage, content status |
+| `/admin/users` | Users, groups and grants (three tabs) |
+| `/admin/users/<id>` | User detail: groups, access definitions, diagnosis |
+| `/admin/settings` | Feature settings (platform administrator only) |
+| `/admin/system` | Running version, scope counts, backup statement |
+| `/admin/audit` | Tenant activity feed |
+
+These paths are answered with `index.html` by `server.mjs` (`APP_PAGE_PATH`), so a reload, a
+bookmark and a shared link all work. The client router is `public/router.mjs`.
+
+## Who sees what
+
+- `admin` and `librarian` see the content, file and access pages; the server checks
+  `canManageAccess()` again on every request, so hiding a link is not the control.
+- `/admin/settings` and `/admin/system`'s platform values are limited to the deployment's own
+  administrator (`role = admin` **and** the tenant is `DEMO_TENANT_ID` on the server). A tenant
+  administrator gets an explicit "platform administrator only" page, not an empty form.
+- Every query is tenant-scoped by `withTenant()` and row-level security. The activity feed
+  also carries an explicit `tenant_id` filter; the tenant tests prove that removing it lets
+  another tenant's rows through, so both layers are deliberate.
+- A reader who opens `/admin` is redirected to `/` with a short notice.
+
+## Where the numbers come from
+
+`GET /api/admin/workspace` returns this tenant's works (with assets), collections, users,
+groups and group membership, plus the tenant name and the acting role. `GET /api/grants`
+returns the tenant's grants. `GET /api/admin/activity` is the read-only audit feed
+(`audit_events`), with an optional `objectType=work|collection` filter.
+
+The pages never invent a value:
+
+- no storage-byte totals (the schema has none);
+- no backup timestamp or success state (the application does not measure backups; the page
+  says so and points at the operations procedure);
+- a format badge only appears when a real asset row exists;
+- a missing `storage_key` is shown as "file not linked", not as ready.
+
+## Work detail
+
+Five tabs, all on the same address:
+
+- **Künye** — bibliographic fields with an edit form. A shared (global) catalogue record is
+  refused by the server and the refusal is shown; a tenant cannot edit it from here.
+- **Dosyalar** — one row per asset: format, storage link, page count, content status and the
+  copy/download/print/watermark flags.
+- **Koleksiyonlar** — memberships with add/remove; removing a work never deletes it.
+- **Erişim** — the grants that cover this work, computed with the same `grantMatchesBook()`
+  the reader enforces, plus the existing `diagnoseAccess()` result for a chosen reader.
+- **İşlem geçmişi** — audit rows for the work: record edits, asset reads/downloads and
+  collection membership changes.
+
+## Collection detail
+
+Search works, add and remove them, and see the access consequence on the same screen: the
+collection-scoped grants, their state, and how many of this collection's works each grant
+covers. Membership changes widen or narrow a grant's coverage; the grant row itself is never
+rewritten.
+
+## Tests
+
+```bash
+# Full panel against a real PostgreSQL (tenant isolation, grants, activity feed, browser flow)
+PLAYWRIGHT_MODULE=file:///C:/Users/OWNER/node_modules/playwright/index.mjs \
+CHROME_PATH='C:/Program Files/Google/Chrome/Application/chrome.exe' \
+  node test/admin-workspace.integration.mjs
+
+# Feature settings page, in place language switch, phone width
+PLAYWRIGHT_MODULE=... CHROME_PATH=... node test/admin-ai-ui.browser.mjs
+
+# Router table
+node --test test/router.test.mjs
+```
+
+The activity endpoint's two controls were verified by mutation: removing the role guard makes
+the "reader activity 403" check fail, and bypassing `tenant_id` makes "B cannot read A
+activity through an id" fail.
+
+## Known limits
+
+- The panel is not a catalogue editor for shared records; that stays with LibEdge staff.
+- Upload stays on the library's "Kitap ekle" dialog (publisher/admin) rather than moving to
+  the panel in this change.
+- The activity feed is bounded to the last 100 rows and has no pagination or date filter yet.
