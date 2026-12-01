@@ -598,16 +598,18 @@
         <strong id="translationTitle">Çeviri</strong>
         <button class="icon-btn" id="translationClose" type="button" aria-label="Kapat">✕</button>
       </div>
+      <p class="translation-beta" id="translationBetaNotice">Beta — çeviri hata içerebilir; önemli bilgileri kaynakla karşılaştırın.</p>
       <label class="translation-label" for="translationSource">Seçili metin</label>
       <textarea id="translationSource" class="translation-source" readonly rows="4" dir="auto"></textarea>
       <div class="translation-languages">
         <label>Kaynak dil
-          <select id="translationSourceLang"><option value="tr">Türkçe</option><option value="en">English</option></select>
+          <select id="translationSourceLang"><option value="">Dil seçin</option><option value="tr">Türkçe</option><option value="en">English</option></select>
         </label>
         <label>Hedef dil
-          <select id="translationTargetLang"><option value="en">English</option><option value="tr">Türkçe</option></select>
+          <select id="translationTargetLang"><option value="">Dil seçin</option><option value="en">English</option><option value="tr">Türkçe</option></select>
         </label>
       </div>
+      <p class="translation-lang-hint" id="translationLanguageHint" role="status" aria-live="polite" hidden></p>
       <p class="translation-context" id="translationContextWarning" hidden>Tek kelime seçildi; bağlam sınırlı olduğu için çeviri yanıltıcı olabilir.</p>
       <div class="translation-consent" id="translationConsent" hidden>
         <p><strong>Yerel belge:</strong> seçili metin, çeviri için <span id="translationProvider">Cloudflare Workers AI</span> servisine gönderilecek. Dosya adı, notlar veya belgenin tamamı gönderilmez.</p>

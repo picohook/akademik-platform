@@ -298,6 +298,7 @@ const translationModal = $('translationModal');
 const translationSource = $('translationSource');
 const translationSourceLang = $('translationSourceLang');
 const translationTargetLang = $('translationTargetLang');
+const translationLanguageHint = $('translationLanguageHint');
 const translationContextWarning = $('translationContextWarning');
 const translationConsent = $('translationConsent');
 const translationConsentCheck = $('translationConsentCheck');
@@ -1046,11 +1047,31 @@ const TRANSLATION_MESSAGES = {
   provider_truncated: 'Çeviri yanıtı tamamlanmadı; yeniden deneyin.',
   translation_unavailable: 'Çeviri şu anda kullanılamıyor.',
   consent_required: 'Yerel belge için aktarım onayı gerekiyor.',
+  language_required: 'Kaynak ve hedef dili seçin; aynı dil olamaz.',
 };
 
 function documentSourceLang() {
   const raw = String(state.book?.language || state.localDocument?.language || getLang() || 'tr').toLowerCase().split('-')[0];
   return raw === 'en' ? 'en' : 'tr';
+}
+
+function translationLanguagesValid() {
+  const source = translationSourceLang?.value;
+  const target = translationTargetLang?.value;
+  return (source === 'tr' || source === 'en') && (target === 'tr' || target === 'en') && source !== target;
+}
+
+function updateTranslationLanguageState() {
+  const valid = translationLanguagesValid();
+  const local = Boolean(state.localDocument);
+  if (translationLanguageHint) {
+    translationLanguageHint.hidden = valid;
+    translationLanguageHint.textContent = valid ? '' : t(TRANSLATION_MESSAGES.language_required);
+  }
+  if (translationSubmit) {
+    translationSubmit.disabled = state.translationBusy || !valid || (local && !translationConsentCheck.checked);
+  }
+  return valid;
 }
 
 function resetTranslationPanel({ close = false } = {}) {
@@ -1060,6 +1081,10 @@ function resetTranslationPanel({ close = false } = {}) {
   state.translationBusy = false;
   state.translationSelection = null;
   if (translationSubmit) translationSubmit.disabled = false;
+  if (translationLanguageHint) {
+    translationLanguageHint.hidden = true;
+    translationLanguageHint.textContent = '';
+  }
   if (close && translationModal && !translationModal.hidden) closeModal(translationModal);
 }
 
@@ -1078,17 +1103,22 @@ function openTranslationPanel() {
   const local = Boolean(state.localDocument);
   translationConsent.hidden = !local;
   translationConsentCheck.checked = false;
-  translationSubmit.disabled = local;
   translationStatus.textContent = '';
   translationResult.textContent = '';
   translationResultWrap.hidden = true;
+  updateTranslationLanguageState();
   openModal(translationModal, translationSubmit);
 }
 
 async function submitTranslation() {
   if (!state.translationSelection || state.translationBusy) return;
+  if (!translationLanguagesValid()) {
+    updateTranslationLanguageState();
+    return;
+  }
   if (state.localDocument && !translationConsentCheck.checked) {
     translationStatus.textContent = t(TRANSLATION_MESSAGES.consent_required);
+    updateTranslationLanguageState();
     return;
   }
   const seq = (state.translationSeq = (state.translationSeq || 0) + 1);
@@ -1126,7 +1156,7 @@ async function submitTranslation() {
   } finally {
     if (seq === state.translationSeq) {
       state.translationBusy = false;
-      translationSubmit.disabled = !translationConsent.hidden && !translationConsentCheck.checked;
+      updateTranslationLanguageState();
     }
   }
 }
@@ -5363,7 +5393,13 @@ hlSummarize.addEventListener('click', () => askAi('summarize'));
 hlTranslate.addEventListener('click', openTranslationPanel);
 $('translationClose').addEventListener('click', () => resetTranslationPanel({ close: true }));
 translationConsentCheck.addEventListener('change', () => {
-  translationSubmit.disabled = !translationConsentCheck.checked;
+  updateTranslationLanguageState();
+});
+translationSourceLang.addEventListener('change', () => {
+  updateTranslationLanguageState();
+});
+translationTargetLang.addEventListener('change', () => {
+  updateTranslationLanguageState();
 });
 translationSubmit.addEventListener('click', submitTranslation);
 $('aiPanelClose').addEventListener('click', closeAiPanel);

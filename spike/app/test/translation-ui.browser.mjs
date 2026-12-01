@@ -94,6 +94,10 @@ try {
   await page.locator('#hlTranslate').click();
   await page.locator('#translationModal').waitFor({ state: 'visible' });
   check((await page.locator('#translationSource').inputValue()).includes('short passage'), 'panel shows source text');
+  check(await page.locator('#translationBetaNotice').isVisible(), 'Beta notice visible');
+  check((await page.locator('#translationBetaNotice').innerText()).includes('Beta'), 'Beta notice text');
+  const englishBeta = await page.evaluate(async () => (await import('/i18n.mjs')).translateString('Beta — çeviri hata içerebilir; önemli bilgileri kaynakla karşılaştırın.', 'en'));
+  check(englishBeta.includes('compare important information with the source'), 'EN Beta notice text');
   same(await page.locator('#translationSourceLang').inputValue(), 'en', 'source language follows document');
   same(await page.locator('#translationTargetLang').inputValue(), 'tr', 'target language is independent');
   await page.locator('#translationSubmit').click();
@@ -102,6 +106,25 @@ try {
   check(translationBody && translationBody.text.includes('short passage'), 'request contains selected text only');
   check(!('document' in translationBody) && !('fileName' in translationBody), 'request has no document metadata');
   check(!edited, 'document text not edited');
+
+  // Invalid/missing language pair: the button is disabled, the TR explanation is shown,
+  // and even a programmatic click on the button cannot make a network request.
+  const callsBeforeLanguageGuard = translationCalls;
+  await page.locator('#translationSourceLang').selectOption('');
+  check(await page.locator('#translationSubmit').isDisabled(), 'missing source language disables submit');
+  check(await page.locator('#translationLanguageHint').isVisible(), 'missing language TR explanation visible');
+  check((await page.locator('#translationLanguageHint').innerText()).includes('Kaynak ve hedef dili seçin'), 'missing language explanation text');
+  const englishHint = await page.evaluate(async () => (await import('/i18n.mjs')).translateString('Kaynak ve hedef dili seçin; aynı dil olamaz.', 'en'));
+  check(englishHint.includes('Choose source and target languages'), 'EN language explanation exists');
+  await page.evaluate(() => { const button = document.querySelector('#translationSubmit'); button.disabled = false; button.click(); });
+  await page.waitForTimeout(150);
+  same(translationCalls, callsBeforeLanguageGuard, 'missing language makes zero network request');
+  await page.locator('#translationSourceLang').selectOption('en');
+  await page.locator('#translationTargetLang').selectOption('en');
+  check(await page.locator('#translationSubmit').isDisabled(), 'same source/target disables submit');
+  check(await page.locator('#translationLanguageHint').isVisible(), 'same language TR explanation visible');
+  await page.locator('#translationTargetLang').selectOption('tr');
+  check(!(await page.locator('#translationSubmit').isDisabled()), 'valid TR/EN pair re-enables submit');
 
   // A result is text, never markup or an executed script.
   await page.locator('#translationClose').click();
