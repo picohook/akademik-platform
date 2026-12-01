@@ -10,6 +10,7 @@ Every page reads and writes the existing authenticated admin routes; there is no
 | --- | --- |
 | `/admin` | Overview: measured counts and what needs attention |
 | `/admin/works` | Works, with search and a format filter |
+| `/admin/works/new` | Add a work: file, record, upload progress |
 | `/admin/works/<id>` | Work detail: record / files / collections / access / activity |
 | `/admin/collections` | Collections, create and list |
 | `/admin/collections/<id>` | Collection detail: search, add/remove works, effect on access |
@@ -50,6 +51,23 @@ The pages never invent a value:
 - a format badge only appears when a real asset row exists;
 - a missing `storage_key` is shown as "file not linked", not as ready.
 
+## Adding a work
+
+`/admin/works/new` is the panel's own upload. It posts the same multipart `/api/upload` route the
+library dialog uses (`file`, `title`, `subtitle`, `authors`, `language`, `year`,
+`publisher`, `subjects`) plus `contentType`: **Kitap** (`monograph`), **Makale**
+(`article`) or **Tez** (`thesis`). The server stores the type in `works.content_type`.
+
+- The upload is an `XMLHttpRequest` because the browser upload event gives a real percentage;
+  the page shows the bytes and never navigates away mid-upload.
+- A duplicate, a file over 300 MB, a wrong format or a network failure is shown in place; the
+  form keeps its values and the button becomes **Yeniden dene**, so the file does not have to
+  be chosen again.
+- On success the cached workspace is refreshed and the same flow opens the new work's detail
+  page; the old library dialog is not shown.
+- Admins and librarians are sent here by the library's **Kitap ekle** button; a publisher keeps
+  the dialog because the panel is closed to that role.
+
 ## Work detail
 
 Five tabs, all on the same address:
@@ -82,6 +100,12 @@ CHROME_PATH='C:/Program Files/Google/Chrome/Application/chrome.exe' \
 # Feature settings page, in place language switch, phone width
 PLAYWRIGHT_MODULE=... CHROME_PATH=... node test/admin-ai-ui.browser.mjs
 
+# Add a work: progress, duplicate/retry, content type, success navigation
+PLAYWRIGHT_MODULE=... CHROME_PATH=... node test/admin-upload.browser.mjs
+
+# Addresses, reader redirect, session expiry, unsaved form, activity limits
+PLAYWRIGHT_MODULE=... CHROME_PATH=... node test/admin-navigation.browser.mjs
+
 # Router table
 node --test test/router.test.mjs
 ```
@@ -95,4 +119,11 @@ activity through an id" fail.
 - The panel is not a catalogue editor for shared records; that stays with LibEdge staff.
 - Upload stays on the library's "Kitap ekle" dialog (publisher/admin) rather than moving to
   the panel in this change.
-- The activity feed is bounded to the last 100 rows and has no pagination or date filter yet.
+- The activity feed shows the last 100 tenant rows (the work tab the last 50) and says so on the
+  page. There is no pagination or date filter yet.
+- Unsaved form edits ask before an internal navigation or a reload/close (eforeunload). The
+  browser's back/forward buttons are not intercepted; that needs a history sentinel and is left
+  for a follow-up.
+- A session that expires while a page is open is shown as **Oturum sona erdi** with a sign-in
+  link; direct addresses after expiry fall back to the login screen.
+

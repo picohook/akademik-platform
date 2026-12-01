@@ -9,7 +9,7 @@ those paths with index.html, and public/router.mjs owns the address bar. The adm
 has overview, works (five tabs), collections (with the access effect on the same screen),
 files/formats, users/groups/grants, platform feature settings, system/backup and a
 tenant-scoped activity feed. Two read-only helpers were added: GET /api/admin/activity
-(RLS + explicit 	enant_id) and GET /api/annotations?all=1 (the reader's own notes for
+(RLS + explicit tenant_id) and GET /api/annotations?all=1 (the reader's own notes for
 Notlarım). GET /api/admin/workspace now also carries the tenant name, groups and each
 user's group membership.
 
@@ -19,10 +19,21 @@ webkitdirectory fallback; no folder content is copied into IndexedDB and the sou
 read-only. Missing and changed files keep their notes and never open with stale notes;
 "remove the link" and "delete local notes" are separate actions.
 
-Evidence so far: unit suite 330/334 (the 4 failures are the pre-existing
-ariant-controls harness failures on main), security 68 checks, tenant-access 49,
-social DRM 295, admin workspace integration 79 (incl. browser) and 39 checks for the
-documents page. Negative controls: removing the activity role guard fails "reader activity
+Works are uploaded from the panel (/admin/works/new): the existing multipart /api/upload route
+now also takes contentType (monograph/article/thesis) and stores it in works.content_type; the
+page shows real upload progress, explains duplicate/format/size/network errors, retries with the
+chosen file still in place, then opens the new work's detail. Forms with unsaved edits ask before
+an internal navigation or a reload, the activity pages state their 100/50-row limits, and an
+expired session shows a sign-in state instead of a data error.
+
+Evidence so far: unit suite 330/334 (the same 4 variant-controls harness failures also fail
+on main in this environment), security 68 checks, tenant-access 49, social DRM 295, admin
+workspace integration 84 (incl. browser), 16 for the panel upload, 21 for addresses/expiry/
+unsaved forms, 39 for the documents page, and the corporate offline integration suite 8/8.
+Native folder linking was checked by hand in headed Chrome (grant, reload, restart, cancel,
+permission loss, re-grant); it is not a deterministic CI test, see
+docs/LOCAL-DOCUMENTS-PROTOTYPE.md. offline-bookmarks.browser.mjs fails with "native IndexedDB save timed out"
+on this machine on main as well. Negative controls: removing the activity role guard fails "reader activity
 403"; bypassing 	enant_id fails "B cannot read A activity through an id". Not deployed;
 no production data or rollback container was touched.
 
@@ -222,4 +233,6 @@ Verified live: image `libedge-v134` (ID `00bf4340bca2`, LABEL `b6aa81a`/`134`), 
 **The book itself was still broken at the time of this deploy.** v134 only built the correct failure path; the reader could not download it yet. **Repaired on 2026-10-28** — see the versions block at the top and `docs/runbooks/epub-repair-2026-10-27.md` §11.
 
 **Open:** `download-tickets` and `/opds` bound to the env tenant; SSO; offline-launch EPUB never exercised. Both follow-ups found during this deploy were closed in v135. docs/deployments/2026-10-28-v134.md.
+
+
 

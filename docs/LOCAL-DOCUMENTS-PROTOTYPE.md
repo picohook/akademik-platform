@@ -67,6 +67,28 @@ local record, so notes and positions go through the same local code paths as bef
 keeps its folder selection, filters and scroll position when a document is opened and closed;
 while reading, the left panel can be folded away with the bottom-left button.
 
+## Native picker verification
+
+Checked by hand in a headed Chrome 157 with a dedicated persistent profile and a disposable
+test folder (`makale.pdf` plus `alt/kitap.epub`):
+
+| Step | Observed |
+| --- | --- |
+| Link | The Windows picker opens; the page asks `showDirectoryPicker({mode:'read'})` only |
+| Grant | Chrome asks to view and copy files; after Allow the folder and both files appear |
+| Reload | Files are still listed; no picker and no permission request |
+| Restart | The handle survives a browser restart with the same profile |
+| Cancel | Esc in the native picker adds no folder and leaves the page usable |
+| Permission loss | The row asks for permission again and does not request it until clicked |
+| Re-grant | Clicking the renewal action asks for read access and the files return |
+
+This is not a CI test: it drives a native Windows dialog and Chrome's permission bubble through
+UI Automation on an interactive desktop. Chrome's bubble is not shown in every run (selection
+alone can grant the handle), and `Browser.resetPermissions` does not always revoke a File
+System Access grant, so the matrix above is evidence from manual runs, not a deterministic
+assertion. The automated suite below covers the page logic through the directory-input
+fallback.
+
 ## Tests
 
 ```bash
@@ -94,3 +116,4 @@ node --test test/local-folders.test.mjs
   after a reload it asks for the file again.
 - IndexedDB is not encrypted; account-scoped records are hidden after sign-out, not encrypted.
 - OCR, DOCX and translation are out of scope.
+
