@@ -4232,14 +4232,26 @@ async function handleRequest(req, res) {
       return;
     }
     if (pathname === '/api/translation' && req.method === 'POST') {
-      const result = await translationService.handle({
-        userId: auth.userId,
-        body: await readJson(req, 20_000),
-      });
-      if (result.retryAfter) res.setHeader('retry-after', String(result.retryAfter));
-      res.setHeader('cache-control', 'no-store');
-      json(res, result.status, result.body);
-      return;
+      const controller = new AbortController();
+      const abort = () => { if (!controller.signal.aborted) controller.abort(); };
+      req.on('aborted', abort);
+      const onClose = () => { if (!res.writableEnded) abort(); };
+      res.on('close', onClose);
+      try {
+        const result = await translationService.handle({
+          userId: auth.userId,
+          body: await readJson(req, 20_000),
+          signal: controller.signal,
+        });
+        if (res.writableEnded || res.destroyed) return;
+        if (result.retryAfter) res.setHeader('retry-after', String(result.retryAfter));
+        res.setHeader('cache-control', 'no-store');
+        json(res, result.status, result.body);
+        return;
+      } finally {
+        req.off('aborted', abort);
+        res.off('close', onClose);
+      }
     }
     // Platform settings: administrators of the deployment's own tenant only. A librarian, a
     // publisher, or an admin of some other tenant cannot see or change them.

@@ -20,6 +20,11 @@ export function readTranslationEnv(env = process.env) {
     accountId: String(env.TRANSLATION_CLOUDFLARE_ACCOUNT_ID || '').trim(),
     token: String(env.TRANSLATION_CLOUDFLARE_API_TOKEN || '').trim(),
     model: String(env.TRANSLATION_MODEL || '@cf/google/gemma-4-26b-a4b-it').trim(),
+    // This override exists only for the isolated HTTP test harness. Production
+    // always uses the fixed Cloudflare origin.
+    apiBaseUrl: env.NODE_ENV === 'test'
+      ? String(env.TRANSLATION_CLOUDFLARE_API_BASE || 'https://api.cloudflare.com').trim()
+      : 'https://api.cloudflare.com',
     perMinute: intFrom(env.TRANSLATION_USER_PER_MINUTE, DEFAULT_LIMITS.perMinute, 1, 10),
     perUserDay: intFrom(env.TRANSLATION_USER_PER_DAY, DEFAULT_LIMITS.perUserDay, 1, 100),
     perGlobalDay: intFrom(env.TRANSLATION_GLOBAL_PER_DAY, DEFAULT_LIMITS.perGlobalDay, 1, 300),
@@ -72,6 +77,30 @@ export async function reserveTranslationBudget(withDb, userId, config) {
   });
 }
 
+const RELEASE_SQL = `
+  update translation_usage_daily
+     set used = used - 1
+   where day = (now() at time zone 'utc')::date
+     and scope = $1 and subject = $2 and used > 0`;
+
+// A provider error, timeout or client cancellation is not a completed
+// translation. Release the pair reserved before the call. Failure to release
+// is logged only as a count-free quota error and never exposes the text.
+export async function releaseTranslationBudget(withDb, userId) {
+  return withDb(async (client) => {
+    await client.query('begin');
+    try {
+      await client.query(RELEASE_SQL, ['global', '-']);
+      await client.query(RELEASE_SQL, ['user', String(userId)]);
+      await client.query('commit');
+      return { ok: true };
+    } catch (error) {
+      await client.query('rollback').catch(() => {});
+      throw error;
+    }
+  });
+}
+
 const STATUS = {
   translation_disabled: 503,
   invalid_input: 400,
@@ -86,6 +115,7 @@ const STATUS = {
   provider_error: 502,
   provider_timeout: 504,
   provider_truncated: 502,
+  client_aborted: 499,
 };
 
 function validateBody(body) {
@@ -123,11 +153,12 @@ export function createTranslationService({
 
   const fail = (code, extra = {}) => ({ status: STATUS[code] || 500, body: { error: code }, ...extra });
 
-  async function handle({ userId, body } = {}) {
+  async function handle({ userId, body, signal = null } = {}) {
     const started = now();
     let outcome = 'ok';
     let chars = 0;
     let held = false;
+    let reserved = false;
     try {
       const { cfg: live, active } = await current();
       if (!active) { outcome = 'translation_disabled'; return fail('translation_disabled'); }
@@ -141,6 +172,7 @@ export function createTranslationService({
       try { budget = await reserveTranslationBudget(withDb, userId, live); }
       catch { outcome = 'translation_unavailable'; return fail('translation_unavailable'); }
       if (!budget.ok) { outcome = budget.code; return fail(budget.code); }
+      reserved = true;
       try {
         const result = await translateImpl({
           text: parsed.text,
@@ -149,20 +181,31 @@ export function createTranslationService({
           accountId: live.accountId,
           token: live.token,
           model: live.model,
+          apiBaseUrl: live.apiBaseUrl,
+          signal,
           timeoutMs: live.timeoutMs,
         });
         return { status: 200, body: { translation: result.text, sourceLang: parsed.sourceLang, targetLang: parsed.targetLang } };
       } catch (error) {
         outcome = error?.code || 'provider_error';
+        // Provider failure, timeout and client cancellation are not completed
+        // translations: return the reserved global/user pair.
+        try {
+          await releaseTranslationBudget(withDb, userId);
+          reserved = false;
+        } catch {
+          outcome = 'quota_release_failed';
+          log(JSON.stringify({ translation: 'quota_release_failed', user: String(userId || '') }));
+        }
         if (error instanceof GemmaTranslationError || error?.name === 'GemmaTranslationError') {
-          return fail(error.code);
+          return fail(outcome === 'quota_release_failed' ? 'translation_unavailable' : error.code);
         }
         return fail('provider_error');
       }
     } finally {
       if (held) limiter.release(userId);
       // Counts only: never the selected text or translation.
-      log(JSON.stringify({ translation: 'selection', user: String(userId || ''), chars, outcome, ms: now() - started }));
+      log(JSON.stringify({ translation: 'selection', user: String(userId || ''), chars, outcome, ms: now() - started, reserved }));
     }
   }
 

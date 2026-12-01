@@ -51,11 +51,22 @@ export function buildMessages({ text, sourceLang, targetLang }) {
   ];
 }
 
-function abortAfter(timeoutMs) {
+function abortAfter(timeoutMs, signal) {
   const controller = new AbortController();
+  let clientAborted = false;
+  const onAbort = () => { clientAborted = true; controller.abort(); };
+  if (signal?.aborted) onAbort();
+  else signal?.addEventListener('abort', onAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   timer.unref?.();
-  return { controller, clear: () => clearTimeout(timer) };
+  return {
+    controller,
+    get clientAborted() { return clientAborted; },
+    clear: () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    },
+  };
 }
 
 export async function translateWithGemma({
@@ -65,6 +76,8 @@ export async function translateWithGemma({
   accountId,
   token,
   model = GEMMA_MODEL,
+  apiBaseUrl = 'https://api.cloudflare.com',
+  signal = null,
   fetchImpl = fetch,
   timeoutMs = 60_000,
   now = Date.now,
@@ -73,13 +86,14 @@ export async function translateWithGemma({
   if (!accountId) throw new GemmaTranslationError('missing_account_id');
   if (!token) throw new GemmaTranslationError('missing_api_token');
   if (model !== GEMMA_MODEL) throw new GemmaTranslationError('unsupported_model');
+  if (!/^https?:\/\//i.test(String(apiBaseUrl))) throw new GemmaTranslationError('invalid_api_base');
 
   const started = now();
-  const abort = abortAfter(timeoutMs);
+  const abort = abortAfter(timeoutMs, signal);
   let response;
   try {
     response = await fetchImpl(
-      `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/${model}`,
+      `${String(apiBaseUrl).replace(/\/$/, '')}/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/${model}`,
       {
         method: 'POST',
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
@@ -96,7 +110,9 @@ export async function translateWithGemma({
       },
     );
   } catch (error) {
-    if (error?.name === 'AbortError') throw new GemmaTranslationError('provider_timeout');
+    if (error?.name === 'AbortError') {
+      throw new GemmaTranslationError(abort.clientAborted ? 'client_aborted' : 'provider_timeout');
+    }
     throw new GemmaTranslationError('provider_error', 'provider request failed');
   } finally {
     abort.clear();
