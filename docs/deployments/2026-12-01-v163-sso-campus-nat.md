@@ -73,17 +73,20 @@ Public and host-local config were fetched at **20:14Z** and matched:
 ```
 
 - `/api/health`: `ok`, `db`.
-- Existing admin SSO session (`altan@libedge.com`, role admin) is valid; no failed login
-  attempts were made.
 - Admin `/admin/settings`: translation card **Kapalı**, toggle disabled.
 - Catalogue PDF opened; catalogue EPUB opened.
 - No page JavaScript errors.
-- **Fresh SSO-login limitation:** a new `/auth/libedge/start?ctx=institution` was opened.
-  LibEdge had no active site session in the test browser, so it redirected to
-  `https://www.libedge.com/?login=1...` and no callback was posted. This consumed one start
-  slot and **zero failed-callback slots**. A fresh end-to-end SSO credential login therefore
-  was not completed; the existing real admin SSO session and isolated SSO tests were used.
-- No production failed-login budget test was run.
+- **Fresh SSO login — PASS (new clean browser, no existing elibrary session):**
+  - `/auth/libedge/start?ctx=individual` → **302**
+  - handoff login completed by the account holder in the separate window
+  - `POST /auth/libedge/callback` → **303**
+  - final Reader page `/` → **200**, `#reader` present
+  - `GET /api/me` → **200**, `altan@libedge.com`, role `reader`
+- The first two wrong-context attempts used `ctx=institution`; the account is
+  **individual**, so they were rejected as `unknown_tenant`. Those were not product
+  failures and not a failed-budget stress test; they consumed two of the 20 failure slots.
+  No further failed attempts were made, and the budget was not filled.
+- No production failed-login stress test was run.
 
 ## Rollback
 
@@ -95,7 +98,11 @@ sudo docker start libedge-oracle-v136-web
 ```
 
 Primary rollback is v162 `243bfa1`; v161 and v160 containers/images remain as deeper
-rollbacks. No DB migration is rolled back; 032 is additive and remains.
+rollbacks. **Correction:** v162 is the translation-off release and **does contain the
+translation code** (#109/#111); it must not be described as a build that “does not use
+migration 032”. The additive `translation_usage_daily` table remains in place on rollback;
+v162 keeps translation off through the environment (`TRANSLATION_ENABLED=0`) and the absent
+admin setting. No DB migration is rolled back.
 
 ## Constraints
 
