@@ -2762,6 +2762,13 @@ function applySearchHighlight(container = textLayerEl) {
 async function getOcrPages(assetId) {
   if (state.ocrManifest.has(assetId)) return state.ocrManifest.get(assetId);
   let pages = new Set();
+  // Local documents live on the reader's device; their OCR manifest is not a server object.
+  // Asking `/api/ocr/local:<uuid>` only produced a 400 and sent a local identifier to the
+  // server, so the local path has no OCR lookup at all.
+  if (String(assetId || '').startsWith('local:')) {
+    state.ocrManifest.set(assetId, pages);
+    return pages;
+  }
   try {
     const response = await fetch(`/api/ocr/${encodeURIComponent(assetId)}`);
     if (response.ok) {
