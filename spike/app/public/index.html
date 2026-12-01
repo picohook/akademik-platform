@@ -550,6 +550,7 @@
       <button class="copy-btn" id="hlCopyCite" type="button" title="Atıfla kopyala" data-hint="Atıfla kopyala"><svg class="hl-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 10.5c0-3 1-4.5 3-5M9 10.5c0-3 1-4.5 3-5"/><path d="M3 10.5h3v3H3zM9 10.5h3v3H9z"/></svg><span>Atıfla</span></button>
       <button class="copy-btn" id="hlExplain" type="button" hidden>Açıkla</button>
       <button class="copy-btn" id="hlSummarize" type="button" hidden>Özetle</button>
+      <button class="copy-btn" id="hlTranslate" type="button" hidden>Çevir</button>
       <button class="copy-btn" id="hlBoard" type="button" hidden title="Araştırma Panosu'nun gelen kutusuna gönder">Panoya al</button>
       <button class="copy-btn" id="hlListen" type="button" hidden></button>
       <span class="hl-split">
@@ -589,6 +590,39 @@
     <p class="ai-panel-note">Yapay zekâ tarafından üretildi; yanılabilir. Kaynak metinle karşılaştırın.</p>
   </aside>
 
+  </div>
+
+  <div class="modal" id="translationModal" hidden>
+    <div class="modal-card translation-card" role="dialog" aria-modal="true" aria-labelledby="translationTitle">
+      <div class="modal-head">
+        <strong id="translationTitle">Çeviri</strong>
+        <button class="icon-btn" id="translationClose" type="button" aria-label="Kapat">✕</button>
+      </div>
+      <label class="translation-label" for="translationSource">Seçili metin</label>
+      <textarea id="translationSource" class="translation-source" readonly rows="4" dir="auto"></textarea>
+      <div class="translation-languages">
+        <label>Kaynak dil
+          <select id="translationSourceLang"><option value="tr">Türkçe</option><option value="en">English</option></select>
+        </label>
+        <label>Hedef dil
+          <select id="translationTargetLang"><option value="en">English</option><option value="tr">Türkçe</option></select>
+        </label>
+      </div>
+      <p class="translation-context" id="translationContextWarning" hidden>Tek kelime seçildi; bağlam sınırlı olduğu için çeviri yanıltıcı olabilir.</p>
+      <div class="translation-consent" id="translationConsent" hidden>
+        <p><strong>Yerel belge:</strong> seçili metin, çeviri için <span id="translationProvider">Cloudflare Workers AI</span> servisine gönderilecek. Dosya adı, notlar veya belgenin tamamı gönderilmez.</p>
+        <label class="check-label"><input type="checkbox" id="translationConsentCheck" /> Bu metni çeviri için göndermeyi onaylıyorum.</label>
+      </div>
+      <p class="translation-status" id="translationStatus" role="status" aria-live="polite"></p>
+      <div class="translation-result-wrap" id="translationResultWrap" hidden>
+        <strong>Çeviri</strong>
+        <p id="translationResult" class="translation-result" dir="auto"></p>
+      </div>
+      <div class="form-row">
+        <button class="primary" id="translationSubmit" type="button">Çevir</button>
+      </div>
+      <p class="login-hint">Çeviri yalnızca bu seçim için gönderilir; belge metni, notlar ve okuma konumu değişmez.</p>
+    </div>
   </div>
 
   <div class="modal" id="messagesModal" hidden>

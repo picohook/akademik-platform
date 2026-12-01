@@ -3336,6 +3336,8 @@ async function handleRequest(req, res) {
         environment: APP_ENV,
         supportEmail: SUPPORT_EMAIL,
         aiSelection: await aiSelection.isEnabled(),
+        translationEnabled: await translationService.isEnabled(),
+        translationProvider: 'Cloudflare Workers AI',
         localDocumentsEnabled: await localDocumentsEnabled(),
         boardInbox: BOARD_INBOX_URL,
       });

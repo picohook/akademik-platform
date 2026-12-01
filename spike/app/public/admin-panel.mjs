@@ -117,6 +117,7 @@ const ACTION_LABELS = {
   'collection.item.remove': ['Eser koleksiyondan çıkarıldı', 'Work removed from collection'],
   'local_documents.settings.update': ['Belgelerim ayarı değişti', 'Local documents setting changed'],
   'ai.settings.update': ['Yapay zekâ ayarı değişti', 'AI setting changed'],
+  'translation.settings.update': ['Çeviri ayarı değişti', 'Translation setting changed'],
 };
 const actionLabel = (value) => {
   const label = ACTION_LABELS[value];
@@ -166,6 +167,8 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     settings: null,
     settingsError: null,
     aiError: null,
+    translation: null,
+    translationError: null,
     localDocs: null,
     localDocsError: null,
     activity: null,
@@ -1297,11 +1300,14 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     state.settingsLoading = true;
     Promise.all([
       api('/api/admin/ai').then((ai) => ({ ai })).catch((error) => ({ error })),
+      api('/api/admin/translation-settings').then((translation) => ({ translation })).catch((error) => ({ error })),
       api('/api/admin/local-documents').then((value) => ({ value })).catch((error) => ({ error })),
       api('/api/admin/audit').then((rows) => ({ rows: rows || [] })).catch(() => ({ rows: [] })),
-    ]).then(([aiResult, localResult, auditResult]) => {
+    ]).then(([aiResult, translationResult, localResult, auditResult]) => {
       state.aiError = aiResult.error || null;
       state.ai = aiResult.ai || null;
+      state.translationError = translationResult.error || null;
+      state.translation = translationResult.translation || null;
       state.localDocsError = localResult.error || null;
       state.localDocs = localResult.value || null;
       state.settingsAudit = auditResult.rows || [];
@@ -1317,6 +1323,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       return el('div', { class: 'adm-page' }, el('p', { class: 'adm-hint', text: t('Yükleniyor…') }));
     }
     const ai = state.ai;
+    const translation = state.translation;
     const localDocs = state.localDocs;
     const draft = state.draft.settings || {};
     const value = (key, fallback) => (draft[key] !== undefined ? draft[key] : fallback);
@@ -1372,6 +1379,60 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       return form;
     })() : null;
 
+    const translationForm = translation ? (() => {
+      const draft = state.draft.translation || {};
+      const tval = (key, fallback) => (draft[key] !== undefined ? draft[key] : fallback);
+      const form = el('form', { class: 'adm-form', id: 'adminTranslationForm' },
+        el('label', { class: 'adm-check' },
+          el('input', { type: 'checkbox', id: 'adminTranslationEnabled', name: 'enabled', checked: tval('enabled', translation.effective.enabled), disabled: !translation.envEnabled }),
+          el('span', { text: t('Çeviri özelliği açık') })),
+        translation.envEnabled ? null : el('p', { class: 'adm-hint', text: t('Sunucuda kapalı: çeviri yapılandırması ya da TRANSLATION_ENABLED açık değil. Panelden açılamaz.') }),
+        el('p', { class: 'adm-hint', text: t('Varsayılan kapalıdır. Yalnızca platform yöneticisi açabilir; sağlayıcı anahtarı sunucuda kalır.') }),
+        el('label', null, el('span', { text: t('Kullanıcı / dakika') }),
+          el('input', { id: 'adminTranslationPerMinute', name: 'perMinute', type: 'number', min: '1', max: String(translation.ceilings?.perMinute || ''), required: true, value: tval('perMinute', translation.effective.perMinute) })),
+        el('label', null, el('span', { text: t('Kullanıcı / gün') }),
+          el('input', { id: 'adminTranslationPerUserDay', name: 'perUserDay', type: 'number', min: '1', max: String(translation.ceilings?.perUserDay || ''), required: true, value: tval('perUserDay', translation.effective.perUserDay) })),
+        el('label', null, el('span', { text: t('Toplam / gün') }),
+          el('input', { id: 'adminTranslationPerGlobalDay', name: 'perGlobalDay', type: 'number', min: '1', max: String(translation.ceilings?.perGlobalDay || ''), required: true, value: tval('perGlobalDay', translation.effective.perGlobalDay) })),
+        el('label', null, el('span', { text: t('Kullanıcı denemesi / gün') }),
+          el('input', { id: 'adminTranslationUserAttempts', name: 'perUserAttemptsDay', type: 'number', min: '1', max: String(translation.ceilings?.perUserAttemptsDay || ''), required: true, value: tval('perUserAttemptsDay', translation.effective.perUserAttemptsDay) })),
+        el('label', null, el('span', { text: t('Toplam deneme / gün') }),
+          el('input', { id: 'adminTranslationGlobalAttempts', name: 'perGlobalAttemptsDay', type: 'number', min: '1', max: String(translation.ceilings?.perGlobalAttemptsDay || ''), required: true, value: tval('perGlobalAttemptsDay', translation.effective.perGlobalAttemptsDay) })),
+        el('p', { class: 'adm-hint', text: t('Deneme sınırı, iptal/hata/timeout sonrası sağlayıcı çağrılarının sınırsız tekrarlanmasını engeller; kullanım kotası iade edilir, deneme sayısı edilmez.') }),
+        el('div', { class: 'adm-form-actions' }, el('button', { class: 'adm-btn primary', type: 'submit', text: t('Kaydet') })));
+      form.addEventListener('change', (event) => {
+        const name = event.target.name;
+        if (!name) return;
+        state.draft.translation = {
+          ...(state.draft.translation || {}),
+          [name]: name === 'enabled' ? event.target.checked : Number(event.target.value),
+        };
+      });
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const data = new FormData(form);
+        const body = {
+          enabled: data.get('enabled') === 'on',
+          perMinute: Number(data.get('perMinute')),
+          perUserDay: Number(data.get('perUserDay')),
+          perGlobalDay: Number(data.get('perGlobalDay')),
+          perUserAttemptsDay: Number(data.get('perUserAttemptsDay')),
+          perGlobalAttemptsDay: Number(data.get('perGlobalAttemptsDay')),
+        };
+        try {
+          await api('/api/admin/translation-settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+          delete state.draft.translation;
+          state.settingsLoaded = false;
+          toast(t('Kaydedildi'));
+          ensureSettings();
+          render();
+          onSettingsChanged?.();
+        } catch {
+          toast(t('Çeviri ayarı kaydedilemedi. Sınırları kontrol edin.'));
+        }
+      });
+      return form;
+    })() : null;
     const localToggle = localDocs ? el('form', { class: 'adm-form' },
       el('div', { class: 'adm-toggle-row' },
         el('div', null,
@@ -1446,6 +1507,10 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
           el('p', { class: 'adm-empty-title', text: t('Bu ayarlar yalnızca platform yöneticisine açık.') }),
           el('p', { class: 'adm-empty-text', text: t('Kurum yöneticisi kendi kapsamındaki kullanıcı, grup ve grant’leri yönetebilir; platform geneli özellikleri değiştiremez. Yapay zekâ sunucuda yapılandırılmamışsa bu bölüm kapalı görünür.') })),
         aiForm),
+      el('section', { class: 'adm-card' },
+        el('div', { class: 'adm-card-head' }, el('h2', { text: t('Çeviri') }),
+          el('span', { class: `adm-state ${translation?.active ? 'ok' : 'warn'}`, text: translation?.active ? t('Açık ve çalışıyor') : t('Kapalı') })),
+        translation ? translationForm : placeholder(t('Çeviri ayarı okunamadı.'), t('Çeviri varsayılan kapalıdır ve yalnızca platform yöneticisine açıktır.'))),
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Belgelerim') })),
         localToggle || placeholder(t('Belgelerim ayarı okunamadı.'), t('Güvenli varsayılan kapalı; ayar yalnızca platform yöneticisine açık.'))),
@@ -1603,3 +1668,4 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     get route() { return state.route; },
   };
 }
+
