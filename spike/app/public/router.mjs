@@ -15,6 +15,8 @@ export const APP_PATHS = Object.freeze([
   { name: 'documents', pattern: '/documents', area: 'workspace' },
   { name: 'admin.overview', pattern: '/admin', area: 'admin' },
   { name: 'admin.works', pattern: '/admin/works', area: 'admin' },
+  // `/admin/works/new` must come before `/admin/works/:id`, or "new" is read as an id.
+  { name: 'admin.workNew', pattern: '/admin/works/new', area: 'admin' },
   { name: 'admin.work', pattern: '/admin/works/:id', area: 'admin' },
   { name: 'admin.collections', pattern: '/admin/collections', area: 'admin' },
   { name: 'admin.collection', pattern: '/admin/collections/:id', area: 'admin' },
@@ -136,6 +138,9 @@ export function startRouter(onRoute) {
     document.addEventListener('click', onClick);
     window.addEventListener('popstate', onPop);
   }
-  emit();
+  // The first render is deferred by one microtask: `startRouter()` returns the navigation
+  // handle synchronously, and the route handler may need it (a reader opening /admin is
+  // redirected from inside the first render).
+  queueMicrotask(() => emit());
   return { go, refresh: emit };
 }

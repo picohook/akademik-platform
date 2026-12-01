@@ -155,6 +155,26 @@ async function main() {
   check(wsAfter.users.find(item => item.id === users.readerA)?.group_ids?.includes(group.data.id), 'workspace carries each user group membership');
   check(typeof wsAfter.tenant?.name === 'string' && wsAfter.tenant.name.length > 0, 'workspace carries the tenant name for the scope line');
   check(wsAfter.scope?.role === 'admin' && wsAfter.scope?.tenantId === A, 'workspace reports the acting role and tenant');
+  // Upload from the panel: the same /api/upload route, now with a content type.
+  {
+    const sample = await readFile(path.join(appDir, 'public/seed/sample.pdf'));
+    const form = new FormData();
+    form.append('file', new Blob([sample], { type: 'application/pdf' }), 'panel-makale.pdf');
+    form.append('title', 'Panelden Yuklenen Makale');
+    form.append('contentType', 'article');
+    form.append('language', 'tr');
+    const response = await fetch(base + '/api/upload', {
+      method: 'POST', headers: { cookie: adminA.cookie, 'x-csrf-token': adminA.csrf }, body: form,
+    });
+    same(response.status, 201, 'panel upload accepted');
+    const uploaded = await response.json();
+    const workspaceAfterUpload = (await request(base, '/api/admin/workspace', adminA)).data;
+    const record = workspaceAfterUpload.works.find((work) => work.id === uploaded.id);
+    check(Boolean(record), 'the uploaded work appears in the workspace');
+    same(record?.content_type, 'article', 'the panel content type is stored');
+    same(record?.title, 'Panelden Yuklenen Makale', 'the upload title is stored');
+    same((await request(base, '/api/upload', readerA, { method: 'POST' })).status, 403, 'a reader cannot reach the upload path');
+  }
   check(workspaceB.scope?.platform === false, 'another tenant admin is not the platform admin');
   same((await request(base, '/api/admin/activity', null)).status, 401, 'anonymous activity 401');
   same((await request(base, '/api/admin/activity', readerA)).status, 403, 'reader activity 403');
@@ -288,6 +308,7 @@ async function main() {
 }
 try { await main(); }
 finally { if (child) child.kill(); if (admin) await admin.end().catch(() => {}); await docker('stop', container).catch(() => {}); await docker('rm', '--force', container).catch(() => {}); if (tempDir) await rm(tempDir, { recursive: true, force: true }); }
+
 
 
 

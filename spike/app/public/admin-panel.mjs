@@ -15,6 +15,7 @@ const SECTIONS = [
     items: [
       { name: 'admin.overview', path: '/admin', label: 'Genel bakış', icon: 'grid' },
       { name: 'admin.works', path: '/admin/works', label: 'Eserler', icon: 'book' },
+      { name: 'admin.workNew', path: '/admin/works/new', label: 'Eser ekle', icon: 'plus' },
       { name: 'admin.collections', path: '/admin/collections', label: 'Koleksiyonlar', icon: 'layers' },
       { name: 'admin.files', path: '/admin/files', label: 'Dosyalar ve formatlar', icon: 'file' },
     ],
@@ -45,6 +46,8 @@ const ICONS = {
   server: '<rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
   arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  upload: '<path d="M12 16V4m-5 5 5-5 5 5M4 20h16"/>',
   back: '<path d="M19 12H5m6 6-6-6 6-6"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/>',
 };
@@ -68,6 +71,15 @@ const ROLE_LABELS = {
   reader: ['Okuyucu', 'Reader'],
 };
 const roleLabel = (role) => (ROLE_LABELS[role] || [role, role])[getLang() === 'en' ? 1 : 0];
+
+// The upload page offers exactly these three; the server accepts the same set and falls
+// back to monograph for anything else.
+const CONTENT_TYPES = {
+  monograph: ['Kitap', 'Book'],
+  article: ['Makale', 'Article'],
+  thesis: ['Tez', 'Thesis'],
+};
+const contentTypeLabel = (value) => (CONTENT_TYPES[value] || [value, value])[getLang() === 'en' ? 1 : 0];
 
 const VISIBILITY = {
   public: ['Herkese açık', 'Public'],
@@ -133,7 +145,7 @@ function badgesFor(work) {
   return [...new Set(formats)].map((format) => el('span', { class: `adm-badge ${format}`, text: format.toUpperCase() }));
 }
 
-export function createAdminPanel({ toast, onSettingsChanged } = {}) {
+export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {} } = {}) {
   const root = document.getElementById('adminShell');
   const content = document.getElementById('adminContent');
   const breadcrumb = document.getElementById('adminBreadcrumb');
@@ -165,7 +177,35 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
     systemLoading: false,
     diagnosis: null,
     draft: {},
+    formDirty: false,
   };
+
+  function formDirty() { state.formDirty = true; }
+  function clearDirty() { state.formDirty = false; }
+  // Any edit inside an admin form is an unsaved change; filters live outside forms.
+  content.addEventListener('input', (event) => { if (event.target.closest('form')) formDirty(); });
+  content.addEventListener('change', (event) => { if (event.target.closest('form')) formDirty(); });
+
+  // A page with an edited, unsaved form asks before it is left. The capture listener runs
+  // before the router's own click handler, so "stay" really stays.
+  document.addEventListener('click', (event) => {
+    if (!state.formDirty || !state.route) return;
+    const link = event.target.closest('a[data-link]');
+    if (!link) return;
+    const url = new URL(link.href, window.location.origin);
+    if (url.pathname === state.route.path) return;
+    if (window.confirm(t('Kaydedilmemiş değişiklikler var. Bu sayfadan ayrılınsın mı?'))) {
+      state.formDirty = false;
+    } else {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
+  window.addEventListener('beforeunload', (event) => {
+    if (!state.formDirty) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
 
   async function api(path, options = {}) {
     const response = await fetch(path, { cache: 'no-store', ...options });
@@ -182,6 +222,7 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
     const item = SECTIONS.flatMap((group) => group.items).find((entry) => entry.name === route.name) || null;
     const crumbs = [el('a', { href: '/admin', 'data-link': true, class: 'adm-crumb', text: t('Yönetim') })];
     if (route.name === 'admin.overview') crumbs.push(el('span', { class: 'adm-crumb-sep', text: '/' }), el('span', { class: 'adm-crumb-current', text: t('Genel bakış') }));
+    else if (route.name === 'admin.workNew') crumbs.push(el('span', { class: 'adm-crumb-sep', text: '/' }), el('a', { href: '/admin/works', 'data-link': true, class: 'adm-crumb', text: t('Eserler') }), el('span', { class: 'adm-crumb-sep', text: '/' }), el('span', { class: 'adm-crumb-current', text: t('Eser ekle') }));
     else if (route.name === 'admin.work') crumbs.push(el('span', { class: 'adm-crumb-sep', text: '/' }), el('a', { href: '/admin/works', 'data-link': true, class: 'adm-crumb', text: t('Eserler') }), el('span', { class: 'adm-crumb-sep', text: '/' }), el('span', { class: 'adm-crumb-current', text: t('Eser ayrıntısı') }));
     else if (route.name === 'admin.collection') crumbs.push(el('span', { class: 'adm-crumb-sep', text: '/' }), el('a', { href: '/admin/collections', 'data-link': true, class: 'adm-crumb', text: t('Koleksiyonlar') }), el('span', { class: 'adm-crumb-sep', text: '/' }), el('span', { class: 'adm-crumb-current', text: t('Koleksiyon ayrıntısı') }));
     else if (route.name === 'admin.user') crumbs.push(el('span', { class: 'adm-crumb-sep', text: '/' }), el('a', { href: '/admin/users', 'data-link': true, class: 'adm-crumb', text: t('Kullanıcılar') }), el('span', { class: 'adm-crumb-sep', text: '/' }), el('span', { class: 'adm-crumb-current', text: t('Kullanıcı ayrıntısı') }));
@@ -211,6 +252,14 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
   }
 
   function errorPanel(error) {
+    if (error?.status === 401) {
+      // The session expired while the panel was open. Say so and offer the sign-in page
+      // instead of pretending the data failed to load.
+      return el('div', { class: 'adm-empty' },
+        el('p', { class: 'adm-empty-title', text: t('Oturum sona erdi.') }),
+        el('p', { class: 'adm-empty-text', text: t('Yeniden giriş yapmanız gerekiyor; bu sayfadaki veriler gösterilmedi.') }),
+        el('a', { class: 'adm-link', href: '/', 'data-link': true, text: t('Giriş ekranına dön') }));
+    }
     if (error?.status === 403) {
       return el('div', { class: 'adm-empty' },
         el('p', { class: 'adm-empty-title', text: t('Bu alan yönetici veya kütüphaneci yetkisi ister.') }),
@@ -356,6 +405,172 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
           el('span', { class: 'adm-quick-arrow', html: icon('arrow') }))))));
   }
 
+  // ---------- upload ----------
+  // The page reuses POST /api/upload: multipart file + the same metadata fields the library
+  // dialog sends, plus content_type. It is a page so the upload is a daily admin task, not a
+  // detour through the catalogue dialog.
+  function readCsrf() {
+    const entry = document.cookie.split(';').map((part) => part.trim()).find((part) => part.startsWith('akademik_csrf='));
+    return entry ? decodeURIComponent(entry.slice('akademik_csrf='.length)) : '';
+  }
+
+  function formatBytes(bytes) {
+    const size = Number(bytes);
+    if (!Number.isFinite(size) || size <= 0) return '—';
+    if (size < 1024 * 1024) return `${(size / 1024).toFixed(0)} KB`;
+    return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function uploadErrorText(message) {
+    if (message === 'already uploaded') return t('Bu dosya zaten yüklü.');
+    if (message === 'yetkiniz yok') return t('Bu işlem için yetkiniz yok.');
+    if (message === 'file too large') return t('Dosya 300 MB sınırını aşıyor.');
+    if (message === 'empty file') return t('Dosya boş.');
+    if (message === 'not a PDF or EPUB') return t('Yalnızca PDF veya EPUB yüklenebilir.');
+    if (/^EPUB indirilemiyor/.test(message)) return message;
+    if (message === 'network') return t('Sunucuya ulaşılamadı; bağlantıyı kontrol edip yeniden deneyin.');
+    return t('Eser yüklenemedi.');
+  }
+
+  function renderWorkNew() {
+    const filename = el('span', { class: 'adm-hint', id: 'adminUploadFileName', text: t('Henüz dosya seçilmedi.') });
+    const fileMeta = el('span', { class: 'adm-hint', id: 'adminUploadFileMeta' });
+    const fileInput = el('input', {
+      type: 'file', id: 'adminUploadFile', name: 'file', required: true,
+      accept: '.pdf,.epub,application/pdf,application/epub+zip',
+      onchange: () => {
+        const file = fileInput.files?.[0];
+        filename.textContent = file ? file.name : t('Henüz dosya seçilmedi.');
+        fileMeta.textContent = file ? formatBytes(file.size) : '';
+        formDirty();
+      },
+    });
+    const progress = el('progress', { id: 'adminUploadProgress', max: '100', value: '0', hidden: true, 'aria-label': t('Yükleme ilerlemesi') });
+    const percent = el('span', { id: 'adminUploadPercent', class: 'adm-hint', text: '' });
+    const status = el('p', { id: 'adminUploadStatus', class: 'adm-hint', role: 'status', 'aria-live': 'polite' });
+    const errorBox = el('div', { id: 'adminUploadError', class: 'adm-upload-error', role: 'alert', hidden: true });
+    const submit = el('button', { class: 'adm-btn primary', id: 'adminUploadSubmit', type: 'submit', text: t('Eseri yükle') });
+
+    const form = el('form', { class: 'adm-form upload', id: 'adminUploadForm' },
+      el('label', { class: 'wide' }, el('span', { text: t('PDF veya EPUB dosyası (en fazla 300 MB)') }),
+        fileInput,
+        el('span', { class: 'adm-file-row' }, filename, fileMeta)),
+      el('label', null, el('span', { text: t('Eser türü') }),
+        el('select', { id: 'adminUploadType', name: 'contentType' },
+          el('option', { value: 'monograph', text: t('Kitap') }),
+          el('option', { value: 'article', text: t('Makale') }),
+          el('option', { value: 'thesis', text: t('Tez') }))),
+      el('label', null, el('span', { text: t('Dil') }),
+        el('select', { id: 'adminUploadLanguage', name: 'language' },
+          el('option', { value: 'tr', text: t('Türkçe') }),
+          el('option', { value: 'en', text: 'English' }))),
+      el('label', null, el('span', { text: t('Yayın yılı') }),
+        el('input', { id: 'adminUploadYear', name: 'year', type: 'number', min: '1800', max: '2100' })),
+      el('label', { class: 'wide' }, el('span', { text: t('Başlık') }),
+        el('input', { id: 'adminUploadTitle', name: 'title', maxlength: '300', placeholder: t('Boş bırakılırsa dosya adı kullanılır') })),
+      el('label', { class: 'wide' }, el('span', { text: t('Alt başlık') }),
+        el('input', { id: 'adminUploadSubtitle', name: 'subtitle', maxlength: '300' })),
+      el('label', null, el('span', { text: t('Yayıncı') }),
+        el('input', { id: 'adminUploadPublisher', name: 'publisher', maxlength: '200' })),
+      el('label', { class: 'wide' }, el('span', { text: t('Yazarlar (; ile ayırın; "Soyad, Ad")') }),
+        el('input', { id: 'adminUploadAuthors', name: 'authors', placeholder: 'Yılmaz, Ayşe; Kaya, Mehmet' })),
+      el('label', { class: 'wide' }, el('span', { text: t('Konular (noktalı virgülle)') }),
+        el('input', { id: 'adminUploadSubjects', name: 'subjects', placeholder: t('Tıp;Klinik araştırma') })),
+      el('div', { class: 'adm-upload-progress wide' }, progress, percent),
+      status,
+      errorBox,
+      el('div', { class: 'adm-form-actions' },
+        el('a', { class: 'adm-btn', href: '/admin/works', 'data-link': true, text: t('Vazgeç') }),
+        submit));
+
+    form.addEventListener('input', formDirty);
+    form.addEventListener('change', formDirty);
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const file = fileInput.files?.[0];
+      errorBox.hidden = true;
+      errorBox.textContent = '';
+      if (!file) {
+        errorBox.textContent = t('Önce bir PDF veya EPUB seçin.');
+        errorBox.hidden = false;
+        fileInput.focus();
+        return;
+      }
+      if (file.size > 300 * 1024 * 1024) {
+        errorBox.textContent = t('Dosya 300 MB sınırını aşıyor.');
+        errorBox.hidden = false;
+        return;
+      }
+      const data = new FormData();
+      data.append('file', file, file.name);
+      const value = (name) => String(new FormData(form).get(name) || '').trim();
+      if (value('title')) data.append('title', value('title'));
+      if (value('subtitle')) data.append('subtitle', value('subtitle'));
+      data.append('language', value('language') || 'tr');
+      data.append('contentType', value('contentType') || 'monograph');
+      if (value('year')) data.append('year', value('year'));
+      if (value('publisher')) data.append('publisher', value('publisher'));
+      if (value('subjects')) data.append('subjects', value('subjects'));
+      if (value('authors')) data.append('authors', value('authors'));
+
+      const xhr = new XMLHttpRequest();
+      const csrf = readCsrf();
+      xhr.open('POST', '/api/upload');
+      if (csrf) xhr.setRequestHeader('x-csrf-token', csrf);
+      submit.disabled = true;
+      submit.textContent = t('Yükleniyor…');
+      progress.hidden = false;
+      progress.value = 0;
+      percent.textContent = '0%';
+      status.textContent = t('Yükleniyor…');
+      xhr.upload.onprogress = (progressEvent) => {
+        if (!progressEvent.lengthComputable) return;
+        const pct = Math.min(100, Math.round((progressEvent.loaded / progressEvent.total) * 100));
+        progress.value = pct;
+        percent.textContent = `${pct}% · ${formatBytes(progressEvent.loaded)} / ${formatBytes(progressEvent.total)}`;
+      };
+      const finishWithError = (message) => {
+        submit.disabled = false;
+        submit.textContent = t('Yeniden dene');
+        progress.hidden = true;
+        status.textContent = '';
+        errorBox.textContent = uploadErrorText(message);
+        errorBox.hidden = false;
+      };
+      xhr.onload = async () => {
+        let payload = {};
+        try { payload = JSON.parse(xhr.responseText || '{}'); } catch { payload = {}; }
+        if (xhr.status >= 200 && xhr.status < 300 && payload.id) {
+          progress.value = 100;
+          percent.textContent = '100%';
+          status.textContent = t('Eser eklendi; ayrıntı sayfası açılıyor…');
+          state.formDirty = false;
+          toast(t('Eser eklendi.'));
+          // The panel's cached workspace predates this upload; refresh before opening the detail.
+          await load(true);
+          navigate(`/admin/works/${encodeURIComponent(payload.id)}`);
+          return;
+        }
+        finishWithError(payload.error || `HTTP ${xhr.status}`);
+      };
+      xhr.onerror = () => finishWithError('network');
+      xhr.send(data);
+    });
+
+    return el('div', { class: 'adm-page' },
+      el('div', { class: 'adm-back-row' }, el('a', { class: 'adm-back', href: '/admin/works', 'data-link': true }, el('span', { html: icon('back') }), t('Eserler'))),
+      el('header', { class: 'adm-page-head' },
+        el('div', null,
+          el('p', { class: 'adm-eyebrow', text: t('LIBREAD / YÖNETİM') }),
+          el('h1', { text: t('Eser ekle') }),
+          el('p', { class: 'adm-lede', text: t('Kitap, makale veya tez yükleyin. Dosya sunucuya gider; künye aynı akışta girilir.') }))),
+      scopeBanner(),
+      el('section', { class: 'adm-card' },
+        el('div', { class: 'adm-card-head' }, el('h2', { text: t('Dosya ve künye') }),
+          el('span', { class: 'adm-hint', text: t('Yükleme tamamlanınca eser ayrıntısı açılır.') })),
+        form));
+  }
+
   // ---------- works ----------
   function workRows() {
     const query = state.query.trim().toLocaleLowerCase('tr');
@@ -380,7 +595,8 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
           el('h1', { text: t('Eserler') }),
           el('p', { class: 'adm-lede', text: t('Kurum kapsamındaki eserler, formatları ve koleksiyonları.') })),
         el('div', { class: 'adm-page-actions' },
-          el('a', { class: 'adm-btn primary', href: '/admin/collections', 'data-link': true, text: t('Koleksiyonlar') }))),
+          el('a', { class: 'adm-btn primary', href: '/admin/works/new', 'data-link': true, id: 'adminAddWork', text: `+ ${t('Eser ekle')}` }),
+          el('a', { class: 'adm-btn', href: '/admin/collections', 'data-link': true, text: t('Koleksiyonlar') }))),
       scopeBanner(),
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-toolbar' },
@@ -480,7 +696,7 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
         await api(`/api/books/${encodeURIComponent(work.id)}`, {
           method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
         });
-        toast(t('Künye kaydedildi.'));
+        clearDirty(); toast(t('Künye kaydedildi.'));
         delete state.draft.editWork;
         await load(true);
       } catch (error) {
@@ -499,7 +715,7 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
       definition([
         ['Başlık', work.title], ['Alt başlık', work.subtitle], ['Yayıncı', work.publisher],
         ['Yayın yılı', work.publication_year ? String(work.publication_year) : ''],
-        ['Dil', work.language?.toUpperCase()], ['Tür', work.content_type],
+        ['Dil', work.language?.toUpperCase()], ['Tür', contentTypeLabel(work.content_type || 'monograph')],
         ['Konular', (work.subjects || []).join(', ')], ['Eser kimliği', work.id],
       ]),
       el('p', { class: 'adm-hint', text: t('Paylaşılan (global) katalog kayıtları kurum yöneticisi tarafından değiştirilemez; sunucu bunu reddeder.') }),
@@ -546,7 +762,7 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
             onclick: async () => {
               try {
                 await api(`/api/admin/collections/${encodeURIComponent(collection.id)}/items/${encodeURIComponent(work.id)}`, { method: 'DELETE' });
-                toast(t('Eser koleksiyondan çıkarıldı; eser silinmedi.'));
+                clearDirty(); toast(t('Eser koleksiyondan çıkarıldı; eser silinmedi.'));
                 await load(true);
               } catch { toast(t('İşlem tamamlanamadı')); }
             },
@@ -562,7 +778,7 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
               await api(`/api/admin/collections/${encodeURIComponent(select.value)}/items`, {
                 method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ workId: work.id }),
               });
-              toast(t('Eser koleksiyona eklendi.'));
+              clearDirty(); toast(t('Eser koleksiyona eklendi.'));
               await load(true);
             } catch { toast(t('İşlem tamamlanamadı')); }
           },
@@ -634,7 +850,7 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
     }
     return el('section', { class: 'adm-card' },
       el('div', { class: 'adm-card-head' }, el('h2', { text: t('İşlem geçmişi') }),
-        el('span', { class: 'adm-hint', text: t('Künye düzenlemeleri, dosya okuma/indirme ve koleksiyon değişiklikleri.') })),
+        el('span', { class: 'adm-hint', text: t('Son 50 kayıt gösterilir; künye düzenlemeleri, dosya okuma/indirme ve koleksiyon değişiklikleri.') })),
       el('div', { class: 'adm-activity' },
         cached?.error ? el('p', { class: 'adm-hint', text: cached.error.message })
           : cached ? activityTable(cached.events) : el('p', { class: 'adm-hint', text: t('Yükleniyor…') })));
@@ -673,7 +889,7 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
           method: 'POST', headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ title: String(data.get('title') || '').trim(), visibility: data.get('visibility') }),
         });
-        toast(t('Koleksiyon oluşturuldu.'));
+        clearDirty(); toast(t('Koleksiyon oluşturuldu.'));
         createForm.reset();
         await load(true);
       } catch (error) {
@@ -731,7 +947,7 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
           method: 'PATCH', headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ title: String(data.get('title') || '').trim() }),
         });
-        toast(t('Koleksiyon güncellendi.'));
+        clearDirty(); toast(t('Koleksiyon güncellendi.'));
         await load(true);
       } catch { toast(t('Koleksiyon güncellenemedi.')); }
     });
@@ -760,7 +976,7 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
             onclick: async () => {
               try {
                 await api(`/api/admin/collections/${encodeURIComponent(collection.id)}/items/${encodeURIComponent(work.id)}`, { method: 'DELETE' });
-                toast(t('Eser koleksiyondan çıkarıldı; eser silinmedi.'));
+                clearDirty(); toast(t('Eser koleksiyondan çıkarıldı; eser silinmedi.'));
                 await load(true);
               } catch { toast(t('İşlem tamamlanamadı')); }
             },
@@ -775,7 +991,7 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
                 await api(`/api/admin/collections/${encodeURIComponent(collection.id)}/items`, {
                   method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ workId: select.value }),
                 });
-                toast(t('Eser koleksiyona eklendi.'));
+                clearDirty(); toast(t('Eser koleksiyona eklendi.'));
                 delete state.draft.collectionQuery;
                 await load(true);
               } catch { toast(t('İşlem tamamlanamadı')); }
@@ -896,7 +1112,7 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
       const data = new FormData(form);
       try {
         await api('/api/groups', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: String(data.get('name') || '').trim() }) });
-        toast(t('Grup oluşturuldu.'));
+        clearDirty(); toast(t('Grup oluşturuldu.'));
         form.reset();
         await load(true);
       } catch (error) { toast(error.message); }
@@ -920,7 +1136,7 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
                   await api(`/api/groups/${encodeURIComponent(group.id)}/members`, {
                     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: email.value.trim() }),
                   });
-                  toast(t('Üye eklendi.'));
+                  clearDirty(); toast(t('Üye eklendi.'));
                   email.value = '';
                   await load(true);
                 } catch (error) { toast(error.message); }
@@ -979,7 +1195,7 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
       };
       try {
         await api('/api/grants', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-        toast(t('Grant eklendi.'));
+        clearDirty(); toast(t('Grant eklendi.'));
         await load(true);
       } catch (error) { toast(error.message || t('Grant eklenemedi.')); }
     });
@@ -1001,7 +1217,7 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
               onclick: async () => {
                 try {
                   await api(`/api/grants/${encodeURIComponent(grant.id)}`, { method: 'DELETE' });
-                  toast(t('Grant silindi.'));
+                  clearDirty(); toast(t('Grant silindi.'));
                   await load(true);
                 } catch { toast(t('Grant silinemedi.')); }
               },
@@ -1134,7 +1350,7 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
           await api('/api/admin/ai', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
           delete state.draft.settings;
           state.settingsLoaded = false;
-          toast(t('Kaydedildi'));
+          clearDirty(); toast(t('Kaydedildi'));
           ensureSettings();
           render();
           onSettingsChanged?.();
@@ -1162,7 +1378,7 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
       try {
         await api('/api/admin/local-documents', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled }) });
         state.settingsLoaded = false;
-        toast(t('Kaydedildi'));
+        clearDirty(); toast(t('Kaydedildi'));
         ensureSettings();
         render();
         onSettingsChanged?.();
@@ -1291,7 +1507,7 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
         el('div', null,
           el('p', { class: 'adm-eyebrow', text: t('LIBREAD / YÖNETİM') }),
           el('h1', { text: t('İşlem geçmişi') }),
-          el('p', { class: 'adm-lede', text: t('Bu kurumda yazılan denetim kayıtları. Başka kurumun kaydı görünmez.') }))),
+          el('p', { class: 'adm-lede', text: t('Bu kurumda yazılan son 100 denetim kaydı. Başka kurumun kaydı görünmez; daha eskisi için tarih filtresi ve sayfalama sonraki geliştirmede.') }))),
       scopeBanner(),
       el('section', { class: 'adm-card' },
         state.auditError ? errorPanel(state.auditError)
@@ -1311,6 +1527,7 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
     else if (!state.data) body = el('p', { class: 'adm-hint', text: t('Yükleniyor…') });
     else if (route.name === 'admin.overview') body = renderOverview();
     else if (route.name === 'admin.works') body = renderWorks();
+    else if (route.name === 'admin.workNew') body = renderWorkNew();
     else if (route.name === 'admin.work') body = workDetail(route);
     else if (route.name === 'admin.collections') body = renderCollections();
     else if (route.name === 'admin.collection') body = collectionDetail(route);
@@ -1370,6 +1587,10 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
     get route() { return state.route; },
   };
 }
+
+
+
+
 
 
 

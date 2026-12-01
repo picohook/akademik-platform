@@ -828,6 +828,37 @@ const DICT = {
   "Bu yayın erişiminizde değil.": "This publication is not in your access.",
   "Bu alan için yönetici veya kütüphaneci yetkisi gerekir.": "This area requires administrator or librarian rights.",
   "Paneli gizle": "Hide panel",
+  "Eser ekle": "Add work",
+  "Eser ekleme": "Add work",
+  "Kitap": "Book",
+  "Makale": "Article",
+  "Tez": "Thesis",
+  "Eser türü": "Work type",
+  "Türkçe": "Turkish",
+  "PDF veya EPUB dosyası (en fazla 300 MB)": "PDF or EPUB file (max 300 MB)",
+  "Eseri yükle": "Upload work",
+  "Eser eklendi.": "Work added.",
+  "Eser eklendi; ayrıntı sayfası açılıyor…": "Work added; opening its detail page…",
+  "Dosya ve künye": "File and record",
+  "Yükleme tamamlanınca eser ayrıntısı açılır.": "When the upload finishes, the work detail opens.",
+  "Kitap, makale veya tez yükleyin. Dosya sunucuya gider; künye aynı akışta girilir.": "Upload a book, article or thesis. The file goes to the server; the record is entered in the same flow.",
+  "Henüz dosya seçilmedi.": "No file selected yet.",
+  "Yükleme ilerlemesi": "Upload progress",
+  "Boş bırakılırsa dosya adı kullanılır": "Leave empty to use the file name",
+  "Konular (noktalı virgülle)": "Subjects (semicolon separated)",
+  "Tıp;Klinik araştırma": "Medicine;Clinical research",
+  "Bu dosya zaten yüklü.": "This file is already uploaded.",
+  "Dosya 300 MB sınırını aşıyor.": "The file exceeds the 300 MB limit.",
+  "Dosya boş.": "The file is empty.",
+  "Yalnızca PDF veya EPUB yüklenebilir.": "Only PDF or EPUB can be uploaded.",
+  "Sunucuya ulaşılamadı; bağlantıyı kontrol edip yeniden deneyin.": "Could not reach the server; check the connection and retry.",
+  "Eser yüklenemedi.": "The work could not be uploaded.",
+  "Kaydedilmemiş değişiklikler var. Bu sayfadan ayrılınsın mı?": "There are unsaved changes. Leave this page?",
+  "Oturum sona erdi.": "Your session has ended.",
+  "Yeniden giriş yapmanız gerekiyor; bu sayfadaki veriler gösterilmedi.": "Please sign in again; the data on this page was not shown.",
+  "Giriş ekranına dön": "Back to sign-in",
+  "Son 50 kayıt gösterilir; künye düzenlemeleri, dosya okuma/indirme ve koleksiyon değişiklikleri.": "Showing the last 50 records: record edits, file reads/downloads and collection changes.",
+  "Bu kurumda yazılan son 100 denetim kaydı. Başka kurumun kaydı görünmez; daha eskisi için tarih filtresi ve sayfalama sonraki geliştirmede.": "The last 100 audit records written in this institution. Another institution's records are not shown; a date filter and pagination are the next small step.",
   "YÖNETİM": "ADMIN",
   "ÇALIŞMA ALANIM": "MY WORKSPACE",
   "LIBREAD / YÖNETİM": "LIBREAD / ADMIN",
@@ -1062,6 +1093,7 @@ export function translateDom(root = document.body) {
     }
   }
 }
+
 
 
 

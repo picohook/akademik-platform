@@ -4836,7 +4836,11 @@ document.querySelectorAll('[data-single-key-shortcuts]').forEach(input => input.
   try { localStorage.setItem(`singleKeyShortcuts:${annotationOwnerId() || storageUserKey()}`, input.checked ? 'on' : 'off'); } catch { /* private storage */ }
   document.querySelectorAll('[data-single-key-shortcuts]').forEach(other => { other.checked = input.checked; });
 }));
-$('openUpload').addEventListener('click', openUpload);
+$('openUpload').addEventListener('click', () => {
+  // Admins and librarians manage uploads in the panel; a publisher keeps the dialog.
+  if (canManageAccess() && appRouter) appRouter.go('/admin/works/new');
+  else openUpload();
+});
 $('offlineBtn').addEventListener('click', openOfflineModal);
 $('closeOffline').addEventListener('click', closeOffline);
 offlineModal.addEventListener('click', (event) => {
@@ -5557,6 +5561,7 @@ function startShell() {
   });
   adminPanel = createAdminPanel({
     toast,
+    navigate: (path) => appRouter.go(path),
     onSettingsChanged: async () => {
       try {
         const config = await (await fetch('/api/config', { cache: 'no-store' })).json();
@@ -5632,4 +5637,5 @@ function startShell() {
     showLogin('Sunucuya ulaşılamadı.');
   }
 })();
+
 

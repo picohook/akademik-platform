@@ -917,7 +917,9 @@ async function adminWorkspace() {
         item_count: demoCollectionItems.filter((item) => item.collection_id === collection.id).length,
       })),
       works: demoBooks.map((book) => ({
-        id: book.id, title: book.title, language: book.language, publisher: book.publisher,
+        id: book.id, title: book.title, subtitle: book.subtitle || null,
+        content_type: book.content_type || 'monograph',
+        language: book.language, publisher: book.publisher,
         subjects: book.subjects || [],
         collection_ids: demoCollectionItems.filter((item) => item.work_id === book.id).map((item) => item.collection_id),
         assets: [{ id: book.asset_id, format: book.format || 'pdf', storage_key: book.storage_key, access_status: 'open' }],
@@ -2460,6 +2462,10 @@ async function handleUpload(req, auth) {
   const language = fields.language === 'en' ? 'en' : 'tr';
   const publisher = fields.publisher ? String(fields.publisher).trim() : null;
   const year = fields.year ? Number(fields.year) : null;
+  // The panel offers book / article / thesis; anything else falls back to the old default
+  // instead of writing an arbitrary value into a constrained column.
+  const contentType = ['monograph', 'article', 'thesis'].includes(fields.contentType)
+    ? fields.contentType : 'monograph';
   const subjects = String(fields.subjects || '')
     .split(/[;,]/)
     .map((item) => item.trim())
@@ -2479,6 +2485,7 @@ async function handleUpload(req, auth) {
       title,
       subtitle,
       language,
+      content_type: contentType,
       abstract: null,
       subjects,
       publisher,
@@ -2514,9 +2521,9 @@ async function handleUpload(req, auth) {
       try {
         const work = await client.query(
           `insert into works (tenant_id, content_type, title, subtitle, language, abstract, subjects, metadata)
-           values ($1, 'monograph', $2, $3, $4, null, $5, $6::jsonb)
+           values ($1, $2, $3, $4, $5, null, $6, $7::jsonb)
            returning id`,
-          [requestTenant(), title, subtitle, language, subjects, JSON.stringify({ uploaded: true, authors, uploaded_by: auth?.userId || null })],
+          [requestTenant(), contentType, title, subtitle, language, subjects, JSON.stringify({ uploaded: true, authors, uploaded_by: auth?.userId || null })],
         );
         const edition = await client.query(
           `insert into editions (tenant_id, work_id, publisher, publication_year, license_note, rights_note)

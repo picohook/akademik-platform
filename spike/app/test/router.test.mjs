@@ -26,6 +26,7 @@ test('the workspace and the admin panel are separate areas', () => {
   assert.equal(parseRoute('/admin/system').area, 'admin');
   assert.equal(parseRoute('/admin/audit').area, 'admin');
   assert.equal(isAdminPath('/admin/users/abc'), true);
+  assert.equal(parseRoute('/admin/works/new').name, 'admin.workNew', 'the upload page is not read as a work id');
   assert.equal(isAdminPath('/documents'), false);
 });
 
@@ -54,3 +55,4 @@ test('a built address keeps query parameters', () => {
   assert.equal(parsed.query.get('lang'), 'en');
   assert.equal(path, '/documents?lang=en');
 });
+
