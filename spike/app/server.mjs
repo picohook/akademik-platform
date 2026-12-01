@@ -3004,13 +3004,28 @@ const SSO_SESSION_HOURS = ssoSessionHours();
 // configuration is read: `ssoSessionHours()` exits the process on a bad value, and a top-level
 // `const` below it would still be in its temporal dead zone when the callback handler runs.
 const SSO_SESSION_TTL_MS = SSO_SESSION_HOURS * 3600_000;
-// Two budgets, one identity. A successful browser login is two requests (start + callback);
-// the old single 20/15m budget therefore stopped a campus NAT after ten readers. The start
-// budget is generous but still bounded (120 requests = at most 60 successful logins per IP
-// per quarter hour). Callback failures keep the old 20/15m abuse budget; a successful
-// callback refunds its own failure reservation, so success traffic does not consume it.
-const SSO_START_LIMIT = { max: 120, window: 15 * 60 * 1000 };
-const SSO_FAILURE_LIMIT = { max: 20, window: 15 * 60 * 1000 };
+// Two budgets, one identity (clientIp; never X-Forwarded-For).
+//
+// Counter accounting, explicitly:
+//   GET  /auth/libedge/start     -> +1 in ssoStartAttempts
+//   POST callback, success       -> +1 then -1 in ssoFailureAttempts; ssoStartAttempts unchanged
+//   POST callback, any failure   -> +1 in ssoFailureAttempts; ssoStartAttempts unchanged
+//
+// Therefore SSO_START_LIMIT=120 is 120 successful logins per IP per 15 minutes, not 60:
+// one successful browser flow spends one start, and the successful callback deliberately
+// does NOT spend a second start. The earlier "60 logins" figure belonged to the old design
+// where start and callback shared the same 20/15m attempt budget (two requests per login);
+// that shared budget stopped a campus NAT after ten readers and is no longer used here.
+// If a future change makes the callback consume a start slot, the ceiling becomes 60 - the
+// small-limit tests below pin the current contract.
+function ssoTestLimit(name, fallback) {
+  // Test-only seam for the small-limit HTTP test. Production always uses the literals below.
+  if (process.env.NODE_ENV !== 'test') return fallback;
+  const value = Number(process.env[name]);
+  return Number.isInteger(value) && value > 0 ? value : fallback;
+}
+const SSO_START_LIMIT = { max: ssoTestLimit('SSO_START_LIMIT_MAX', 120), window: 15 * 60 * 1000 };
+const SSO_FAILURE_LIMIT = { max: ssoTestLimit('SSO_FAILURE_LIMIT_MAX', 20), window: 15 * 60 * 1000 };
 
 
 // The research board on the main LibEdge site can receive a passage from the reader. Off unless the
