@@ -69,3 +69,16 @@ export function translationEnvConfig(env = process.env) {
     timeoutMs: int('TRANSLATION_TIMEOUT_MS', 20_000, 1_000, 60_000),
   };
 }
+
+// Google needs a project/location and a short-lived OAuth token. Keep these in
+// a separate Google namespace; never fall back to Explain/Summarise credentials.
+export function googleTranslationEnvConfig(env = process.env) {
+  const base = translationEnvConfig(env);
+  return {
+    ...base,
+    provider: 'google',
+    projectId: String(env.TRANSLATION_GOOGLE_PROJECT || '').trim(),
+    location: String(env.TRANSLATION_GOOGLE_LOCATION || 'global').trim(),
+    accessToken: String(env.TRANSLATION_GOOGLE_ACCESS_TOKEN || '').trim(),
+  };
+}

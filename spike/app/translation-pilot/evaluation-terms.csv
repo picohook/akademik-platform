@@ -1,0 +1,11 @@
+sample_id,direction,kind,context_insufficient,omissions_additions_1_5,meaning_1_5,terminology_1_5,numbers_units_1_5,negation_1_5,usable_yes_no,critical_error_yes_no,notes
+term-tr-01,tr-en,term,no,,,,,,,,
+term-tr-02,tr-en,term,no,,,,,,,,
+term-tr-03,tr-en,term,no,,,,,,,,
+term-tr-04,tr-en,term,no,,,,,,,,
+term-tr-05,tr-en,term,no,,,,,,,,
+term-en-01,en-tr,term,no,,,,,,,,
+term-en-02,en-tr,term,no,,,,,,,,
+term-en-03,en-tr,term,no,,,,,,,,
+term-en-04,en-tr,term,no,,,,,,,,
+term-en-05,en-tr,term,no,,,,,,,,

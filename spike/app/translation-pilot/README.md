@@ -6,6 +6,16 @@
 
 TR↔EN için Cloudflare `@cf/meta/m2m100-1.2b` çeviri kalitesini, gerçek gecikme/hata davranışını ve 2.000 karakter sınırını insan değerlendirmesine hazırlamak. Bu pilot **kaliteyi otomatik olarak “geçti” ilan etmez**.
 
+## Durum: m2m100 durduruldu, Google karşılaştırması hazırlanıyor
+
+m2m100 pilotunda cümle atlamaları ve ciddi terim hataları görüldü; **production geliştirmesi durduruldu**. Bu dalda Google Cloud Translation Advanced adaptörü, 48 örneklik genişletilmiş set ve kör değerlendirme tablosu hazırlanıyor. Ayrıntılar:
+
+- `GOOGLE-PILOT-STATUS.md`: yetki/kota durumu, gereken erişim, tahmini maliyet.
+- `RAW-COMPARISON-2026-12-01.md`: ham Cloudflare yanıtı ile adaptör çıktısının eşitliği; eksik cümlelerin adaptör kaynaklı olmadığı.
+- `google-adapter.mjs`, `long-examples.json`, `run-google-pilot.mjs`.
+- `evaluation-words.csv`, `evaluation-terms.csv`, `evaluation-passages.csv`.
+- `blind-comparison.template.csv`: kaynak/sağlayıcı adı gizli A/B tablo iskeleti.
+
 ## Dosyalar
 
 | Dosya | Rol |

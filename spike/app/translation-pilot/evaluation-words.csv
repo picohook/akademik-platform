@@ -1,0 +1,11 @@
+sample_id,direction,kind,context_insufficient,omissions_additions_1_5,meaning_1_5,terminology_1_5,numbers_units_1_5,negation_1_5,usable_yes_no,critical_error_yes_no,notes
+word-tr-01,tr-en,word,yes,,,,,,,,
+word-tr-02,tr-en,word,yes,,,,,,,,
+word-tr-03,tr-en,word,yes,,,,,,,,
+word-tr-04,tr-en,word,yes,,,,,,,,
+word-tr-05,tr-en,word,yes,,,,,,,,
+word-en-01,en-tr,word,yes,,,,,,,,
+word-en-02,en-tr,word,yes,,,,,,,,
+word-en-03,en-tr,word,yes,,,,,,,,
+word-en-04,en-tr,word,yes,,,,,,,,
+word-en-05,en-tr,word,yes,,,,,,,,

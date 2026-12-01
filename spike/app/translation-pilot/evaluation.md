@@ -1,24 +1,24 @@
 # Çeviri kalite değerlendirme rubriği
 
-Bu rubrik insan değerlendirmesi içindir. `run-pilot.mjs` kaliteyi otomatik olarak geçirmez.
+Bu rubrik insan değerlendirmesi içindir. `run-pilot.mjs` / `run-google-pilot.mjs` kaliteyi otomatik olarak geçirmez.
 
-## Puanlama
+## Ayrı puanlanan boyutlar
 
-Her örnek için iki puan (1–5):
+Her örnek için beş ayrı 1–5 puanı:
 
-| Puan | Anlam | Terminoloji |
+| Boyut | 5 | 1 |
 |---|---|---|
-| 5 | Anlam tam; nüans/olumsuzluk korunmuş | Doğru, tutarlı akademik terim |
-| 4 | Küçük üslup sorunu; anlam ve kritik bilgi doğru | Kabul edilebilir terim; küçük tutarsızlık |
-| 3 | Anlam çoğunlukla doğru; belirgin ifade/terim sorunu | Zayıf/yanlış terim ama anlaşılır |
-| 2 | Önemli anlam kaybı veya yanlış terim | Terim yanlış; okuyucu yanılabilir |
-| 1 | Anlam yanlış/ters veya kullanılamaz | Terim tamamen yanlış |
+| **Cümle atlama/ekleme** | Kaynak cümlelerin tamamı korunmuş; ekleme yok | Cümle atlanmış veya kaynakta olmayan içerik eklenmiş |
+| **Anlam** | Anlam ve nüans tam | Anlam yanlış/ters |
+| **Terminoloji** | Doğru, tutarlı akademik terim | Terim tamamen yanlış |
+| **Sayı-birim** | Tüm sayı/birim/kısaltma değerleri doğru | Kritik sayı/birim hatası |
+| **Olumsuzluk** | Tüm olumsuzluklar korunmuş | Olumsuzluk ters dönmüş veya kaybolmuş |
 
 - **Kullanılabilir:** 4 veya 5; hedef dilde doğal ve kritik bilgi doğru.
-- **Kritik hata (0 tolerans):** olumsuzluğun ters dönmesi, sayının/birimin yanlış olması, kısaltmanın yanlış açılması, nedensellik/istatistiksel anlamın tersine dönmesi.
-- **Tek kelime:** bağlam yetersizliği ayrı sütunda `evet` olarak işaretlenir. Bu, çevirinin yanlış olduğu anlamına gelmez; tek başına değerlendirilemez.
-- **Olumsuzluk:** `not`, `no`, `none`, `cannot`, `did not` gibi ifadelerin hedef dilde korunup korunmadığı ayrıca kontrol edilir.
-- **Sayı/birim/kısaltma:** kaynak ve referanstaki değerler birebir karşılaştırılır; biçim farkı (1,2 vs 1.2) kabul edilebilir, değer farkı değil.
+- **Kritik hata (0 tolerans):** cümle atlama/ekleme, olumsuzluğun ters dönmesi, sayının/birimin yanlış olması, kısaltmanın yanlış açılması, nedensellik/istatistiksel anlamın tersine dönmesi.
+- **Tek kelime:** bağlam yetersizliği ayrı sütunda `evet`; tek kelime sonuçları **pasajlardan ayrı** raporlanır. Tek kelime puanı genel pasaj ortalamasına karıştırılmaz.
+- **Terim/ifade:** tek kelimeden ayrı, pasajdan ayrı raporlanır.
+- **Pasaj:** 20 kısa + 8 uzun pasaj ayrıca raporlanır; cümle atlama/ekleme bu katmanda özellikle kontrol edilir.
 
 ## Kabul eşiği (öneri)
 
@@ -26,11 +26,26 @@ Her örnek için iki puan (1–5):
 |---|---|
 | Anlam ortalaması | ≥ 4,0 / 5 |
 | Terminoloji ortalaması | ≥ 4,0 / 5 |
+| Cümle atlama/ekleme ortalaması | ≥ 4,0 / 5 |
+| Sayı-birim ortalaması | ≥ 4,0 / 5 |
+| Olumsuzluk ortalaması | ≥ 4,0 / 5 |
 | Kullanılabilir örnek | ≥ %90 |
 | Kritik hata | **0** |
 | İnsan değerlendirmesi | Zorunlu |
 
-Eşikler örnek bazında değil, 40 örneğin tamamı ve iki yön için ayrı ayrı raporlanır. Sonuç “geçti” diye ilan edilmeden önce en az bir insan değerlendirici ve %20 örnekte ikinci gözden geçirme gerekir.
+Eşikler örnek bazında değil; **tek kelime, terim ve pasaj kümeleri ile iki yön için ayrı ayrı** raporlanır. Sonuç “geçti” diye ilan edilmeden önce en az bir insan değerlendirici ve %20 örnekte ikinci gözden geçirme gerekir.
+
+## Kör karşılaştırma tablosu
+
+`blind-comparison.template.csv` yalnız `sample_id, direction, kind, translation_A, translation_B` içerir. **Kaynak metin ve sağlayıcı adı yoktur.** Sağlayıcı eşlemesi ve kaynak metin, değerlendiriciye verilmeyen koordinatör anahtarında tutulur. Tablo, iki sağlayıcının çıktısı alındıktan sonra `build-blind-table.mjs` ile doldurulur; A/B sırası örnek kimliğine göre deterministik olarak karıştırılır.
+
+Değerlendirme dosyaları:
+
+```text
+evaluation-words.csv       (10 tek kelime; bağlam yetersizliği ayrı)
+evaluation-terms.csv       (10 terim/ifade)
+evaluation-passages.csv    (20 kısa + 8 uzun pasaj)
+```
 
 ## Değerlendirme akışı
 
