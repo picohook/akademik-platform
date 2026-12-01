@@ -25,6 +25,8 @@ import { createDownloadService, startDownloadMaintenance } from './download-tick
 import { watermarkDownload, inspectWatermarkable } from './social-watermark.mjs';
 import { createAiSelection } from './ai-selection.mjs';
 import { CEILINGS as AI_CEILINGS, createSettingsStore, validateSettings } from './ai-settings.mjs';
+import { CEILINGS as TRANSLATION_CEILINGS, DEFAULTS as TRANSLATION_DEFAULTS, createTranslationSettingsStore, validateTranslationSettings } from './translation-settings.mjs';
+import { createTranslationService } from './translation-service.mjs';
 import { createLocalDocsSettings, normalizeLocalDocsSetting } from './local-docs-settings.mjs';
 import {
   buildSnippet,
@@ -1923,6 +1925,8 @@ async function localDocumentsEnabled() {
   return (await localDocsSettings.get()).enabled === true;
 }
 const aiSelection = createAiSelection({ withDb: pool ? withTenant : null, settings: aiSettings });
+const translationSettings = pool ? createTranslationSettingsStore({ withDb: withTenant, withPlain: withPlainClient }) : null;
+const translationService = createTranslationService({ withDb: pool ? withTenant : null, settings: translationSettings });
 
 const downloadService = createDownloadService({
   // A callback, not TENANT_ID: the service is built once at startup but every call
@@ -4186,6 +4190,71 @@ async function handleRequest(req, res) {
       json(res, 200, await saveProgress(await readJson(req), auth.userId));
       return;
     }
+    // Translation is a separate, default-off platform feature. These routes are
+    // backend only: the existing panel files are deliberately untouched.
+    if (pathname === '/api/admin/translation-settings') {
+      if (!translationSettings || auth.role !== 'admin' || auth.tenantId !== TENANT_ID) {
+        json(res, 403, { error: 'yetkiniz yok' });
+        return;
+      }
+      res.setHeader('cache-control', 'no-store');
+      if (req.method === 'GET') {
+        const [stored, status, usage] = await Promise.all([
+          translationSettings.get(), translationService.current(), translationSettings.usage(30),
+        ]);
+        json(res, 200, {
+          envEnabled: translationService.enabled,
+          active: status.active,
+          ceilings: TRANSLATION_CEILINGS,
+          defaults: TRANSLATION_DEFAULTS,
+          stored: stored ?? TRANSLATION_DEFAULTS,
+          effective: {
+            enabled: status.cfg.enabled,
+            perMinute: status.cfg.perMinute,
+            perUserDay: status.cfg.perUserDay,
+            perGlobalDay: status.cfg.perGlobalDay,
+            perUserAttemptsDay: status.cfg.perUserAttemptsDay,
+            perGlobalAttemptsDay: status.cfg.perGlobalAttemptsDay,
+          },
+          usage,
+        });
+        return;
+      }
+      if (req.method === 'PUT') {
+        const checked = validateTranslationSettings(await readJson(req, 10_000));
+        if (!checked.ok) {
+          json(res, 400, checked);
+          return;
+        }
+        await translationSettings.save(auth.userId, checked.value);
+        json(res, 200, { ok: true, stored: checked.value });
+        return;
+      }
+      json(res, 405, { error: 'method not allowed' });
+      return;
+    }
+    if (pathname === '/api/translation' && req.method === 'POST') {
+      const controller = new AbortController();
+      const abort = () => { if (!controller.signal.aborted) controller.abort(); };
+      req.on('aborted', abort);
+      const onClose = () => { if (!res.writableEnded) abort(); };
+      res.on('close', onClose);
+      try {
+        const result = await translationService.handle({
+          userId: auth.userId,
+          body: await readJson(req, 20_000),
+          signal: controller.signal,
+        });
+        if (res.writableEnded || res.destroyed) return;
+        if (result.retryAfter) res.setHeader('retry-after', String(result.retryAfter));
+        res.setHeader('cache-control', 'no-store');
+        json(res, result.status, result.body);
+        return;
+      } finally {
+        req.off('aborted', abort);
+        res.off('close', onClose);
+      }
+    }
     // Platform settings: administrators of the deployment's own tenant only. A librarian, a
     // publisher, or an admin of some other tenant cannot see or change them.
     if (pathname === '/api/admin/ai' || pathname === '/api/admin/audit') {
@@ -4368,5 +4437,4 @@ server.once('close', () => {
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`[web] http://localhost:${PORT} (${pool ? 'db' : 'demo'} mode)`);
 });
-
 
