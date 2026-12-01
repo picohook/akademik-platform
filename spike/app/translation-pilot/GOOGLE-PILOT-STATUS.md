@@ -5,27 +5,36 @@
 
 ## Yetki / kota kontrolü
 
-Salt-okunur kontrol:
+`gcloud auth login` sonrası salt-okunur kontrol:
 
 ```text
-gcloud account:  agursel@gmail.com
-gcloud project:  libedge-drive-integration
-token refresh:   invalid_grant — “gcloud auth login” gerekli
+active account:  altan@libedge.com
+project:         libedge-drive-integration (819576189288)
+token refresh:   OK
+service list:    PERMISSION_DENIED — serviceusage.services.list
+billing read:    PERMISSION_DENIED
 ```
 
 Bu nedenle:
 
-- Cloud Translation API’nin etkin olup olmadığı doğrulanamadı.
-- Proje kotası/ücretsiz karakter hakkı doğrulanamadı.
+- Cloud Translation API’nin etkin olup olmadığı **doğrulanamadı** (kapalı olduğu söylenemez).
+- Proje kotası/ücretsiz karakter hakkı **doğrulanamadı**.
+- Faturalandırma durumu **doğrulanamadı**.
 - **Hiç Google API çağrısı yapılmadı.**
 - Yeni ücretli hesap, faturalandırma veya kota artırımı **etkinleştirilmedi**.
+- Servis hesabı/anahtarı **oluşturulmadı**.
 
-## Gereken erişim
+## Tam olarak gereken erişim değişiklikleri
 
-1. `gcloud auth login` ile `agursel@gmail.com` hesabının yeniden yetkilendirilmesi **veya** yetkili bir servis hesabı.
-2. `libedge-drive-integration` projesinde **Cloud Translation API** (`translate.googleapis.com`) etkin olmalı.
-3. Çağrıyı yapan kimlikte Cloud Translation kullanım yetkisi (ör. `roles/cloudtranslate.user`) ve proje kotası bulunmalı.
-4. Pilot için ayrı ve kısa ömürlü OAuth access token; production anahtarı kullanılmamalı.
+Proje `libedge-drive-integration` için `altan@libedge.com` (veya yetkili başka hesap):
+
+1. **Service Usage Viewer** (`roles/serviceusage.serviceUsageViewer`) — API’nin açık/kapalı durumunu ve servis kotasını okumak için. Gerekli izinler: `serviceusage.services.get`, `serviceusage.services.list`, `serviceusage.quotas.get`.
+2. **Billing Viewer** (`roles/billing.viewer`) — faturalandırmanın açık olup olmadığını salt-okunur görmek için.
+3. **Cloud Translation User** (`roles/cloudtranslate.user`) — `translate.googleapis.com` çağrıları için.
+4. API kapalıysa: yetkili bir yönetici **Cloud Translation API**’yi konsolda veya Service Usage Admin (`roles/serviceusage.serviceUsageAdmin`) ile açmalı. Bu işlem ayrıca onay gerektirir; ben açmayacağım.
+5. Faturalandırma kapalıysa ve ücretsiz kota yoksa: proje için faturalandırma **kullanıcı onayıyla** açılmalı. Mevcut aylık ücretsiz kota yeterliyse fatura beklenmez; önce teyit gerekir.
+
+Yeni servis hesabı/anahtar oluşturmak gerekmez; kısa ömürlü OAuth access token yeterlidir.
 
 Pilot komutu (token komut satırına yazılmaz):
 

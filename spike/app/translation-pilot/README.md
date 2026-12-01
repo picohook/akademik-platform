@@ -14,7 +14,7 @@ m2m100 pilotunda cümle atlamaları ve ciddi terim hataları görüldü; **produ
 - `RAW-COMPARISON-2026-12-01.md`: ham Cloudflare yanıtı ile adaptör çıktısının eşitliği; eksik cümlelerin adaptör kaynaklı olmadığı.
 - `google-adapter.mjs`, `long-examples.json`, `run-google-pilot.mjs`.
 - `evaluation-words.csv`, `evaluation-terms.csv`, `evaluation-passages.csv`.
-- `blind-comparison.template.csv`: kaynak/sağlayıcı adı gizli A/B tablo iskeleti.
+- `blind-comparison.template.csv`: kaynak metin + yön görünür, sağlayıcı adı gizli, örnek bazında rastgele A/B tablo iskeleti.
 
 ## Dosyalar
 
@@ -97,3 +97,4 @@ node spike/app/translation-pilot/run-pilot.mjs --limit=40
 ## Karar sınırı
 
 Cloudflare pilotu kalite kapısını geçerse bile bu, nihai sağlayıcı seçimi değildir. Kalite yetersizse **Google Cloud Translation Advanced karşılaştırması önerilir**; otomatik sağlayıcı değişimi yapılmaz. Ücretli plan/kota artırımı ve production entegrasyonu bu çalışmanın dışındadır.
+

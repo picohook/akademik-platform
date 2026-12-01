@@ -1,10 +1,10 @@
-// Build a provider-blind A/B comparison CSV. Source text and provider names are
-// not present in the CSV. The separate key file is for the study coordinator
-// only and is written to the untracked pilot-output directory.
+// Build a provider-blind A/B comparison CSV. Source text and direction are
+// visible; provider names are not. A/B order is randomized per sample. The
+// separate key file is for the study coordinator only and is untracked.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createHash } from 'node:crypto';
+import { randomInt } from 'node:crypto';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const core = JSON.parse(await readFile(path.join(here, 'examples.json'), 'utf8')).examples;
@@ -21,8 +21,8 @@ const blindTablePath = path.join(here, template ? 'blind-comparison.template.csv
 
 if (template) {
   await writeFile(blindTablePath, [
-    ['sample_id', 'direction', 'kind', 'translation_A', 'translation_B'].join(','),
-    ...all.map((example) => [example.id, example.direction, example.kind, '', ''].join(',')),
+    ['sample_id', 'source', 'direction', 'kind', 'translation_A', 'translation_B'].join(','),
+    ...all.map((example) => [example.id, example.text, example.direction, example.kind, '', ''].map(quote).join(',')),
   ].join('\n') + '\n', 'utf8');
   console.log(JSON.stringify({ template: true, rows: all.length, file: path.relative(process.cwd(), blindTablePath) }));
   process.exit(0);
@@ -45,11 +45,11 @@ for (const example of all) {
   const a = cf.get(example.id);
   const b = gg.get(example.id);
   if (!a?.ok || !b?.ok) throw new Error(`missing successful pair for ${example.id}`);
-  // Deterministic but provider-blind: no provider labels in the CSV.
-  const swap = createHash('sha256').update(example.id).digest()[0] % 2 === 1;
+  // Independent randomized A/B order per sample; provider labels stay out of CSV.
+  const swap = randomInt(0, 2) === 1;
   const translationA = swap ? b.translation : a.translation;
   const translationB = swap ? a.translation : b.translation;
-  rows.push([example.id, example.direction, example.kind, translationA, translationB]);
+  rows.push([example.id, example.text, example.direction, example.kind, translationA, translationB]);
   key.push({
     sample_id: example.id,
     source: example.text,
@@ -61,9 +61,10 @@ for (const example of all) {
 }
 await mkdir(path.join(here, 'pilot-output'), { recursive: true });
 await writeFile(blindTablePath, [
-  ['sample_id', 'direction', 'kind', 'translation_A', 'translation_B'].join(','),
+  ['sample_id', 'source', 'direction', 'kind', 'translation_A', 'translation_B'].join(','),
   ...rows.map((row) => row.map(quote).join(',')),
 ].join('\n') + '\n', 'utf8');
 const keyPath = path.join(here, 'pilot-output', 'blind-key.coordinator.json');
 await writeFile(keyPath, JSON.stringify({ notice: 'Coordinator-only. Not for evaluators.', key }, null, 2), 'utf8');
 console.log(JSON.stringify({ rows: rows.length, file: path.relative(process.cwd(), blindTablePath), coordinator_key: path.relative(process.cwd(), keyPath) }));
+

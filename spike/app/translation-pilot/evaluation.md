@@ -37,7 +37,7 @@ Eşikler örnek bazında değil; **tek kelime, terim ve pasaj kümeleri ile iki 
 
 ## Kör karşılaştırma tablosu
 
-`blind-comparison.template.csv` yalnız `sample_id, direction, kind, translation_A, translation_B` içerir. **Kaynak metin ve sağlayıcı adı yoktur.** Sağlayıcı eşlemesi ve kaynak metin, değerlendiriciye verilmeyen koordinatör anahtarında tutulur. Tablo, iki sağlayıcının çıktısı alındıktan sonra `build-blind-table.mjs` ile doldurulur; A/B sırası örnek kimliğine göre deterministik olarak karıştırılır.
+`blind-comparison.template.csv` `sample_id, source, direction, kind, translation_A, translation_B` içerir. **Kaynak metin ve çeviri yönü görünür; sağlayıcı adı görünmez.** A/B sırası her örnek için ayrı rastgeleleştirilir; sağlayıcı eşlemesi değerlendiriciye verilmeyen koordinatör anahtarında ayrı tutulur. Tablo, iki sağlayıcının çıktısı alındıktan sonra `build-blind-table.mjs` ile doldurulur.
 
 Değerlendirme dosyaları:
 
@@ -78,3 +78,4 @@ decision: pilot-only | compare-google | stop
 ```
 
 `threshold_result` yalnız insan puanları tamamlandıktan sonra doldurulur. Otomatik metrikler (gecikme, hata, karakter) kalite puanı değildir.
+

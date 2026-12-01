@@ -11,9 +11,16 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const core = JSON.parse(await readFile(path.join(here, 'examples.json'), 'utf8')).examples;
 const long = JSON.parse(await readFile(path.join(here, 'long-examples.json'), 'utf8')).examples;
 const all = [...core, ...long];
+const PILOT_MAX_CALLS = 48;
+const PILOT_MAX_TOTAL_CHARS = 11_000;
 const args = new Set(process.argv.slice(2));
 const limitArg = process.argv.find((arg) => arg.startsWith('--limit='));
-const limit = limitArg ? Math.max(1, Math.min(all.length, Number(limitArg.split('=')[1]) || all.length)) : all.length;
+const limit = limitArg ? Math.max(1, Math.min(PILOT_MAX_CALLS, all.length, Number(limitArg.split('=')[1]) || all.length)) : all.length;
+const selectedChars = all.slice(0, limit).reduce((sum, example) => sum + example.text.length, 0);
+if (selectedChars > PILOT_MAX_TOTAL_CHARS) {
+  console.error(JSON.stringify({ error: 'pilot_character_cap_exceeded', max: PILOT_MAX_TOTAL_CHARS, selectedChars }));
+  process.exit(2);
+}
 const dryRun = args.has('--dry-run');
 const config = googleTranslationEnvConfig(process.env);
 
@@ -85,3 +92,4 @@ console.log(JSON.stringify({
   totalInputChars: output.totalInputChars, totalOutputChars: output.totalOutputChars,
   resultsFile: path.relative(process.cwd(), file), human_evaluation: output.human_evaluation,
 }));
+
