@@ -1225,7 +1225,7 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
         el('p', { class: 'adm-hint', text: today ? `${today.day} · ${today.total ?? 0} ${t('istek')} · ${today.users ?? 0} ${t('kullanıcı')}` : t('Bugün kullanım yok.') }),
         top.length ? el('ul', { class: 'adm-list', id: 'adminTop' }, top.map((row) => el('li', null,
           el('strong', { text: String(row.used ?? 0) }), el('span', { text: usageLabel(row) }))))
-          : el('p', { class: 'adm-hint', text: t('Bugün kullanım yok.') })) : null,
+          : null) : null,
       el('section', { class: 'adm-card', id: 'adminAudit' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Son değişiklikler') })),
         auditTable));
@@ -1370,6 +1370,7 @@ export function createAdminPanel({ toast, onSettingsChanged } = {}) {
     get route() { return state.route; },
   };
 }
+
 
 
 
