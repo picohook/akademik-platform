@@ -106,6 +106,9 @@ PLAYWRIGHT_MODULE=... CHROME_PATH=... node test/admin-upload.browser.mjs
 # Addresses, reader redirect, session expiry, unsaved form, activity limits
 PLAYWRIGHT_MODULE=... CHROME_PATH=... node test/admin-navigation.browser.mjs
 
+# Browser back/forward with an unsaved form: dismiss keeps the values, accept navigates
+PLAYWRIGHT_MODULE=... CHROME_PATH=... node test/admin-form-history.browser.mjs
+
 # Router table
 node --test test/router.test.mjs
 ```
@@ -121,9 +124,10 @@ activity through an id" fail.
   the panel in this change.
 - The activity feed shows the last 100 tenant rows (the work tab the last 50) and says so on the
   page. There is no pagination or date filter yet.
-- Unsaved form edits ask before an internal navigation or a reload/close (eforeunload). The
-  browser's back/forward buttons are not intercepted; that needs a history sentinel and is left
-  for a follow-up.
+- Unsaved form edits ask before an internal link, a reload/close (`beforeunload`) or the
+  browser's back/forward buttons. Dismissing the question restores the same entry and keeps the
+  form's values; accepting it performs the navigation. A successful save clears the state, so
+  the next navigation does not ask.
 - A session that expires while a page is open is shown as **Oturum sona erdi** with a sign-in
   link; direct addresses after expiry fall back to the login screen.
 

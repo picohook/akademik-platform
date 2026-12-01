@@ -201,6 +201,19 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       event.stopImmediatePropagation();
     }
   }, true);
+  // The browser's own back/forward buttons cannot be cancelled, but their popstate can be
+  // stopped before the router renders the other page. Put the form's entry back, then ask;
+  // "stay" leaves the DOM untouched (same form, same values), "leave" navigates for real.
+  window.addEventListener('popstate', (event) => {
+    if (!state.formDirty || !state.route || !state.routeUrl) return;
+    const target = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (target === state.routeUrl) return;
+    event.stopImmediatePropagation();
+    window.history.pushState(window.history.state, '', state.routeUrl);
+    if (!window.confirm(t('Kaydedilmemiş değişiklikler var. Bu sayfadan ayrılınsın mı?'))) return;
+    state.formDirty = false;
+    navigate(target);
+  });
   window.addEventListener('beforeunload', (event) => {
     if (!state.formDirty) return;
     event.preventDefault();
@@ -1543,6 +1556,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
 
   function show(route) {
     state.route = route;
+    state.routeUrl = `${window.location.pathname}${window.location.search}`;
     const key = `${route.name}:${route.params.id || ''}`;
     if (state.lastKey !== key) {
       state.lastKey = key;
@@ -1565,6 +1579,8 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     document.body.classList.remove('admin-mode');
     root.hidden = true;
     state.route = null;
+    state.routeUrl = '';
+    state.formDirty = false;
   }
 
   refreshButton?.addEventListener('click', () => {
@@ -1587,18 +1603,3 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     get route() { return state.route; },
   };
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
