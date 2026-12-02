@@ -25,6 +25,13 @@ failure/timeout/latency and per-user breakdown. Live acceptance passed for PDF/E
 folder refresh (1 new/1 changed/1 missing; docs 3→3, notes 3→3), collection archive/delete,
 activity 25+19 rows, and translation summary. No real provider call was made.
 
+Post-release cleanup deleted 38 production audit rows: 30 synthetic
+`collection.acceptance.live` rows plus 8 real audit events from two temporary test
+collections (create/archive/unarchive/delete each). No existing user/collection/work or other
+production admin audit row was in scope. The 8 temporary-operation audit traces are gone;
+this is recorded as a correction in the release note. **Audit rows are not temporary resources
+and must not be included in future cleanup.**
+
 Primary rollback: stopped `libedge-oracle-v136-web-before-v166` + image
 `libedge-oracle-v165:e674658-arm64` (`sha256:17b9cd32…`). v165 was health/config-checked on
 an isolated port. Migrations 033/034 are not dropped on rollback; v165 may show archived

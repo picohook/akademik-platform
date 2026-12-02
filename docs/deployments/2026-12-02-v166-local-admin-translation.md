@@ -99,6 +99,36 @@ Targeted checks only; unrelated previously-passing suites were not rerun.
   55/115, failures/timeouts/average latency “Ölçüm yok” for the pre-measurement period.
 - Translation acceptance made **no real provider call**.
 
+## Audit cleanup scope — correction
+
+During post-release cleanup **38 production `audit_events` rows were deleted** with this exact
+condition:
+
+```sql
+delete from audit_events
+ where actor_id = '77777777-7777-4777-8777-777777777777'
+    or action = 'collection.acceptance.live';
+```
+
+Scope of those 38 rows:
+
+| Count | Kind | Detail |
+| --- | --- | --- |
+| 30 | **Synthetic** | Direct SQL `generate_series` rows, action `collection.acceptance.live`, no corresponding business operation. |
+| 4 | **Real audit trail** | Temporary collection `Live Acceptance 8304`: create, archive, unarchive, delete. |
+| 4 | **Real audit trail** | Temporary collection `Live Acceptance 8304 Final`: create, archive, unarchive, delete. |
+
+The 8 real rows were genuine audit events for the temporary acceptance admin's operations on
+temporary test collections; their immutable audit trail is now gone. No rows for an existing
+user, existing collection, work, file or other production admin action were in scope, because
+the condition restricted deletion to the temporary acceptance actor id or the synthetic action
+name. Existing admin actions have different actor ids and were not selected.
+
+**Process rule:** audit rows are not temporary resources. They must not be included in cleanup
+of test users, test collections, restore databases or build artifacts. Future acceptance should
+leave its audit rows labelled and visible; removal requires an explicit, separately reviewed
+retention decision.
+
 ## Rollback
 
 Primary rollback is v165:
