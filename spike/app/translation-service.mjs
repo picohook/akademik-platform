@@ -107,6 +107,27 @@ const RELEASE_SQL = `
    where day = (now() at time zone 'utc')::date
      and scope = $1 and subject = $2 and used > 0`;
 
+// Content-free aggregate: counts and cumulative latency only. This deliberately has no
+// text, translation, token, file name or path. A metrics write failure must not turn a
+// successful translation into an error, so callers swallow it.
+export async function recordTranslationMetrics(withDb, userId, {
+  failed = false, timeout = false, latencyMs = 0,
+} = {}) {
+  if (!withDb) return;
+  await withDb(async (client) => {
+    await client.query(
+      `update translation_usage_daily
+          set failures = failures + $2,
+              timeouts = timeouts + $3,
+              latency_ms = latency_ms + $4,
+              samples = samples + 1
+        where day = (now() at time zone 'utc')::date
+          and ((scope = 'global' and subject = '-') or (scope = 'user' and subject = $1))`,
+      [String(userId || ''), failed ? 1 : 0, timeout ? 1 : 0, Math.max(0, Math.round(Number(latencyMs) || 0))],
+    );
+  });
+}
+
 // A provider error, timeout or client cancellation is not a completed
 // translation. Release the pair reserved before the call. Failure to release
 // is logged only as a count-free quota error and never exposes the text.
@@ -185,6 +206,8 @@ export function createTranslationService({
     let chars = 0;
     let held = false;
     let reserved = false;
+    let providerCalled = false;
+    let providerStarted = 0;
     try {
       const { cfg: live, active } = await current();
       if (!active) { outcome = 'translation_disabled'; return fail('translation_disabled'); }
@@ -199,6 +222,8 @@ export function createTranslationService({
       catch { outcome = 'translation_unavailable'; return fail('translation_unavailable'); }
       if (!budget.ok) { outcome = budget.code; return fail(budget.code); }
       reserved = true;
+      providerCalled = true;
+      providerStarted = now();
       try {
         const result = await translateImpl({
           text: parsed.text,
@@ -211,6 +236,11 @@ export function createTranslationService({
           signal,
           timeoutMs: live.timeoutMs,
         });
+        try {
+          await recordTranslationMetrics(withDb, userId, {
+            failed: false, timeout: false, latencyMs: now() - providerStarted,
+          });
+        } catch (metricsError) { log(JSON.stringify({ translation: 'metrics_failed', user: String(userId || ''), reason: metricsError?.code || metricsError?.message || 'unknown' })); }
         return { status: 200, body: { translation: result.text, sourceLang: parsed.sourceLang, targetLang: parsed.targetLang } };
       } catch (error) {
         outcome = error?.code || 'provider_error';
@@ -223,6 +253,11 @@ export function createTranslationService({
           outcome = 'quota_release_failed';
           log(JSON.stringify({ translation: 'quota_release_failed', user: String(userId || '') }));
         }
+        try {
+          await recordTranslationMetrics(withDb, userId, {
+            failed: outcome !== 'provider_timeout', timeout: outcome === 'provider_timeout', latencyMs: now() - providerStarted,
+          });
+        } catch (metricsError) { log(JSON.stringify({ translation: 'metrics_failed', user: String(userId || ''), reason: metricsError?.code || metricsError?.message || 'unknown' })); }
         if (error instanceof GemmaTranslationError || error?.name === 'GemmaTranslationError') {
           return fail(outcome === 'quota_release_failed' ? 'translation_unavailable' : error.code);
         }
@@ -230,11 +265,15 @@ export function createTranslationService({
       }
     } finally {
       if (held) limiter.release(userId);
+      const elapsed = now() - started;
       // Counts only: never the selected text or translation.
-      log(JSON.stringify({ translation: 'selection', user: String(userId || ''), chars, outcome, ms: now() - started, reserved }));
+      log(JSON.stringify({ translation: 'selection', user: String(userId || ''), chars, outcome, ms: elapsed, reserved }));
     }
   }
 
   return { enabled, isEnabled, current, handle, config: envConfig };
 }
+
+
+
 
