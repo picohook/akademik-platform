@@ -89,6 +89,7 @@ async function setup() {
   await admin.query(await readFile(path.join(repoDir, 'db/migrations/018-tenant-for-login.sql'), 'utf8'));
   await admin.query(await readFile(path.join(repoDir, 'db/migrations/021-libedge-identity-and-subscriptions.sql'), 'utf8'));
   await admin.query(await readFile(path.join(repoDir, 'db/migrations/022-global-catalogue-boundary.sql'), 'utf8'));
+  await admin.query(await readFile(path.join(repoDir, 'db/migrations/033-collection-lifecycle-activity.sql'), 'utf8'));
   await admin.query(`alter role akademik_app password '${appPassword}'`);
   const salt = randomBytes(16).toString('hex'); const hash = `scrypt$${salt}$${scryptSync(userPassword, salt, 64).toString('hex')}`;
   await admin.query(`insert into tenants(id,name,slug,status) values ($1,'Institution A','a','active'),($2,'Institution B','b','active')`, [A, B]);
@@ -188,6 +189,36 @@ async function main() {
   same((await request(base, `/api/admin/collections/${cid}`, adminB, { method: 'PATCH', body: { title: 'Hijack' } })).status, 404, 'B cannot rename A collection');
   const audit = (await admin.query("select count(*)::int as n from audit_events where action like 'collection.%' and tenant_id=$1", [A])).rows[0].n;
   check(audit >= 4, 'collection audit rows written');
+
+  // Archive is reversible and does not delete works or grant rows.
+  same((await request(base, `/api/admin/collections/${cid}/archive`, adminA, { method: 'POST', body: { archived: true } })).status, 200, 'archive collection');
+  const archivedWorkspace = (await request(base, '/api/admin/workspace', adminA)).data.collections.find((row) => row.id === cid);
+  check(Boolean(archivedWorkspace?.archived_at), 'workspace shows archived collection');
+  same((await request(base, `/api/admin/collections/${cid}/archive`, adminA, { method: 'POST', body: { archived: false } })).status, 200, 'unarchive collection');
+  same((await admin.query('select count(*)::int as n from works where id=$1', [works.privateA])).rows[0].n, 1, 'archive does not delete work');
+
+  // Permanent delete: empty/unreferenced only; server rechecks in a transaction.
+  const cidEmpty = (await request(base, '/api/admin/collections', adminA, { method: 'POST', body: { title: 'Empty Delete A' } })).data.id;
+  same((await request(base, `/api/admin/collections/${cidEmpty}`, adminA, { method: 'DELETE' })).status, 200, 'delete empty unreferenced collection');
+  same((await request(base, `/api/admin/collections/${cidEmpty}`, adminA, { method: 'DELETE' })).status, 404, 'deleted collection is gone');
+  const cidNonEmpty = (await request(base, '/api/admin/collections', adminA, { method: 'POST', body: { title: 'Non Empty A' } })).data.id;
+  await request(base, `/api/admin/collections/${cidNonEmpty}/items`, adminA, { method: 'POST', body: { workId: works.privateA } });
+  same((await request(base, `/api/admin/collections/${cidNonEmpty}`, adminA, { method: 'DELETE' })).status, 409, 'non-empty collection cannot be deleted');
+  same((await admin.query('select count(*)::int as n from works where id=$1', [works.privateA])).rows[0].n, 1, 'delete refusal does not delete work');
+  const cidGranted = (await request(base, '/api/admin/collections', adminA, { method: 'POST', body: { title: 'Granted A' } })).data.id;
+  await admin.query("insert into grants (tenant_id,subject_type,subject_id,scope_type,scope_id,source,status) values ($1,'tenant',$1,'collection',$2,'manual','active')", [A, cidGranted]);
+  same((await request(base, `/api/admin/collections/${cidGranted}`, adminA, { method: 'DELETE' })).status, 409, 'grant-referenced collection cannot be deleted');
+
+  // Activity filters and keyset pagination: no overlap between the two pages.
+  const firstPage = (await request(base, '/api/admin/activity?limit=1&action=collection.', adminA)).data;
+  check(firstPage.events.length === 1 && Boolean(firstPage.nextCursor), 'activity first page has cursor');
+  const secondPage = (await request(base, `/api/admin/activity?limit=1&action=collection.&cursor=${encodeURIComponent(firstPage.nextCursor)}`, adminA)).data;
+  check(secondPage.events.length === 1, 'activity second page');
+  check(String(firstPage.events[0].id) !== String(secondPage.events[0].id), 'keyset pages do not repeat rows');
+  const filtered = (await request(base, '/api/admin/activity?limit=5&action=collection.archive', adminA)).data.events;
+  check(filtered.every((row) => row.action.startsWith('collection.archive')), 'activity action filter');
+  same((await request(base, `/api/admin/activity?from=not-a-date`, adminA)).status, 400, 'invalid date filter rejected');
+  same((await request(base, `/api/admin/activity?actorId=not-a-uuid`, adminA)).status, 400, 'invalid actor filter rejected');
 
   // --- groups, tenant name and the activity feed (the panel's data sources) ---
   const group = await request(base, '/api/groups', adminA, { method: 'POST', body: { name: 'Browser Group' } });
