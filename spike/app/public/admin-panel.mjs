@@ -962,7 +962,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Koleksiyon listesi') }),
           el('span', { class: 'adm-hint', text: `${collections.length}` })),
-        el('p', { class: 'adm-hint', text: t('Arşivleme geri alınabilir: koleksiyon aktif listelerden ve yeni atamalardan çıkar; eserler, dosyalar ve grant kayıtları korunur. Kalıcı silme yalnız boş ve grant referansı olmayan koleksiyonda, sunucu transaction kontrolüyle yapılır.') }),
+        el('p', { class: 'adm-hint', text: t('Arşivleme mevcut kullanıcı erişimini kaldırmaz; koleksiyon aktif listelerden ve yeni grant atamalarından çıkar. Eserler, dosyalar ve grant kayıtları korunur. Kalıcı silme yalnız boş ve grant referansı olmayan koleksiyonda, sunucu transaction kontrolüyle yapılır.') }),
         collections.length ? el('div', { class: 'adm-table-wrap' },
           el('table', { class: 'adm-table' },
             el('thead', null, el('tr', null,
@@ -1225,6 +1225,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     const users = state.data?.users || [];
     const groups = state.data?.groups || [];
     const collections = state.data?.collections || [];
+    const activeCollections = collections.filter((collection) => !collection.archived_at);
     const works = state.data?.works || [];
     const subjectType = state.draft.grantSubject || 'group';
     const scopeType = state.draft.grantScope || 'collection';
@@ -1235,7 +1236,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
         ? el('select', { name: 'subject' }, groups.map((group) => el('option', { value: group.id, text: group.name })))
         : el('input', { type: 'hidden', name: 'subject', value: '' });
     const scopeField = scopeType === 'collection'
-      ? el('select', { name: 'scope' }, collections.map((collection) => el('option', { value: collection.id, text: collection.title })))
+      ? el('select', { name: 'scope' }, activeCollections.map((collection) => el('option', { value: collection.id, text: collection.title })))
       : scopeType === 'title'
         ? el('select', { name: 'scope' }, works.map((work) => el('option', { value: work.id, text: work.title })))
         : ['publisher', 'subject'].includes(scopeType)
@@ -1496,7 +1497,18 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     function translationUsageSummary(settings) {
       const summary = settings.usageSummary || {};
       const history = (settings.usage || []).filter((row) => row.scope === 'global').slice(0, 7);
+      const todayUsers = (settings.usage || [])
+        .filter((row) => row.scope === 'user' && row.day === summary.day)
+        .sort((a, b) => Number(b.used || 0) - Number(a.used || 0))
+        .slice(0, 10);
+      const measured = summary.measured === true;
       const metric = (label, value) => el('li', null, el('span', { text: label }), el('strong', { text: value }));
+      const userTable = el('div', { class: 'adm-table-wrap' }, el('table', { class: 'adm-table' },
+        el('thead', null, el('tr', null, el('th', { text: t('Kullanıcı') }), el('th', { text: t('Başarılı') }), el('th', { text: t('Deneme') })))),
+        el('tbody', null, todayUsers.map((row) => el('tr', null,
+          el('td', { text: userById(row.subject)?.display_name || userById(row.subject)?.email || String(row.subject || '').slice(0, 8) }),
+          el('td', { text: String(row.used ?? 0) }),
+          el('td', { text: String(row.attempts ?? 0) })))));
       const historyTable = el('div', { class: 'adm-table-wrap' },
         el('table', { class: 'adm-table' },
           el('thead', null, el('tr', null,
@@ -1505,13 +1517,16 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
             const average = Number(row.samples || 0) > 0
               ? `${Math.round(Number(row.latency_ms || 0) / Number(row.samples))} ms`
               : t('Ölçüm yok');
+            const measuredRow = Number(row.samples || 0) > 0;
             return el('tr', null,
               el('td', { text: row.day }),
               el('td', { text: String(row.used ?? 0) }),
               el('td', { text: String(row.attempts ?? 0) }),
-              el('td', { text: String(row.failures ?? 0) }),
+              el('td', { text: measuredRow ? String(row.failures ?? 0) : t('Ölçüm yok') }),
               el('td', { text: average }));
           }))));
+      const failures = measured ? String(summary.failures ?? 0) : t('Ölçüm yok');
+      const timeouts = measured ? String(summary.timeouts ?? 0) : t('Ölçüm yok');
       return el('div', { class: 'adm-translation-usage', id: 'adminTranslationUsage' },
         el('h3', { text: t('Bugünkü çeviri kullanımı') }),
         el('ul', { class: 'adm-list' },
@@ -1519,11 +1534,13 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
           metric(t('Deneme'), String(summary.attempts ?? 0)),
           metric(t('Kalan genel kota'), String(summary.remaining?.global ?? 0)),
           metric(t('Kalan genel deneme'), String(summary.remaining?.globalAttempts ?? 0)),
-          metric(t('Kullanıcı kotası'), `${summary.remaining?.perUserDay ?? '—'} / ${summary.remaining?.perUserAttemptsDay ?? '—'}`),
-          metric(t('Hata'), String(summary.failures ?? 0)),
-          metric(t('Zaman aşımı'), String(summary.timeouts ?? 0)),
+          metric(t('Kullanıcı başına kota (her kullanıcı)'), `${summary.remaining?.perUserDay ?? '—'} / ${summary.remaining?.perUserAttemptsDay ?? '—'}`),
+          metric(t('Hata'), failures),
+          metric(t('Zaman aşımı'), timeouts),
           metric(t('Ortalama gecikme'), summary.averageLatencyMs == null ? t('Ölçüm yok') : `${summary.averageLatencyMs} ms`)),
-        el('p', { class: 'adm-hint', text: t('Yalnız sayaçlar ve gecikme toplamı tutulur; seçili metin, çeviri, dosya adı veya yol kaydedilmez. Geçmiş günler uydurulmaz.') }),
+        el('p', { class: 'adm-hint', text: t('Yalnız sayaçlar ve gecikme toplamı tutulur; seçili metin, çeviri, dosya adı veya yol kaydedilmez. Ölçüm başlamadan önceki günler “Ölçüm yok” görünür; geçmiş günler uydurulmaz.') }),
+        el('h4', { text: t('Bugün kullanıcı bazında kullanım') }),
+        todayUsers.length ? userTable : el('p', { class: 'adm-hint', text: t('Bugün kullanıcı bazında kullanım yok.') }),
         history.length ? historyTable : el('p', { class: 'adm-hint', text: t('Geçmiş ölçüm yok.') }));
     }
 
@@ -1836,4 +1853,5 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     get route() { return state.route; },
   };
 }
+
 

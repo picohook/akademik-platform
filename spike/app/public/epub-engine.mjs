@@ -197,6 +197,7 @@ export class EpubEngine {
     this.currentCfi = '';
     this.currentHref = '';
     this.annotations = new Map();
+    this.targetCfi = null;
     this.searchHighlights = [];
     this.locationsReady = false;
     this.disposed = false;
@@ -607,6 +608,27 @@ export class EpubEngine {
     if (!cfiRange || !this.rendition) return;
     this.rendition.annotations.remove(cfiRange, 'highlight');
     this.annotations.delete(id);
+  }
+
+  // A separate underline annotation makes the note target unmistakable without replacing the
+  // reader's own colour highlight. It is cleared whenever the target changes or the book closes.
+  setTargetAnnotation(cfiRange) {
+    this.clearTargetAnnotation();
+    if (!cfiRange || !this.rendition) return;
+    try {
+      this.rendition.annotations.add(
+        'underline', cfiRange, {}, undefined, 'app-epub-target',
+        { stroke: '#b45309', 'stroke-width': '3px', 'stroke-opacity': '1' },
+      );
+      this.targetCfi = cfiRange;
+    } catch { /* an invalid/expired CFI must not break navigation */ }
+  }
+
+  clearTargetAnnotation() {
+    if (this.targetCfi && this.rendition) {
+      try { this.rendition.annotations.remove(this.targetCfi, 'underline'); } catch { /* noop */ }
+    }
+    this.targetCfi = null;
   }
 
   setTheme(theme) {

@@ -89,7 +89,11 @@ async function setup() {
   await admin.query(await readFile(path.join(repoDir, 'db/migrations/018-tenant-for-login.sql'), 'utf8'));
   await admin.query(await readFile(path.join(repoDir, 'db/migrations/021-libedge-identity-and-subscriptions.sql'), 'utf8'));
   await admin.query(await readFile(path.join(repoDir, 'db/migrations/022-global-catalogue-boundary.sql'), 'utf8'));
+  await admin.query(await readFile(path.join(repoDir, 'db/migrations/032-translation-usage.sql'), 'utf8'));
   await admin.query(await readFile(path.join(repoDir, 'db/migrations/033-collection-lifecycle-activity.sql'), 'utf8'));
+  await admin.query(await readFile(path.join(repoDir, 'db/migrations/034-translation-metrics.sql'), 'utf8'));
+  const combinedColumns = (await admin.query("select column_name from information_schema.columns where table_name='translation_usage_daily' order by ordinal_position")).rows.map((row) => row.column_name);
+  check(['failures', 'timeouts', 'latency_ms', 'samples'].every((name) => combinedColumns.includes(name)), '033 then 034 migration columns combined');
   await admin.query(`alter role akademik_app password '${appPassword}'`);
   const salt = randomBytes(16).toString('hex'); const hash = `scrypt$${salt}$${scryptSync(userPassword, salt, 64).toString('hex')}`;
   await admin.query(`insert into tenants(id,name,slug,status) values ($1,'Institution A','a','active'),($2,'Institution B','b','active')`, [A, B]);
@@ -196,6 +200,12 @@ async function main() {
   check(Boolean(archivedWorkspace?.archived_at), 'workspace shows archived collection');
   same((await request(base, `/api/admin/collections/${cid}/archive`, adminA, { method: 'POST', body: { archived: false } })).status, 200, 'unarchive collection');
   same((await admin.query('select count(*)::int as n from works where id=$1', [works.privateA])).rows[0].n, 1, 'archive does not delete work');
+  const cidArchivedGrant = (await request(base, '/api/admin/collections', adminA, { method: 'POST', body: { title: 'Archived Grant Target' } })).data.id;
+  await request(base, `/api/admin/collections/${cidArchivedGrant}/archive`, adminA, { method: 'POST', body: { archived: true } });
+  const archivedGrant = await request(base, '/api/grants', adminA, {
+    method: 'POST', body: { subjectType: 'tenant', scopeType: 'collection', scopeId: cidArchivedGrant },
+  });
+  same(archivedGrant.status, 409, 'archived collection cannot receive a new grant');
 
   // Permanent delete: empty/unreferenced only; server rechecks in a transaction.
   const cidEmpty = (await request(base, '/api/admin/collections', adminA, { method: 'POST', body: { title: 'Empty Delete A' } })).data.id;

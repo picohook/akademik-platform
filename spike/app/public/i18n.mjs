@@ -125,6 +125,10 @@ const DICT = {
   'Ölçüm yok': 'No measurement',
   'Gün': 'Day',
   'Yalnız sayaçlar ve gecikme toplamı tutulur; seçili metin, çeviri, dosya adı veya yol kaydedilmez. Geçmiş günler uydurulmaz.': 'Only counters and a latency sum are kept; selected text, translation, file name or path is not stored. Past days are not invented.',
+  'Yalnız sayaçlar ve gecikme toplamı tutulur; seçili metin, çeviri, dosya adı veya yol kaydedilmez. Ölçüm başlamadan önceki günler “Ölçüm yok” görünür; geçmiş günler uydurulmaz.': 'Only counters and a latency sum are kept; selected text, translation, file name or path is not stored. Days before measurement show “No measurement”; past days are not invented.',
+  'Kullanıcı başına kota (her kullanıcı)': 'Per-user quota (each user)',
+  'Bugün kullanıcı bazında kullanım': 'Usage by user today',
+  'Bugün kullanıcı bazında kullanım yok.': 'No per-user usage today.',
   'Geçmiş ölçüm yok.': 'No historical measurement.',
   'Seçili metin': 'Selected text',
   'Kaynak dil': 'Source language',
@@ -576,7 +580,7 @@ const DICT = {
   'Koleksiyona bağlı grant var; kalıcı silme yapılamaz.': 'A grant references this collection; permanent deletion is not possible.',
   'Koleksiyon silinemedi.': 'Collection could not be deleted.',
   'Boş ve grant referansı olmayan bu koleksiyon kalıcı olarak silinsin mi? Eserler ve dosyalar silinmez.': 'Permanently delete this empty, unreferenced collection? Works and files are not deleted.',
-  'Arşivleme geri alınabilir: koleksiyon aktif listelerden ve yeni atamalardan çıkar; eserler, dosyalar ve grant kayıtları korunur. Kalıcı silme yalnız boş ve grant referansı olmayan koleksiyonda, sunucu transaction kontrolüyle yapılır.': 'Archiving is reversible: the collection leaves active lists and new assignment; works, files and grant rows are kept. Permanent deletion is allowed only for an empty collection with no grant reference, re-checked in a server transaction.',
+  'Arşivleme mevcut kullanıcı erişimini kaldırmaz; koleksiyon aktif listelerden ve yeni grant atamalarından çıkar. Eserler, dosyalar ve grant kayıtları korunur. Kalıcı silme yalnız boş ve grant referansı olmayan koleksiyonda, sunucu transaction kontrolüyle yapılır.': 'Archiving does not remove existing user access; the collection leaves active lists and new grant assignment. Works, files and grant rows are kept. Permanent deletion is allowed only for an empty collection with no grant reference, re-checked in a server transaction.',
   'Koleksiyon adı': 'Collection name',
   'Adı kaydet': 'Save name',
   'Koleksiyon seç': 'Choose collection',
@@ -1177,6 +1181,7 @@ export function translateDom(root = document.body) {
     }
   }
 }
+
 
 
 

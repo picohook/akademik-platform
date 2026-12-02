@@ -1536,6 +1536,17 @@ async function createGrant(body, auth) {
   const scopeKey = ['publisher', 'subject'].includes(scopeType) ? String(body.scopeKey || '').trim() : null;
   if (['title', 'collection'].includes(scopeType) && !scopeId) throw new Error('scope id required');
   if (['publisher', 'subject'].includes(scopeType) && !scopeKey) throw new Error('scope key required');
+  if (scopeType === 'collection') {
+    const collection = !pool
+      ? demoCollections.find((row) => String(row.id) === String(scopeId))
+      : (await withTenant(async (client) => (await client.query(
+        'select id, archived_at from collections where id = $1 and tenant_id = $2', [scopeId, requestTenant()],
+      )).rows[0]));
+    if (!collection) throw Object.assign(new Error('collection not found'), { statusCode: 404 });
+    if (collection.archived_at) {
+      throw Object.assign(new Error('archived collection cannot receive a new grant'), { statusCode: 409, code: 'collection_archived' });
+    }
+  }
   const seatLimit = Number(body.seatLimit);
   const grant = {
     id: randomUUID(),
@@ -4034,7 +4045,7 @@ async function handleRequest(req, res) {
       try {
         json(res, 201, await createGrant(await readJson(req), auth));
       } catch (error) {
-        json(res, 400, { error: error.message });
+        json(res, error.statusCode || 400, { error: error.message });
       }
       return;
     }
@@ -4382,8 +4393,9 @@ async function handleRequest(req, res) {
           day: today,
           successful: used,
           attempts,
-          failures: Number(globalToday.failures || 0),
-          timeouts: Number(globalToday.timeouts || 0),
+          measured: samples > 0,
+          failures: samples > 0 ? Number(globalToday.failures || 0) : null,
+          timeouts: samples > 0 ? Number(globalToday.timeouts || 0) : null,
           samples,
           averageLatencyMs: samples > 0 ? Math.round(latency / samples) : null,
           remaining: {

@@ -3675,7 +3675,9 @@ async function goToAnnotation(annotation) {
   }
   if (annotation.anchor?.type === 'epub' && annotation.anchor?.cfi) {
     await state.epubEngine?.goToCfi(annotation.anchor.cfi);
+    state.epubEngine?.setTargetAnnotation(annotation.anchor.cfi);
   } else {
+    state.epubEngine?.clearTargetAnnotation?.();
     await goToPage(Number(annotation.anchor?.page) || 1);
   }
   if (!state.epubMode) renderHighlights();
