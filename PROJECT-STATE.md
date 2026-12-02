@@ -1,7 +1,37 @@
-# Project state — 2026-10-28
+# Project state — 2026-12-02
 
 Bu dosya yeni bir oturumda bağlam taşımak için kısa hafızadır. Uzun konuşma geçmişini tekrar okumayın.
-## Full-page admin and Belgelerim — 2026-12-02 (live v165; linked translation languages; Beta)
+
+## Local notes/folders, collection lifecycle and translation usage — 2026-12-02 (live v166; Beta)
+
+**v166 is live.** Main merge `8304e92883d06bc3f946775ddd48b8f631da13f0` (PR #120);
+merge tree `051095a849cfa890001ea186ac804bf9d4602491`, identical to tested candidate
+`7f72cf9`. Image `libedge-oracle-v166:8304e92-arm64`, ID
+`sha256:a16c2e5f8e5e47e8468639e677311f7a22c0537e459ca81dd3caecb4acabef42`.
+Live `/api/config`: version 166, buildSha 8304e92; translation Beta and local documents
+enabled. Quotas unchanged: 3/min, 20/user/day, 60/global/day; attempts 40/120.
+Migration **033** (`collections.archived_at`, audit indexes) and **034**
+(`translation_usage_daily.failures/timeouts/latency_ms/samples`) were applied after a
+verified backup; backup `/home/ubuntu/backups/akademik-pre-v166-8304e92.dump` (214K,
+sha256 `f0fb3048…`) restored to `akademik_restore_8304e92` with 6 users/14 works/8
+annotations/398 audit rows before migration.
+
+Delivered: Notlarım reopens catalogue/local PDF/EPUB notes at the saved anchor (EPUB CFI
+applied after render, visible target passage + CFI badge); explicit folder refresh reports
+new/changed/missing and preserves unchanged document ids/notes; collections archive/unarchive
+plus empty/no-grant permanent delete; tenant-scoped activity date/user/action filters and
+`(created_at,id)` keyset pagination; content-free translation usage/attempts/quota,
+failure/timeout/latency and per-user breakdown. Live acceptance passed for PDF/EPUB notes,
+folder refresh (1 new/1 changed/1 missing; docs 3→3, notes 3→3), collection archive/delete,
+activity 25+19 rows, and translation summary. No real provider call was made.
+
+Primary rollback: stopped `libedge-oracle-v136-web-before-v166` + image
+`libedge-oracle-v165:e674658-arm64` (`sha256:17b9cd32…`). v165 was health/config-checked on
+an isolated port. Migrations 033/034 are not dropped on rollback; v165 may show archived
+collections as active again. Release record:
+`docs/deployments/2026-12-02-v166-local-admin-translation.md`.
+
+## Full-page admin and Belgelerim — v165 (historical; superseded by v166)
 
 The admin dialogs and the local-documents dialog became two full-page areas with real
 addresses (/admin/*, /documents, /favorites, /notes, /history); the server answers
@@ -37,6 +67,7 @@ on this machine on main as well. Negative controls: removing the activity role g
 403"; bypassing tenant_id fails "B cannot read A activity through an id". Merged as `49f3a4c` (tested candidate `e321f47`, identical tree) and deployed as **v160**; `localDocumentsEnabled:true`. Primary rollback is the stopped v159 container. See `docs/deployments/2026-12-01-v160-fullpage.md`. Authenticated live acceptance passed for admin pages, panel upload, form back/forward, catalogue PDF/EPUB TR→EN→TR, and isolated local folder notes/highlights after close/open and F5. One labelled test work (`TEST v160 kabul 1796144117787`) remains; no existing local documents or notes were touched. The live check found a pre-existing `/api/ocr/local:<uuid>` request on local PDFs (local UUID only); `fix/local-ocr-network` removes it and adds a no-content-API request test. The v160 image kept the old call; **v161** (`8f0bd2c`, image `libedge-oracle-v161:8f0bd2c-arm64`) was live and skips it. **v162** (`243bfa1`, image `libedge-oracle-v162:243bfa1-arm64`) added translation-off UI/backend and was live until v163. **v163** (`b83b960`, image `libedge-oracle-v163:b83b960-arm64`) added the SSO campus-NAT budgets: start 120/IP/15 min, failure 20/IP/15 min; successful callbacks do not consume start, and 20 failed callbacks temporarily block valid logins from the same IP. **v164** (`048fcc0`, image `libedge-oracle-v164:048fcc0-arm64`) added the language guard and Beta notice; translation was opened in Beta with separate `TRANSLATION_*` config and quotas 3/min, 20/user/day, 60/global/day, attempts 40/120. **v165** (`e674658`, image `libedge-oracle-v165:e674658-arm64`) is now live with linked source/target language selection; Beta remains open with unchanged quotas. `localDocumentsEnabled:true`; Explain/Summarise unchanged. Primary rollback is the stopped v164 container; v163/v162/v161/v160 remain deeper rollbacks. Migration 032 was applied; no new migration in v165. See `docs/deployments/2026-12-02-v165-linked-language.md`.
 
 ## Sürümler
+- **v166 canlı (2026-12-02):** merge `8304e92` (PR #120), tree `051095a` (= tested `7f72cf9`), image `libedge-oracle-v166:8304e92-arm64` (`sha256:a16c2e5f…`). Migrations 033–034; translation Beta/local documents on; quotas 3/20/60 and attempts 40/120 unchanged. Rollback `libedge-oracle-v136-web-before-v166` + v165 image. See `docs/deployments/2026-12-02-v166-local-admin-translation.md`.
 - **v136 canlı ve doğrulandı (2026-10-28 ~16:27 TRT):** Prod: **v136**, kaynak **96cc270** (`main`, PR #33), buildDate **2026-10-28**. İmaj `libedge-v136`, LABEL `96cc270`/`136`. Kanıt: `/api/config` → `136`/`96cc270`/`2026-10-28`; `/api/health` → `ok`/`db`; `curl /` → **`/app.js?v=96cc270`**; R2 **PASS**; container `libedge-v136 Up 15 seconds (healthy)`, db healthy. Build öncesi `sudo docker rmi libedge-v134`. **Migration yok** (001–020). Rollback: **`libedge-v135`** + **`.env.r2.bak-v135`**. `docs/deployments/2026-10-28-v136.md`.
 - **v136 ne yaptı:** EPUB bölümlerindeki **dış iframe'ler** (YouTube gömmeleri) artık **yeni sekme bağlantı kartı** — `target="_blank"` + `rel="noopener noreferrer"`, etiket yayıncı başlığı. Gizli (page-break) embed'lere dokunulmuyor; adressiz/göreli/http-dışı olanlar kaldırılıyor. `srcdoc` bölüm opaque origin + `frame-src 'self'` olduğu için gömme mümkün değildi; **CSP genişletilmedi**. `normalizeExternalEmbeds` idempotent, `contents.body` üzerinde observer. SW cache `v26`→`v27`. Test **143/143**; negatif kontrol kart üretimi kapatılınca 6/8 düşüyor. Tarayıcıda (Altan) doğrulandı.
 - **Altyapı — trafik yolu (2026-10-28, ölçülerek):** ön yüz **cloudflared** (`tunnel run --token-file /etc/cloudflared/token`, Zero Trust tüneli **`libedge-elibrary`** Healthy, 1 app) → **`127.0.0.1:3001`**. Host nginx `listen 80; proxy_pass http://localhost:3000` **hiç kullanılmıyordu** — `:3000`'de servis yok, dışarıdan `http://54.87.37.7/api/health` **502**, PM2 boş. `sudo systemctl disable --now nginx`; AWS güvenlik grubunda **80/443 gelen kaldırıldı** (SSH 22 kaldı). Doğrulandı: `https://elibrary.libedge.com/api/health` **ok**, doğrudan IP **kapalı**. `libedge-egress-staging`/`libedge-ra-egress` **ayrı makinelerde**. Eski "host nginx `:80`" anlatımı README/DEPLOY/HANDOFF'ta düzeltildi.
