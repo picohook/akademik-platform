@@ -3676,7 +3676,21 @@ async function goToAnnotation(annotation) {
   if (annotation.anchor?.type === 'epub' && annotation.anchor?.cfi) {
     await state.epubEngine?.goToCfi(annotation.anchor.cfi);
     state.epubEngine?.setTargetAnnotation(annotation.anchor.cfi);
+    const badge = $('epubTargetBadge') || (() => {
+      const el = document.createElement('div');
+      el.id = 'epubTargetBadge';
+      el.className = 'epub-target-badge';
+      el.setAttribute('role', 'status');
+      document.getElementById('reader').appendChild(el);
+      return el;
+    })();
+    badge.hidden = false;
+    badge.textContent = `${t('Not hedefi')} · ${annotation.anchor.cfi}`;
+    badge.title = annotation.anchor.cfi;
+    $('epubView').dataset.targetCfi = annotation.anchor.cfi;
   } else {
+    $('epubTargetBadge')?.setAttribute('hidden', '');
+    $('epubView')?.removeAttribute('data-target-cfi');
     state.epubEngine?.clearTargetAnnotation?.();
     await goToPage(Number(annotation.anchor?.page) || 1);
   }
@@ -4339,6 +4353,8 @@ async function openBook(book, options = {}) {
 async function closeReader() {
   resetTranslationPanel({ close: true });
   closeAiPanel();
+  $('epubTargetBadge')?.setAttribute('hidden', '');
+  $('epubView')?.removeAttribute('data-target-cfi');
   raReset();
   readerVariants.hidden = true;
   readerVariants.replaceChildren();
