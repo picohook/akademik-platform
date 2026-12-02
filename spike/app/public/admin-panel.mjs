@@ -1849,9 +1849,47 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
   return {
     show,
     hide,
-    refreshLanguage: () => { if (state.route) render(); },
+    refreshLanguage: () => {
+      if (!state.route) return;
+      // A language change is a repaint, not a navigation: keep every unsaved field and
+      // selection, and keep state.formDirty so the leave guard still applies.
+      const snapshot = state.formDirty ? captureFormValues() : null;
+      render();
+      if (snapshot) restoreFormValues(snapshot);
+    },
     get route() { return state.route; },
   };
+
+  function captureFormValues() {
+    return [...content.querySelectorAll('form')].map((form) => [...form.querySelectorAll('input, select, textarea')].map((field) => ({
+      name: field.name,
+      type: field.type,
+      value: field.type === 'file' ? '' : field.value,
+      checked: field.type === 'checkbox' || field.type === 'radio' ? field.checked : undefined,
+      selected: field.tagName === 'SELECT' ? [...field.options].map((option) => option.selected) : undefined,
+    })));
+  }
+
+  function restoreFormValues(snapshot) {
+    const forms = [...content.querySelectorAll('form')];
+    snapshot.forEach((fields, formIndex) => {
+      const form = forms[formIndex];
+      if (!form) return;
+      const current = [...form.querySelectorAll('input, select, textarea')];
+      fields.forEach((saved, fieldIndex) => {
+        const field = current[fieldIndex]
+          || (saved.name ? [...form.querySelectorAll(`[name="${CSS.escape(saved.name)}"]`)].find((item) => item.type === saved.type) : null);
+        if (!field || field.type === 'file') return;
+        if (saved.selected) {
+          [...field.options].forEach((option, index) => { option.selected = saved.selected[index] === true; });
+        } else if (field.type === 'checkbox' || field.type === 'radio') {
+          field.checked = saved.checked === true;
+        } else {
+          field.value = saved.value;
+        }
+      });
+    });
+  }
 }
 
 

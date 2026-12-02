@@ -723,28 +723,16 @@ html[data-design="salon"] .lr-folder-panel { border-top-color: var(--d-side-line
 }
 .lr-folder-actions button:hover { background: var(--d-nav-hover); }
 
-/* A collapsed sidebar while reading: the reader keeps its own controls. */
-body.reader-open .lr-sidebar { transition: width 0.18s ease, padding 0.18s ease; }
-body.reader-open.sidebar-collapsed .lr-sidebar { width: 0; padding-left: 0; padding-right: 0; overflow: hidden; }
-body.reader-open.sidebar-collapsed #lrWorkspace { margin-left: 0; }
+/* Panel toggle sits beside the bookmark in the reader footer, never over it. */
 .reader-panel-toggle {
-  position: fixed;
-  bottom: 16px;
-  left: 16px;
-  z-index: 80;
-  display: none;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 11px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  border-radius: 8px;
-  background: rgba(20, 34, 30, 0.86);
-  color: #fff;
-  font: inherit;
+  padding: 6px 9px;
+  white-space: nowrap;
   font-size: 12px;
-  cursor: pointer;
 }
-body.reader-open .reader-panel-toggle { display: inline-flex; }
+@media (max-width: 420px) {
+  .reader-panel-toggle { padding: 6px; }
+  .reader-panel-toggle #readerPanelToggleText { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 
 @media (max-width: 860px) {
   .docs-page, .notes-page { padding: 18px 16px 60px; }
