@@ -1074,6 +1074,29 @@ function updateTranslationLanguageState() {
   return valid;
 }
 
+// Translation language pair only: this is deliberately independent of the UI language.
+// A source pick sets the opposite target; a target pick sets the opposite source. Changing
+// the pair invalidates the previous result, any in-flight request and local consent. It does
+// not submit anything by itself.
+function onTranslationLanguageChange(changed) {
+  if (changed === 'source') {
+    const source = translationSourceLang.value;
+    translationTargetLang.value = source === 'tr' ? 'en' : source === 'en' ? 'tr' : '';
+  } else {
+    const target = translationTargetLang.value;
+    translationSourceLang.value = target === 'tr' ? 'en' : target === 'en' ? 'tr' : '';
+  }
+  state.translationSeq = (state.translationSeq || 0) + 1;
+  state.translationAbort?.abort();
+  state.translationAbort = null;
+  state.translationBusy = false;
+  translationConsentCheck.checked = false;
+  translationStatus.textContent = '';
+  translationResult.textContent = '';
+  translationResultWrap.hidden = true;
+  updateTranslationLanguageState();
+}
+
 function resetTranslationPanel({ close = false } = {}) {
   state.translationSeq = (state.translationSeq || 0) + 1;
   state.translationAbort?.abort();
@@ -5396,10 +5419,10 @@ translationConsentCheck.addEventListener('change', () => {
   updateTranslationLanguageState();
 });
 translationSourceLang.addEventListener('change', () => {
-  updateTranslationLanguageState();
+  onTranslationLanguageChange('source');
 });
 translationTargetLang.addEventListener('change', () => {
-  updateTranslationLanguageState();
+  onTranslationLanguageChange('target');
 });
 translationSubmit.addEventListener('click', submitTranslation);
 $('aiPanelClose').addEventListener('click', closeAiPanel);

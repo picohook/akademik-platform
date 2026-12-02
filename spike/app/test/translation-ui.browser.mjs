@@ -107,10 +107,25 @@ try {
   check(!('document' in translationBody) && !('fileName' in translationBody), 'request has no document metadata');
   check(!edited, 'document text not edited');
 
-  // Invalid/missing language pair: the button is disabled, the TR explanation is shown,
-  // and even a programmatic click on the button cannot make a network request.
+  // Linked pair: source TR forces target EN; source EN forces target TR; changing the
+  // target flips the source. None of this submits, changes the UI language, or keeps an old
+  // result.
   const callsBeforeLanguageGuard = translationCalls;
+  await page.locator('#translationSourceLang').selectOption('tr');
+  same(await page.locator('#translationTargetLang').inputValue(), 'en', 'source TR pairs with target EN');
+  await page.locator('#translationSourceLang').selectOption('en');
+  same(await page.locator('#translationTargetLang').inputValue(), 'tr', 'source EN pairs with target TR');
+  await page.locator('#translationTargetLang').selectOption('en');
+  same(await page.locator('#translationSourceLang').inputValue(), 'tr', 'target EN flips source to TR');
+  await page.locator('#translationTargetLang').selectOption('tr');
+  same(await page.locator('#translationSourceLang').inputValue(), 'en', 'target TR flips source to EN');
+  same(await page.locator('html').getAttribute('lang'), 'tr', 'UI language stays independent');
+  same(translationCalls, callsBeforeLanguageGuard, 'language changes make no automatic request');
+  same(await page.locator('#translationResultWrap').isHidden(), true, 'language change clears the previous result');
+
+  // Missing language remains guarded, even with a programmatic click.
   await page.locator('#translationSourceLang').selectOption('');
+  same(await page.locator('#translationTargetLang').inputValue(), '', 'missing source clears target');
   check(await page.locator('#translationSubmit').isDisabled(), 'missing source language disables submit');
   check(await page.locator('#translationLanguageHint').isVisible(), 'missing language TR explanation visible');
   check((await page.locator('#translationLanguageHint').innerText()).includes('Kaynak ve hedef dili seçin'), 'missing language explanation text');
@@ -120,11 +135,17 @@ try {
   await page.waitForTimeout(150);
   same(translationCalls, callsBeforeLanguageGuard, 'missing language makes zero network request');
   await page.locator('#translationSourceLang').selectOption('en');
+  check(!(await page.locator('#translationSubmit').isDisabled()), 'valid linked pair re-enables submit');
+
+  // A pending old request is invalidated by a language change and cannot overwrite the
+  // panel with its result.
+  translationDelay = 250;
+  translationResponse = { status: 200, body: { translation: 'eski dil sonucu', sourceLang: 'en', targetLang: 'tr' } };
+  await page.locator('#translationSubmit').click();
   await page.locator('#translationTargetLang').selectOption('en');
-  check(await page.locator('#translationSubmit').isDisabled(), 'same source/target disables submit');
-  check(await page.locator('#translationLanguageHint').isVisible(), 'same language TR explanation visible');
-  await page.locator('#translationTargetLang').selectOption('tr');
-  check(!(await page.locator('#translationSubmit').isDisabled()), 'valid TR/EN pair re-enables submit');
+  await page.waitForTimeout(450);
+  translationDelay = 0;
+  same(await page.locator('#translationResultWrap').isHidden(), true, 'in-flight old result does not overwrite a new language pair');
 
   // A result is text, never markup or an executed script.
   await page.locator('#translationClose').click();
@@ -241,6 +262,12 @@ try {
   same(translationCalls, callsBeforeLocal, 'no request before local consent');
   await page.locator('#translationConsentCheck').check();
   check(await page.locator('#translationSubmit').isEnabled(), 'local submit enabled after consent');
+  await page.locator('#translationTargetLang').selectOption('en');
+  check(await page.locator('#translationConsentCheck').isChecked() === false, 'language change clears local consent');
+  check(await page.locator('#translationSubmit').isDisabled(), 'language change requires consent again');
+  same(translationCalls, callsBeforeLocal, 'language change makes no local request');
+  await page.locator('#translationTargetLang').selectOption('tr');
+  await page.locator('#translationConsentCheck').check();
   await page.locator('#translationSubmit').click();
   await page.locator('#translationResultWrap').waitFor({ state: 'visible' });
   same(translationCalls, callsBeforeLocal + 1, 'local request sent after consent');

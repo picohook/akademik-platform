@@ -76,6 +76,13 @@ try {
   await frame.locator('#short').click({ clickCount: 3, delay: 50 });
   await page.locator('#hlBar').waitFor({ state: 'visible' });
   await page.locator('#hlTranslate').click();
+  check((await page.locator('#translationSourceLang').inputValue()) === 'en', 'EPUB starts source EN');
+  check((await page.locator('#translationTargetLang').inputValue()) === 'tr', 'EPUB starts target TR');
+  await page.locator('#translationSourceLang').selectOption('tr');
+  check((await page.locator('#translationTargetLang').inputValue()) === 'en', 'EPUB source TR pairs with target EN');
+  await page.locator('#translationTargetLang').selectOption('tr');
+  check((await page.locator('#translationSourceLang').inputValue()) === 'en', 'EPUB target TR flips source to EN');
+  check(calls === 0, 'EPUB language changes make no provider request');
   await page.locator('#translationSubmit').click();
   await page.locator('#translationResultWrap').waitFor({ state: 'visible' });
   check((await page.locator('#translationResult').innerText()) === 'EPUB çevirisi', 'catalog EPUB translation result');
@@ -103,6 +110,12 @@ try {
   check(await page.locator('#translationSubmit').isDisabled(), 'local EPUB submit disabled before consent');
   check(calls === before, 'no EPUB request before consent');
   await page.locator('#translationConsentCheck').check();
+  await page.locator('#translationTargetLang').selectOption('en');
+  check(await page.locator('#translationConsentCheck').isChecked() === false, 'EPUB language change clears local consent');
+  check(await page.locator('#translationSubmit').isDisabled(), 'EPUB language change requires consent again');
+  check(calls === before, 'EPUB language change makes no request');
+  await page.locator('#translationTargetLang').selectOption('tr');
+  await page.locator('#translationConsentCheck').check();
   await page.locator('#translationSubmit').click();
   await page.locator('#translationResultWrap').waitFor({ state: 'visible' });
   check(calls === before + 1, 'local EPUB sends only after consent');
@@ -122,4 +135,5 @@ try {
   if (browser) await browser.close();
   server.kill();
 }
+
 
