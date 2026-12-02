@@ -115,6 +115,9 @@ const ACTION_LABELS = {
   'collection.update': ['Koleksiyon güncellendi', 'Collection updated'],
   'collection.item.add': ['Eser koleksiyona eklendi', 'Work added to collection'],
   'collection.item.remove': ['Eser koleksiyondan çıkarıldı', 'Work removed from collection'],
+  'collection.archive': ['Koleksiyon arşivlendi', 'Collection archived'],
+  'collection.unarchive': ['Koleksiyon arşivden çıkarıldı', 'Collection unarchived'],
+  'collection.delete': ['Koleksiyon kalıcı olarak silindi', 'Collection permanently deleted'],
   'local_documents.settings.update': ['Belgelerim ayarı değişti', 'Local documents setting changed'],
   'ai.settings.update': ['Yapay zekâ ayarı değişti', 'AI setting changed'],
   'translation.settings.update': ['Çeviri ayarı değişti', 'Translation setting changed'],
@@ -176,6 +179,10 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     auditEvents: null,
     auditError: null,
     auditLoading: false,
+    auditFilters: { from: '', to: '', actorId: '', action: '' },
+    auditCursor: null,
+    auditNextCursor: null,
+    auditCursorStack: [],
     system: null,
     systemLoading: false,
     diagnosis: null,
@@ -762,7 +769,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
   function workCollections(work) {
     const collections = state.data?.collections || [];
     const current = new Set((work.collection_ids || []).map(String));
-    const candidates = collections.filter((collection) => !current.has(String(collection.id)));
+    const candidates = collections.filter((collection) => !current.has(String(collection.id)) && !collection.archived_at);
     const select = el('select', { 'aria-label': t('Koleksiyon seç') },
       candidates.length
         ? candidates.map((collection) => el('option', { value: collection.id, text: collection.title }))
@@ -886,6 +893,37 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
   }
 
   // ---------- collections ----------
+  async function setCollectionArchived(collection, archived) {
+    try {
+      await api(`/api/admin/collections/${encodeURIComponent(collection.id)}/archive`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ archived }),
+      });
+      clearDirty();
+      toast(t(archived ? 'Koleksiyon arşivlendi; eserler ve grant’ler korunuyor.' : 'Koleksiyon arşivden çıkarıldı.'));
+      await load(true);
+    } catch {
+      toast(t('Koleksiyon durumu değiştirilemedi.'));
+    }
+  }
+
+  async function deleteCollection(collection) {
+    if (!window.confirm(t('Boş ve grant referansı olmayan bu koleksiyon kalıcı olarak silinsin mi? Eserler ve dosyalar silinmez.'))) return;
+    try {
+      await api(`/api/admin/collections/${encodeURIComponent(collection.id)}`, { method: 'DELETE' });
+      clearDirty();
+      toast(t('Koleksiyon silindi; eserler ve dosyalar korunuyor.'));
+      navigate('/admin/collections');
+      await load(true);
+    } catch (error) {
+      toast(t(error.message === 'collection_not_empty'
+        ? 'Koleksiyon boş değil; önce eserleri çıkarın.'
+        : error.message === 'collection_has_grants'
+          ? 'Koleksiyona bağlı grant var; kalıcı silme yapılamaz.'
+          : 'Koleksiyon silinemedi.'));
+    }
+  }
+
   function renderCollections() {
     const collections = state.data?.collections || [];
     const createForm = el('form', { class: 'adm-inline-form' },
@@ -924,18 +962,32 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Koleksiyon listesi') }),
           el('span', { class: 'adm-hint', text: `${collections.length}` })),
+        el('p', { class: 'adm-hint', text: t('Arşivleme geri alınabilir: koleksiyon aktif listelerden ve yeni atamalardan çıkar; eserler, dosyalar ve grant kayıtları korunur. Kalıcı silme yalnız boş ve grant referansı olmayan koleksiyonda, sunucu transaction kontrolüyle yapılır.') }),
         collections.length ? el('div', { class: 'adm-table-wrap' },
           el('table', { class: 'adm-table' },
             el('thead', null, el('tr', null,
-              el('th', { text: t('Koleksiyon') }), el('th', { text: t('Görünürlük') }), el('th', { text: t('Eser') }), el('th', { text: t('Grant') }), el('th', { text: '' }))),
+              el('th', { text: t('Koleksiyon') }), el('th', { text: t('Görünürlük') }), el('th', { text: t('Eser') }), el('th', { text: t('Grant') }), el('th', { text: t('Durum') }), el('th', { text: '' }))),
             el('tbody', null, collections.map((collection) => {
               const grants = (state.grants || []).filter((grant) => grant.scope_type === 'collection' && String(grant.scope_id) === String(collection.id));
-              return el('tr', null,
+              const archived = Boolean(collection.archived_at);
+              const deletable = !archived && Number(collection.item_count || 0) === 0 && grants.length === 0;
+              return el('tr', { class: archived ? 'adm-row-archived' : '' },
                 el('td', null, el('a', { class: 'adm-row-title', href: `/admin/collections/${collection.id}`, 'data-link': true, text: collection.title })),
                 el('td', { text: visibilityLabel(collection.visibility) }),
                 el('td', { text: String(collection.item_count || 0) }),
                 el('td', { text: String(grants.length) }),
-                el('td', null, el('a', { class: 'adm-row-link', href: `/admin/collections/${collection.id}`, 'data-link': true, text: t('Ayrıntı') })));
+                el('td', { text: archived ? t('Arşivde') : t('Aktif') }),
+                el('td', { class: 'adm-nowrap' },
+                  el('button', {
+                    class: 'adm-btn', type: 'button',
+                    text: archived ? t('Arşivden çıkar') : t('Arşivle'),
+                    onclick: () => setCollectionArchived(collection, !archived),
+                  }),
+                  deletable ? el('button', {
+                    class: 'adm-btn danger', type: 'button', text: t('Kalıcı sil'),
+                    onclick: () => deleteCollection(collection),
+                  }) : null,
+                  el('a', { class: 'adm-row-link', href: `/admin/collections/${collection.id}`, 'data-link': true, text: t('Ayrıntı') })));
             }))))
           : placeholder(t('Koleksiyon yok.'), t('İlk koleksiyonu yukarıdaki formdan oluşturun.'))));
   }
@@ -980,7 +1032,15 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
         el('div', null,
           el('p', { class: 'adm-eyebrow', text: t('Koleksiyon ayrıntısı') }),
           el('h1', { text: collection.title }),
-          el('p', { class: 'adm-lede', text: `${members.length} ${t('eser')} · ${visibilityLabel(collection.visibility)}` }))),
+          el('p', { class: 'adm-lede', text: `${members.length} ${t('eser')} · ${visibilityLabel(collection.visibility)}${collection.archived_at ? ` · ${t('Arşivde')}` : ''}` })),
+        el('div', { class: 'adm-actions' },
+          el('button', {
+            class: 'adm-btn', type: 'button', text: collection.archived_at ? t('Arşivden çıkar') : t('Arşivle'),
+            onclick: () => setCollectionArchived(collection, !collection.archived_at),
+          }),
+          !collection.archived_at && Number(collection.item_count || 0) === 0 && !state.grants?.some((grant) => grant.scope_type === 'collection' && String(grant.scope_id) === String(collection.id))
+            ? el('button', { class: 'adm-btn danger', type: 'button', text: t('Kalıcı sil'), onclick: () => deleteCollection(collection) })
+            : null)),
       el('section', { class: 'adm-card' }, el('div', { class: 'adm-card-head' }, el('h2', { text: t('Koleksiyon bilgisi') })), rename),
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Eserler') }), el('span', { class: 'adm-hint', text: `${members.length}` })),
@@ -1569,28 +1629,102 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
   }
 
   // ---------- audit ----------
+  function auditQuery(cursor = null) {
+    const filters = state.auditFilters || {};
+    const params = new URLSearchParams({ limit: '25' });
+    if (filters.from) params.set('from', `${filters.from}T00:00:00.000Z`);
+    if (filters.to) params.set('to', `${filters.to}T23:59:59.999Z`);
+    if (filters.actorId) params.set('actorId', filters.actorId);
+    if (filters.action) params.set('action', filters.action);
+    if (cursor) params.set('cursor', cursor);
+    return `/api/admin/activity?${params.toString()}`;
+  }
+
   function ensureAudit() {
     if (state.auditLoading || state.auditEvents) return;
+    loadAudit(null, { reset: true });
+  }
+
+  function loadAudit(cursor = null, { reset = false, push = false } = {}) {
+    if (state.auditLoading) return;
     state.auditLoading = true;
-    api('/api/admin/activity?limit=100')
-      .then((response) => { state.auditEvents = response.events || []; })
-      .catch((error) => { state.auditError = error; state.auditEvents = []; })
+    state.auditError = null;
+    if (push) state.auditCursorStack = [...(state.auditCursorStack || []), state.auditCursor || null];
+    state.auditCursor = cursor;
+    api(auditQuery(cursor))
+      .then((response) => {
+        state.auditEvents = response.events || [];
+        state.auditNextCursor = response.nextCursor || null;
+        if (reset) state.auditCursorStack = [];
+      })
+      .catch((error) => { state.auditError = error; state.auditEvents = []; state.auditNextCursor = null; })
       .finally(() => { state.auditLoading = false; if (state.route?.name === 'admin.audit') render(); });
   }
 
   function renderAudit() {
     ensureAudit();
+    const filters = state.auditFilters || {};
+    const users = state.data?.users || [];
+    const filterForm = el('form', { class: 'adm-form adm-audit-filters', id: 'adminAuditFilters' },
+      el('label', null, el('span', { text: t('Başlangıç') }),
+        el('input', { id: 'adminAuditFrom', type: 'date', value: filters.from || '' })),
+      el('label', null, el('span', { text: t('Bitiş') }),
+        el('input', { id: 'adminAuditTo', type: 'date', value: filters.to || '' })),
+      el('label', null, el('span', { text: t('Kullanıcı') }),
+        el('select', { id: 'adminAuditActor' },
+          el('option', { value: '', text: t('Tüm kullanıcılar'), selected: !filters.actorId }),
+          users.map((user) => el('option', { value: user.id, text: user.display_name || user.email, selected: user.id === filters.actorId })))),
+      el('label', null, el('span', { text: t('İşlem türü') }),
+        el('select', { id: 'adminAuditAction' },
+          [['', 'Tümü'], ['collection.', 'Koleksiyon'], ['work.', 'Eser'], ['grant.', 'Grant'], ['book.', 'Katalog'], ['translation.', 'Çeviri']]
+            .map(([value, label]) => el('option', { value, text: t(label), selected: filters.action === value })))),
+      el('div', { class: 'adm-form-actions' },
+        el('button', { class: 'adm-btn primary', type: 'submit', text: t('Filtrele') }),
+        el('button', {
+          class: 'adm-btn', type: 'button', text: t('Temizle'),
+          onclick: () => { state.auditFilters = { from: '', to: '', actorId: '', action: '' }; state.auditEvents = null; state.auditNextCursor = null; state.auditCursorStack = []; render(); },
+        })));
+    filterForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      state.auditFilters = {
+        from: document.getElementById('adminAuditFrom').value,
+        to: document.getElementById('adminAuditTo').value,
+        actorId: document.getElementById('adminAuditActor').value,
+        action: document.getElementById('adminAuditAction').value,
+      };
+      state.auditEvents = null;
+      state.auditNextCursor = null;
+      state.auditCursorStack = [];
+      loadAudit(null, { reset: true });
+    });
     return el('div', { class: 'adm-page' },
       el('header', { class: 'adm-page-head' },
         el('div', null,
           el('p', { class: 'adm-eyebrow', text: t('LIBREAD / YÖNETİM') }),
           el('h1', { text: t('İşlem geçmişi') }),
-          el('p', { class: 'adm-lede', text: t('Bu kurumda yazılan son 100 denetim kaydı. Başka kurumun kaydı görünmez; daha eskisi için tarih filtresi ve sayfalama sonraki geliştirmede.') }))),
+          el('p', { class: 'adm-lede', text: t('Bu kurumun denetim kayıtları. Tarih, kullanıcı ve işlem türüyle filtreleyin; sayfalar (zaman, kayıt) anahtarıyla ilerler, böylece eşit zamanlı kayıtlar atlanmaz veya tekrarlanmaz.') }))),
       scopeBanner(),
+      el('section', { class: 'adm-card' }, filterForm),
       el('section', { class: 'adm-card' },
         state.auditError ? errorPanel(state.auditError)
           : state.auditEvents ? activityTable(state.auditEvents)
-            : el('p', { class: 'adm-hint', text: t('Yükleniyor…') })));
+            : el('p', { class: 'adm-hint', text: t('Yükleniyor…') }),
+        el('div', { class: 'adm-form-actions' },
+          el('button', {
+            class: 'adm-btn', type: 'button', text: t('Önceki sayfa'),
+            disabled: !state.auditCursorStack?.length,
+            onclick: () => {
+              const stack = [...(state.auditCursorStack || [])];
+              const previous = stack.pop() || null;
+              state.auditCursorStack = stack;
+              loadAudit(previous);
+            },
+          }),
+          el('button', {
+            class: 'adm-btn', type: 'button', text: t('Sonraki sayfa'),
+            disabled: !state.auditNextCursor,
+            onclick: () => loadAudit(state.auditNextCursor, { push: true }),
+          }))));
   }
 
   // ---------- render ----------

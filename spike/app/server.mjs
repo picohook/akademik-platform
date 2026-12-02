@@ -960,6 +960,7 @@ async function listCollections() {
          from collections c
          left join collection_items ci on ci.collection_id = c.id
         where c.tenant_id = $1
+          and c.archived_at is null
         group by c.id, c.title
         order by c.title`,
       [requestTenant()],
@@ -1032,11 +1033,11 @@ async function adminWorkspace() {
       }
     }
     const collections = (await client.query(
-      `select c.id, c.title, c.visibility, count(ci.work_id)::int as item_count
+      `select c.id, c.title, c.visibility, c.archived_at, count(ci.work_id)::int as item_count
          from collections c
          left join collection_items ci on ci.collection_id = c.id
         where c.tenant_id = $1
-        group by c.id, c.title, c.visibility
+        group by c.id, c.title, c.visibility, c.archived_at
         order by c.title`,
       [tenantId],
     )).rows;
@@ -1084,17 +1085,46 @@ async function adminWorkspace() {
 // signed-in tenant; the explicit tenant_id filter keeps that true even if a policy is relaxed.
 // `work` events are collected from three places: catalogue edits (object_type work), asset
 // reads/downloads (object_type asset) and collection membership changes (payload.work_id).
-async function adminActivity({ objectType, objectId, limit = 50 } = {}) {
-  const bounded = Math.max(1, Math.min(Number(limit) || 50, 100));
+// Pagination is keyset-based on (created_at, id), so equal timestamps cannot skip or repeat.
+function activityCursor(row) {
+  if (!row) return null;
+  return Buffer.from(JSON.stringify([new Date(row.created_at).toISOString(), String(row.id)]), 'utf8').toString('base64url');
+}
+function parseActivityCursor(value) {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(String(value), 'base64url').toString('utf8'));
+    if (!Array.isArray(parsed) || parsed.length !== 2) return null;
+    const at = new Date(parsed[0]);
+    if (Number.isNaN(at.getTime()) || !/^\d+$/.test(String(parsed[1]))) return null;
+    return { at, id: String(parsed[1]) };
+  } catch { return null; }
+}
+
+async function adminActivity({
+  objectType, objectId, limit = 50, from = null, to = null, actorId = null, action = null, cursor = null,
+} = {}) {
+  const bounded = Math.max(1, Math.min(Number(limit) || 50, 50));
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const filtered = objectType && objectId && uuid.test(String(objectId));
+  const actor = actorId && uuid.test(String(actorId)) ? String(actorId) : null;
+  const actionPrefix = /^[a-z0-9_.:-]{1,60}$/i.test(String(action || '')) ? String(action) : null;
+  const cursorValue = parseActivityCursor(cursor);
   if (!pool) {
     const rows = [...demoGrantAudit].map((row) => ({
       id: row.id, action: `grant.${row.action}`, object_type: 'grant', object_id: row.grant_id,
       actor_email: null, actor_id: row.actor_user_id, payload: row.detail || {}, created_at: row.created_at,
-    }));
-    return objectType ? rows.filter((row) => row.object_type === objectType && String(row.object_id) === String(objectId)) : rows;
+    })).filter((row) => (!filtered || (row.object_type === objectType && String(row.object_id) === String(objectId)))
+      && (!actor || row.actor_id === actor)
+      && (!actionPrefix || String(row.action).startsWith(actionPrefix))
+      && (!from || new Date(row.created_at) >= new Date(from))
+      && (!to || new Date(row.created_at) < new Date(to))
+      && (!cursorValue || (new Date(row.created_at) < cursorValue.at
+        || (new Date(row.created_at).getTime() === cursorValue.at.getTime() && String(row.id) < cursorValue.id))))
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at) || String(b.id).localeCompare(String(a.id)));
+    const page = rows.slice(0, bounded);
+    return { events: page, nextCursor: rows.length > bounded ? activityCursor(page.at(-1)) : null };
   }
-  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  const filtered = objectType && objectId && uuid.test(String(objectId));
   return withTenant(async (client) => {
     const { rows } = await client.query(
       `select ev.id, ev.action, ev.object_type, ev.object_id, ev.payload, ev.created_at,
@@ -1102,18 +1132,26 @@ async function adminActivity({ objectType, objectId, limit = 50 } = {}) {
          from audit_events ev
          left join users u on u.id = ev.actor_id and u.tenant_id = ev.tenant_id
         where ev.tenant_id = $1
-          and ($2::text is null or (
-                ($2 = 'work' and (
-                   (ev.object_type = 'work' and ev.object_id = $3::uuid)
+          and ($2::timestamptz is null or ev.created_at >= $2::timestamptz)
+          and ($3::timestamptz is null or ev.created_at < $3::timestamptz)
+          and ($4::uuid is null or ev.actor_id = $4::uuid)
+          and ($5::text is null or ev.action like $5::text || '%')
+          and ($6::timestamptz is null or (ev.created_at, ev.id) < ($6::timestamptz, $7::bigint))
+          and ($8::text is null or (
+                ($8 = 'work' and (
+                   (ev.object_type = 'work' and ev.object_id = $9::uuid)
                    or (ev.object_type = 'asset' and ev.object_id in (
-                         select a.id from assets a join editions e on e.id = a.edition_id where e.work_id = $3::uuid))
-                   or (ev.object_type = 'collection' and ev.payload->>'work_id' = $3::text)))
-             or ($2 = 'collection' and ev.object_type = 'collection' and ev.object_id = $3::uuid)))
+                         select a.id from assets a join editions e on e.id = a.edition_id where e.work_id = $9::uuid))
+                   or (ev.object_type = 'collection' and ev.payload->>'work_id' = $9::text)))
+             or ($8 = 'collection' and ev.object_type = 'collection' and ev.object_id = $9::uuid)))
         order by ev.created_at desc, ev.id desc
-        limit $4`,
-      [requestTenant(), filtered ? objectType : null, filtered ? objectId : null, bounded],
+        limit $10`,
+      [requestTenant(), from || null, to || null, actor, actionPrefix,
+        cursorValue?.at || null, cursorValue?.id || null, filtered ? objectType : null,
+        filtered ? objectId : null, bounded + 1],
     );
-    return rows;
+    const page = rows.slice(0, bounded);
+    return { events: page, nextCursor: rows.length > bounded ? activityCursor(page.at(-1)) : null };
   });
 }
 
@@ -1290,6 +1328,52 @@ async function removeAdminCollectionWork(auth, collectionId, workId) {
     );
     if (!result.rowCount) throw Object.assign(new Error('item not found'), { statusCode: 404 });
     await auditCollection(client, auth, tenantId, collectionId, 'collection.item.remove', { work_id: workId });
+    return { ok: true };
+  });
+}
+
+async function setAdminCollectionArchived(auth, collectionId, archived) {
+  if (!collectionId) throw Object.assign(new Error('collection required'), { statusCode: 400 });
+  return withTenantTx(async (client, tenantId) => {
+    const collection = (await client.query(
+      'select id, title, archived_at from collections where id = $1 and tenant_id = $2 for update',
+      [collectionId, tenantId],
+    )).rows[0];
+    if (!collection) throw Object.assign(new Error('collection not found'), { statusCode: 404 });
+    const already = archived ? Boolean(collection.archived_at) : !collection.archived_at;
+    if (already) return { ok: true, id: collection.id, archived: Boolean(collection.archived_at) };
+    await client.query(
+      'update collections set archived_at = case when $3 then now() else null end where id = $1 and tenant_id = $2',
+      [collectionId, tenantId, archived],
+    );
+    await auditCollection(client, auth, tenantId, collectionId,
+      archived ? 'collection.archive' : 'collection.unarchive', { title: collection.title });
+    return { ok: true, id: collection.id, archived };
+  });
+}
+
+async function deleteAdminCollection(auth, collectionId) {
+  if (!collectionId) throw Object.assign(new Error('collection required'), { statusCode: 400 });
+  return withTenantTx(async (client, tenantId) => {
+    const collection = (await client.query(
+      'select id, title from collections where id = $1 and tenant_id = $2 for update',
+      [collectionId, tenantId],
+    )).rows[0];
+    if (!collection) throw Object.assign(new Error('collection not found'), { statusCode: 404 });
+    const items = (await client.query(
+      'select count(*)::int as n from collection_items where collection_id = $1',
+      [collectionId],
+    )).rows[0].n;
+    if (items > 0) throw Object.assign(new Error('collection is not empty'), { statusCode: 409, code: 'collection_not_empty' });
+    const grants = (await client.query(
+      `select count(*)::int as n from grants
+        where tenant_id = $1 and scope_type = 'collection' and scope_id = $2`,
+      [tenantId, collectionId],
+    )).rows[0].n;
+    if (grants > 0) throw Object.assign(new Error('collection is referenced by grants'), { statusCode: 409, code: 'collection_has_grants' });
+    // Only the collection row is removed. Works, assets, files and grants are untouched.
+    await client.query('delete from collections where id = $1 and tenant_id = $2', [collectionId, tenantId]);
+    await auditCollection(client, auth, tenantId, collectionId, 'collection.delete', { title: collection.title });
     return { ok: true };
   });
 }
@@ -3698,6 +3782,34 @@ async function handleRequest(req, res) {
       }
       return;
     }
+    if (pathname.startsWith('/api/admin/collections/') && pathname.endsWith('/archive') && req.method === 'POST') {
+      if (!canManageAccess(auth.role)) {
+        json(res, 403, { error: 'yetkiniz yok' });
+        return;
+      }
+      const collectionId = decodeURIComponent(pathname.slice('/api/admin/collections/'.length, -'/archive'.length));
+      try {
+        const body = await readJson(req, 1000);
+        if (typeof body?.archived !== 'boolean') { json(res, 400, { error: 'invalid_field', field: 'archived' }); return; }
+        json(res, 200, await setAdminCollectionArchived(auth, collectionId, body.archived));
+      } catch (error) {
+        collectionError(error, res, 'POST /api/admin/collections/:id/archive');
+      }
+      return;
+    }
+    if (pathname.startsWith('/api/admin/collections/') && pathname.split('/').length === 5 && req.method === 'DELETE') {
+      if (!canManageAccess(auth.role)) {
+        json(res, 403, { error: 'yetkiniz yok' });
+        return;
+      }
+      const collectionId = decodeURIComponent(pathname.slice('/api/admin/collections/'.length));
+      try {
+        json(res, 200, await deleteAdminCollection(auth, collectionId));
+      } catch (error) {
+        collectionError(error, res, 'DELETE /api/admin/collections/:id');
+      }
+      return;
+    }
     if (pathname.startsWith('/api/admin/collections/') && req.method === 'PATCH') {
       if (!canManageAccess(auth.role)) {
         json(res, 403, { error: 'yetkiniz yok' });
@@ -3778,12 +3890,25 @@ async function handleRequest(req, res) {
         return;
       }
       try {
+        const from = String(url.searchParams.get('from') || '').trim() || null;
+        const to = String(url.searchParams.get('to') || '').trim() || null;
+        if (from && Number.isNaN(new Date(from).getTime())) { json(res, 400, { error: 'from must be an ISO date' }); return; }
+        if (to && Number.isNaN(new Date(to).getTime())) { json(res, 400, { error: 'to must be an ISO date' }); return; }
+        const actorId = String(url.searchParams.get('actorId') || '').trim() || null;
+        if (actorId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(actorId)) {
+          json(res, 400, { error: 'actorId must be a uuid' }); return;
+        }
+        const action = String(url.searchParams.get('action') || '').trim() || null;
+        if (action && !/^[a-z0-9_.:-]{1,60}$/i.test(action)) { json(res, 400, { error: 'invalid action filter' }); return; }
+        const page = await adminActivity({
+          objectType, objectId, from, to, actorId, action,
+          limit: url.searchParams.get('limit') || 25,
+          cursor: url.searchParams.get('cursor') || null,
+        });
         json(res, 200, {
           scope: objectType ? { objectType, objectId } : { objectType: null },
-          events: await adminActivity({
-            objectType, objectId,
-            limit: url.searchParams.get('limit') || 50,
-          }),
+          events: page.events,
+          nextCursor: page.nextCursor,
         });
       } catch (error) {
         json(res, error.statusCode || 400, { error: error.message });
@@ -4482,4 +4607,5 @@ server.once('close', () => {
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`[web] http://localhost:${PORT} (${pool ? 'db' : 'demo'} mode)`);
 });
+
 
