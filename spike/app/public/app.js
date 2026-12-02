@@ -153,6 +153,7 @@ const state = {
   typography: { ...DEFAULT_TYPOGRAPHY },
   epubSelection: null,
   activeBookmarkId: null,
+  activeAnnotationId: null,
   bookmarkJump: false,
   epubFrameObserver: null,
   offlineMode: false,
@@ -3379,7 +3380,7 @@ function renderHighlightsFor(pageNumber, scale, container) {
       const rects = Array.isArray(annotation.anchor?.rects) ? annotation.anchor.rects : [];
       rects.forEach((rect) => {
         const box = document.createElement('div');
-        box.className = `hl ${annotation.color || 'yellow'}`;
+        box.className = `hl ${annotation.color || 'yellow'}${String(annotation.id) === String(state.activeAnnotationId) ? ' active' : ''}`;
         box.style.left = `${rect[0] * scale}px`;
         box.style.top = `${rect[1] * scale}px`;
         box.style.width = `${rect[2] * scale}px`;
@@ -3663,17 +3664,56 @@ function appendAnnotationConflict(annotation, item) {
 
 // A note, a highlight or a bookmark takes the reader back to where it was made.
 async function goToAnnotation(annotation) {
+  if (!annotation) { toast(t('Not bulunamadı.')); return false; }
   if (annotation.color === 'bookmark') {
     state.activeBookmarkId = annotation.id;
+    state.activeAnnotationId = null;
     state.bookmarkJump = true;
   } else {
     state.activeBookmarkId = null;
+    state.activeAnnotationId = annotation.id;
   }
   if (annotation.anchor?.type === 'epub' && annotation.anchor?.cfi) {
     await state.epubEngine?.goToCfi(annotation.anchor.cfi);
+    state.epubEngine?.setTargetAnnotation(annotation.anchor.cfi, annotation.id);
+    const badge = $('epubTargetBadge') || (() => {
+      const el = document.createElement('div');
+      el.id = 'epubTargetBadge';
+      el.className = 'epub-target-badge';
+      el.setAttribute('role', 'status');
+      document.getElementById('reader').appendChild(el);
+      return el;
+    })();
+    badge.hidden = false;
+    badge.textContent = `${t('Not hedefi')} · ${annotation.anchor.cfi}`;
+    badge.title = annotation.anchor.cfi;
+    $('epubView').dataset.targetCfi = annotation.anchor.cfi;
   } else {
+    $('epubTargetBadge')?.setAttribute('hidden', '');
+    $('epubView')?.removeAttribute('data-target-cfi');
+    state.epubEngine?.clearTargetAnnotation?.();
     await goToPage(Number(annotation.anchor?.page) || 1);
   }
+  if (!state.epubMode) renderHighlights();
+  return true;
+}
+
+async function goToAnnotationById(annotationId) {
+  const id = String(annotationId || '');
+  if (!id) return false;
+  let annotation = state.annotations.find((item) => String(item.id) === id);
+  // The reader loads annotations in parallel with the book. A note opened from
+  // Notlarım can arrive before that load finishes; wait briefly instead of
+  // showing "not found" and leaving the saved reading position in place.
+  for (let attempt = 0; !annotation && attempt < 30; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    annotation = state.annotations.find((item) => String(item.id) === id);
+  }
+  if (!annotation) {
+    toast(t('Not bulunamadı veya bu belgeye ait değil.'));
+    return false;
+  }
+  return goToAnnotation(annotation);
 }
 
 function bookmarkPlace(annotation) {
@@ -4313,6 +4353,8 @@ async function openBook(book, options = {}) {
 async function closeReader() {
   resetTranslationPanel({ close: true });
   closeAiPanel();
+  $('epubTargetBadge')?.setAttribute('hidden', '');
+  $('epubView')?.removeAttribute('data-target-cfi');
   raReset();
   readerVariants.hidden = true;
   readerVariants.replaceChildren();
@@ -5665,17 +5707,20 @@ function localOwnerId() {
   return state.user?.id || '';
 }
 
-async function openLocalDocument(record, file) {
+async function openLocalDocument(record, file, options = {}) {
   const book = localBook(record);
-  if (book.format === 'epub') await openEpubBook(book, { offlineBlob: file, localDocument: record });
-  else await openBook(book, { offlineBlob: file, localDocument: record });
+  const openOptions = { offlineBlob: file, localDocument: record };
+  if (book.format === 'epub') await openEpubBook(book, openOptions);
+  else await openBook(book, openOptions);
+  if (options.noteId) await goToAnnotationById(options.noteId);
 }
 
-async function openCatalogueAsset(assetId) {
+async function openCatalogueAsset(assetId, noteId = null) {
   const book = state.books.find((item) => String(item.asset_id) === String(assetId));
   if (!book) { toast(t('Bu yayın erişiminizde değil.')); return; }
   appRouter?.go('/');
   await openCardBook(book);
+  if (noteId) await goToAnnotationById(noteId);
 }
 
 function markNav(page) {
@@ -5726,7 +5771,7 @@ function handleRoute(route) {
   adminPanel?.hide();
   if (route.name === 'documents') {
     notesPage?.hide();
-    documentsPage.show({ docId: route.query.get('doc') });
+    documentsPage.show({ docId: route.query.get('doc'), noteId: route.query.get('note') });
     markNav('documents');
     return;
   }

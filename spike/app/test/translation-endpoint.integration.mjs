@@ -102,11 +102,11 @@ async function setup() {
   // Apply the existing SQL tail used by this harness: login/settings/usage,
   // favorites (031), then 032 on top. Migration 017 contains psql meta-commands
   // and is not a normal SQL migration for the app role.
-  for (const file of ['018-tenant-for-login.sql', '028-ai-usage.sql', '029-admin-settings.sql', '030-ai-usage-labels.sql', '031-book-favorites.sql', '032-translation-usage.sql']) {
+  for (const file of ['018-tenant-for-login.sql', '028-ai-usage.sql', '029-admin-settings.sql', '030-ai-usage-labels.sql', '031-book-favorites.sql', '032-translation-usage.sql', '034-translation-metrics.sql']) {
     await admin.query(await readFile(path.join(repoDir, 'db/migrations', file), 'utf8'));
   }
-  const migrationFiles = ['018-tenant-for-login.sql', '028-ai-usage.sql', '029-admin-settings.sql', '030-ai-usage-labels.sql', '031-book-favorites.sql', '032-translation-usage.sql'];
-  check(migrationFiles.at(-1) === '032-translation-usage.sql', '032 is applied after 031');
+  const migrationFiles = ['018-tenant-for-login.sql', '028-ai-usage.sql', '029-admin-settings.sql', '030-ai-usage-labels.sql', '031-book-favorites.sql', '032-translation-usage.sql', '034-translation-metrics.sql'];
+  check(migrationFiles.at(-1) === '034-translation-metrics.sql', '034 is applied after 032');
   await admin.query(`alter role akademik_app password '${appPassword}'`);
   const salt = randomBytes(16).toString('hex');
   const hash = `scrypt$${salt}$${scryptSync(userPassword, salt, 64).toString('hex')}`;
@@ -196,6 +196,12 @@ async function main() {
   check(!('usage' in success.data) && !('used' in success.data), 'successful response exposes no counters');
   check(!success.text.includes('RAW_PROVIDER_SENTINEL') && !success.text.includes(token), 'successful response does not leak provider/token');
   same(providerState.calls, 1, 'one provider call');
+  await pause(100);
+  console.log(logs());
+  const okMetrics = (await admin.query("select samples, failures, timeouts, latency_ms from translation_usage_daily where scope='global' and subject='-' and day=(now() at time zone 'utc')::date")).rows[0];
+  same(okMetrics?.samples, 1, 'success records one latency sample');
+  same(okMetrics?.failures, 0, 'success records no failure');
+  check(Number(okMetrics?.latency_ms) >= 0, 'success records latency without content');
 
   // Concurrent global quota: two tenants and three users, cap 2.
   await admin.query('truncate translation_usage_daily');
@@ -232,6 +238,14 @@ async function main() {
   same(timeoutUsed, 0, 'timeout refunds completed-use quota');
   const timeoutAttempts = (await admin.query("select coalesce(sum(attempts),0)::int as n from translation_usage_daily where day=(now() at time zone 'utc')::date")).rows[0].n;
   same(timeoutAttempts, 4, 'timeout remains counted in global+user attempts');
+  const failureMetrics = (await admin.query("select failures, timeouts, samples from translation_usage_daily where scope='global' and subject='-' and day=(now() at time zone 'utc')::date")).rows[0];
+  same(failureMetrics?.failures, 1, 'provider failure records a failure count');
+  same(failureMetrics?.timeouts, 1, 'timeout records a timeout count');
+  same(failureMetrics?.samples, 2, 'each provider attempt contributes one latency sample');
+  const usageResponse = await request(base, '/api/admin/translation-settings', adminA);
+  same(usageResponse.status, 200, 'admin usage summary readable');
+  check(Number(usageResponse.data.usageSummary?.failures || 0) >= 1, 'admin summary exposes failure aggregate');
+  check(!JSON.stringify(usageResponse.data.usageSummary || {}).includes('__FAIL__'), 'usage summary contains no selected text');
   await pause(1200);
   same(providerState.active, 0, 'no in-flight provider request after timeout');
   provider.closeAllConnections?.();
@@ -283,7 +297,7 @@ async function main() {
   const columns = (await admin.query(
     "select column_name from information_schema.columns where table_name='translation_usage_daily' order by ordinal_position",
   )).rows.map((row) => row.column_name);
-  same(columns, ['day', 'scope', 'subject', 'used', 'attempts'], 'counter table columns');
+  same(columns, ['day', 'scope', 'subject', 'used', 'attempts', 'failures', 'timeouts', 'latency_ms', 'samples'], 'counter table columns');
   const table = (await admin.query("select relrowsecurity from pg_class where relname='translation_usage_daily'")).rows[0];
   same(table.relrowsecurity, false, 'translation counters intentionally have no RLS (global counters, no tenant content)');
   for (const privilege of ['select', 'insert', 'update', 'delete']) {
@@ -310,6 +324,9 @@ finally {
   await docker('rm', '--force', container).catch(() => {});
   if (tempDir) await rm(tempDir, { recursive: true, force: true });
 }
+
+
+
 
 
 

@@ -202,6 +202,29 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
       backupSection());
   }
 
+  async function refresh() {
+    const pathOf = (row) => `${row.folder.id}:${row.file.relativePath}`;
+    const beforePaths = new Set(rows().filter((row) => row.kind === 'folder' && row.file.present !== 0).map(pathOf));
+    // The top-level Refresh is the user's one action for the whole list: re-scan every linked
+    // folder handle before computing the diff. A fallback folder has no handle to scan; its
+    // own action stays "Klasörü yeniden seç" and its old metadata is left untouched here.
+    for (const folder of state.folders) {
+      if (folder.mode === 'fallback') continue;
+      try {
+        const entries = await scanFolder(folder);
+        await saveFolderScan(folder.id, ownerId(), entries);
+      } catch { /* permission/repick is reported by the folder action, not as a missing file */ }
+    }
+    await load();
+    const current = rows();
+    const afterPaths = new Set(current.filter((row) => row.kind === 'folder' && row.file.present !== 0).map(pathOf));
+    const newCount = [...afterPaths].filter((path) => !beforePaths.has(path)).length;
+    const missingCount = [...beforePaths].filter((path) => !afterPaths.has(path)).length;
+    const changedCount = current.filter((row) => row.status === 'changed').length;
+    state.notice = `${t('Yenileme')}: ${newCount} ${t('yeni')}, ${changedCount} ${t('değişti')}, ${missingCount} ${t('bulunamadı')}. ${t('Arka planda sürekli izleme yok.')}`;
+    render();
+  }
+
   function header() {
     return el('header', { class: 'docs-head' },
       el('div', null,
@@ -210,7 +233,7 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
         el('p', { class: 'docs-lede', text: t('Bilgisayarınızdaki klasörleri bağlayın; belgeleri buradan okuyun. Dosyalar sunucuya yüklenmez.') })),
       el('div', { class: 'docs-actions' },
         el('button', { class: 'docs-btn', id: 'docLinkFolder', type: 'button', text: t('+ Klasör bağla'), hidden: !enabled(), onclick: linkFolder }),
-        el('button', { class: 'docs-btn', id: 'docRefresh', type: 'button', text: t('Yenile'), onclick: () => load() })));
+        el('button', { class: 'docs-btn', id: 'docRefresh', type: 'button', text: t('Yenile'), onclick: () => refresh().catch(() => {}) })));
   }
 
   function renderEnabled() {
@@ -674,7 +697,7 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
     throw Object.assign(new Error('REPICK_REQUIRED'), { repick: true });
   }
 
-  async function openDoc(doc, file, row = null) {
+  async function openDoc(doc, file, row = null, options = {}) {
     const owner = ownerId();
     const hash = await hashFile(file);
     if (doc?.hash && doc.hash !== hash) {
@@ -696,12 +719,13 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
       });
     }
     saveScroll();
-    await openDocument(record, file);
+    await openDocument(record, file, options);
   }
 
-  // Notlarım links here with the document id. It is the same document row the note was saved
-  // against, so the reader's local-note lookup finds the note and its position.
-  async function openDocById(docId) {
+  // Notlarım links here with the document id and, for a note, the annotation id. The note
+  // target is resolved after the reader has loaded its annotations; opening the document's
+  // saved reading position must not win over the note's own anchor.
+  async function openDocById(docId, noteId = null) {
     const id = String(docId || '');
     if (!id) return;
     let row = rows().find((item) => String(item.doc?.id) === id);
@@ -719,22 +743,22 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
         size: doc.size, lastModified: doc.lastModified, status: 'relink',
       };
     }
-    await openRow(row);
+    await openRow(row, noteId);
     // Consume the one-shot link so closing the reader and returning to /documents does not
     // reopen the document, while a reload of that address still shows the right page.
     if (window.location.search.includes('doc=')) window.history.replaceState(window.history.state, '', '/documents');
   }
 
-  async function openRow(row) {
+  async function openRow(row, noteId = null) {
     if (!enabled()) return;
     state.error = '';
     try {
       const file = await resolveFile(row);
       if (row.kind === 'folder' && !row.doc) {
-        await openDoc(null, file, row);
+        await openDoc(null, file, row, { noteId });
         return;
       }
-      await openDoc(row.doc, file, row);
+      await openDoc(row.doc, file, row, { noteId });
     } catch (error) {
       if (error.repick) {
         if (row.folder?.mode === 'fallback') {
@@ -801,7 +825,7 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
     if (Number.isFinite(top) && top > 0) window.requestAnimationFrame(() => window.scrollTo({ top }));
   }
 
-  async function show({ restore = false, docId = null } = {}) {
+  async function show({ restore = false, docId = null, noteId = null } = {}) {
     if (!page) return;
     page.hidden = false;
     document.body.classList.add('documents-mode');
@@ -811,7 +835,7 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
     // Re-reading IndexedDB is cheap and keeps the list honest after another tab changed it.
     // Disk is only read on an explicit refresh/scan, never just by opening the page.
     await load();
-    if (docId) await openDocById(docId);
+    if (docId) await openDocById(docId, noteId);
     if (restore) restoreScroll();
   }
 

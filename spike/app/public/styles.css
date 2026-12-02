@@ -422,6 +422,7 @@ main { max-width: 1180px; margin: 0 auto; padding: 34px 28px 80px; }
 .highlights .hl.green { background: rgba(47, 158, 100, 0.28); }
 .highlights .hl.blue { background: rgba(52, 120, 200, 0.26); }
 .highlights .hl.pink { background: rgba(214, 76, 140, 0.24); }
+.highlights .hl.active { outline: 2px solid var(--accent); outline-offset: 2px; filter: saturate(1.35); }
 
 .toc {
   width: 300px; flex: 0 0 300px; border-right: 1px solid var(--line);
@@ -544,7 +545,7 @@ main { max-width: 1180px; margin: 0 auto; padding: 34px 28px 80px; }
 .notes-empty { padding: 22px 16px; color: var(--muted); font-size: 12.5px; }
 
 .hl-bar {
-  position: fixed; z-index: 60; display: flex; flex-direction: column; align-items: stretch; gap: 8px;
+  position: fixed; z-index: 80; display: flex; flex-direction: column; align-items: stretch; gap: 8px;
   width: min(520px, calc(100vw - 24px));
   max-height: calc(100vh - 24px); overflow-y: auto;
   background: #1d1c19; padding: 6px; border-radius: 10px; box-shadow: var(--shadow);
@@ -1028,3 +1029,7 @@ body.ra-open .ai-panel { bottom: 108px; }
 .translation-status{min-height:1.3em;margin:8px 0}
 .translation-result-wrap{border:1px solid #cbd5d0;background:#f7faf8;padding:10px;border-radius:6px;margin:10px 0}
 .translation-result{white-space:pre-wrap;margin:6px 0 0}
+
+.epub-target-badge { position: fixed; z-index: 80; left: 50%; top: 68px; transform: translateX(-50%); max-width: min(560px, calc(100vw - 24px)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 6px 10px; border: 2px solid #b45309; border-radius: 999px; background: var(--paper); color: var(--ink); font-size: 12px; font-weight: 700; box-shadow: 0 4px 16px #0002; }
+.epub-target-badge[hidden] { display: none; }
+
