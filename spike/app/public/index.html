@@ -349,9 +349,6 @@
     </div>
   </div>
 
-  <button class="reader-panel-toggle" id="readerPanelToggle" type="button" aria-controls="lrSidebar" aria-expanded="true">
-    <span aria-hidden="true">☰</span><span id="readerPanelToggleText">Paneli gizle</span>
-  </button>
   <div class="reader" id="reader" role="dialog" aria-modal="true" aria-label="Okuyucu" hidden>
     <div id="readerStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
     <div class="reader-top">
@@ -524,7 +521,7 @@
       </div>
     </div>
     <footer class="reader-footer" id="readerFooter">
-      <div class="footer-left"><button class="ghost-btn" id="bookmarkBtn" type="button" title="Yer imi" aria-label="Yer imi" aria-pressed="false">☆</button></div>
+      <div class="footer-left"><button class="ghost-btn reader-panel-toggle" id="readerPanelToggle" type="button" aria-controls="tocPanel" aria-expanded="false" title="Paneli göster" data-no-i18n><span aria-hidden="true">☰</span><span id="readerPanelToggleText">Paneli göster</span></button><button class="ghost-btn" id="bookmarkBtn" type="button" title="Yer imi" aria-label="Yer imi" aria-pressed="false">☆</button></div>
       <div class="footer-pager" role="group" aria-label="Sayfa gezinme">
         <button class="ghost-btn nav-btn" id="prevPage" type="button" aria-label="Önceki sayfa">‹</button>
         <div class="page-jump">

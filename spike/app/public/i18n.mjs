@@ -104,6 +104,8 @@ const DICT = {
   'Yapay zekâ yanıt veremedi. Biraz sonra tekrar deneyin.': 'The AI could not answer. Try again in a moment.',
   'Yapay zekâ zamanında yanıt vermedi. Biraz sonra tekrar deneyin.': 'The AI did not answer in time. Try again in a moment.',
   'Çeviri': 'Translation',
+  'Çevir': 'Translate',
+  'Çeviri hazırlanıyor…': 'Preparing translation…',
   'Çeviri özelliği açık': 'Translation feature is on',
   'Sunucuda kapalı: çeviri yapılandırması ya da TRANSLATION_ENABLED açık değil. Panelden açılamaz.': 'Disabled on the server: translation configuration or TRANSLATION_ENABLED is not enabled. It cannot be enabled here.',
   'Varsayılan kapalıdır. Yalnızca platform yöneticisi açabilir; sağlayıcı anahtarı sunucuda kalır.': 'Off by default. Only a platform administrator can enable it; the provider key stays on the server.',
@@ -543,6 +545,7 @@ const DICT = {
   'değişti': 'changed',
   'bulunamadı': 'missing',
   'Arka planda sürekli izleme yok.': 'There is no continuous background monitoring.',
+  'Yenileme: {new} yeni, {changed} değişmiş, {missing} bulunamayan dosya. Arka planda sürekli izleme yapılmaz.': 'Refresh: {new} new, {changed} changed, {missing} missing. There is no continuous background monitoring.',
   'Hesaplanıyor…': 'Calculating…',
   'Teşhis alınamadı': 'Diagnosis failed',
   'Salt okunur: koleksiyon oluşturma ve eser ekleme/çıkarma API’si henüz yok.': 'Read-only: the collection create/add/remove API does not exist yet.',
@@ -1010,7 +1013,7 @@ const PATTERNS = [
   [/^“(.+)” kalıcı olarak silinsin mi\? Notlar ve ilerleme de silinir\.$/, 'Delete “$1” permanently? Notes and progress will also be deleted.'],
 ];
 
-const SKIP = 'script, style, code, .book-title, .book-meta, .note-text, .cite-output, .card-title, .card-author, .card-sub, .card-subject, .cover .title, .cover .author, .textLayer, .pdfViewer, .epub-view, iframe, textarea, #readerTitle, #readerMeta, [data-no-i18n]';
+const SKIP = 'script, style, code, .book-title, .book-meta, .note-text, .notes-quote, .hl-quote, .translation-result, #translationResult, #translationSource, .cite-output, .card-title, .card-author, .card-sub, .card-subject, .cover .title, .cover .author, .textLayer, .pdfViewer, .epub-view, iframe, textarea, #readerTitle, #readerMeta, [data-no-i18n]';
 
 // Keep the Turkish source for in-place TR/EN switching. Text nodes and attributes
 // created before the first translation are restorable; changing language must not
@@ -1137,8 +1140,14 @@ export function translateString(value, language = lang) {
   return text;
 }
 
-export function t(value) {
-  return translateString(value);
+export function t(value, params = null) {
+  let text = translateString(value);
+  if (params && typeof params === 'object') {
+    for (const [key, replacement] of Object.entries(params)) {
+      text = text.split(`{${key}}`).join(String(replacement));
+    }
+  }
+  return text;
 }
 
 export function translateDom(root = document.body) {

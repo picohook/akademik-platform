@@ -94,7 +94,11 @@ export function createLibrary({ state, renderBooks, makeCard, t, toast, libraryT
   const getView = () => (favoritesOnly ? 'favorites' : (historyOnly ? 'history' : 'all'));
   function announce() {
     const chip = $('libraryFavorites');
-    if (chip) { chip.classList.toggle('active', favoritesOnly); chip.setAttribute('aria-pressed', String(favoritesOnly)); }
+    if (chip) {
+      chip.textContent = libraryText('favorites');
+      chip.classList.toggle('active', favoritesOnly);
+      chip.setAttribute('aria-pressed', String(favoritesOnly));
+    }
     document.dispatchEvent(new CustomEvent('library-view', { detail: { view: getView(), favorites: favorites.size, history: progress.size, signedIn: Boolean(owner) } }));
   }
   function setView(next) {
@@ -224,8 +228,27 @@ export function createLibrary({ state, renderBooks, makeCard, t, toast, libraryT
     }
   }
 
+  function relabel() {
+    const labels = ['Katalog sıralaması', 'Katalog dili', 'Katalog yayıncısı', 'Başlangıç yayın yılı', 'Bitiş yayın yılı'];
+    [sortLabel, ...filtersPanel.querySelectorAll('label')].forEach((label, index) => {
+      const span = label.querySelector('span');
+      if (span) span.textContent = t(labels[index]);
+    });
+    filtersPanel.querySelector('summary').textContent = t('Katalog filtreleri');
+    const selected = sort.value;
+    const sortLabels = ['İlgi / eklenme sırası', 'Kitap adı A–Z', 'Kitap adı Z–A', 'En yeni yayınlar', 'Yazar adı A–Z'];
+    sort.replaceChildren(...SORTS.map((value, index) => new Option(t(sortLabels[index]), value)));
+    sort.value = selected;
+    shelf.querySelector('h2').textContent = t('Okumaya devam et');
+    const chip = $('libraryFavorites');
+    if (chip) chip.textContent = libraryText('favorites');
+    renderBooks();
+    renderShelf();
+    announce();
+  }
+
   return {
-    setUser, setBooks, refresh, addFavoriteFilter, decorateCard, setView, getView, setLayout,
+    setUser, setBooks, refresh, addFavoriteFilter, decorateCard, setView, getView, setLayout, relabel,
     counts: () => ({ favorites: favorites.size, history: progress.size }),
     visible: books => filterBooks(books, facets)
       .filter(book => !favoritesOnly || favorites.has(book.id))

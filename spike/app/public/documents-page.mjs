@@ -52,6 +52,7 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
     prefix: '',
     error: '',
     notice: '',
+    refreshStats: null,
     busy: false,
     loaded: false,
     continueDoc: null,
@@ -83,7 +84,7 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
       }
       state.continueDoc = await findContinueDoc();
     } catch (error) {
-      state.error = t('Yerel belgeler okunamadı.');
+      state.error = 'Yerel belgeler okunamadı.';
       console.error(error);
     } finally {
       state.loading = false;
@@ -221,8 +222,17 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
     const newCount = [...afterPaths].filter((path) => !beforePaths.has(path)).length;
     const missingCount = [...beforePaths].filter((path) => !afterPaths.has(path)).length;
     const changedCount = current.filter((row) => row.status === 'changed').length;
-    state.notice = `${t('Yenileme')}: ${newCount} ${t('yeni')}, ${changedCount} ${t('değişti')}, ${missingCount} ${t('bulunamadı')}. ${t('Arka planda sürekli izleme yok.')}`;
+    // Keep parameters, not a translated sentence: a later TR/EN switch must re-render.
+    state.refreshStats = { new: newCount, changed: changedCount, missing: missingCount };
+    state.notice = '';
     render();
+  }
+
+  function refreshNotice() {
+    if (state.refreshStats) {
+      return t('Yenileme: {new} yeni, {changed} değişmiş, {missing} bulunamayan dosya. Arka planda sürekli izleme yapılmaz.', state.refreshStats);
+    }
+    return state.notice ? t(state.notice) : '';
   }
 
   function header() {
@@ -243,7 +253,7 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
       el('div', { class: 'docs-note' }, el('span', { 'aria-hidden': 'true' }, 'ℹ'),
         el('span', { text: t('Yalnızca seçtiğiniz klasörlere erişilir. Dosyalar sunucuya yüklenmez.') })),
       errorBox(),
-      state.notice ? el('div', { class: 'docs-note', role: 'status' }, el('span', { text: state.notice })) : null,
+      state.notice || state.refreshStats ? el('div', { class: 'docs-note', role: 'status' }, el('span', { text: refreshNotice() })) : null,
       changedHint(),
       continueStrip(),
       openFromDevice(),
@@ -260,7 +270,7 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
   }
 
   function errorBox() {
-    return el('div', { class: 'docs-error', id: 'localDocsError', role: 'alert', hidden: !state.error, text: state.error });
+    return el('div', { class: 'docs-error', id: 'localDocsError', role: 'alert', hidden: !state.error, text: t(state.error) });
   }
 
   function continueStrip() {
@@ -503,11 +513,12 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
       }
       const folder = await saveFolder({ ownerId: ownerId(), name: handle.name, mode: 'fs', handle });
       await refreshFolder(folder, false);
-      state.notice = t('Klasör bağlandı. Yalnızca okuma izni istendi; dosyalar yerinde kalır.');
+      state.refreshStats = null;
+      state.notice = 'Klasör bağlandı. Yalnızca okuma izni istendi; dosyalar yerinde kalır.';
       render();
       renderSidebar();
     } catch (error) {
-      state.error = t('Klasör bağlanamadı. Tarayıcı izin vermediyse dosya seçerek devam edebilirsiniz.');
+      state.error = 'Klasör bağlanamadı. Tarayıcı izin vermediyse dosya seçerek devam edebilirsiniz.';
       console.error(error);
       render();
     } finally { state.busy = false; }
@@ -517,7 +528,7 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
     if (!fileList?.length) return;
     try {
       const entries = collectFileListEntries(fileList);
-      if (!entries.length) { state.error = t('Seçilen klasörde PDF veya EPUB bulunamadı.'); render(); return; }
+      if (!entries.length) { state.error = 'Seçilen klasörde PDF veya EPUB bulunamadı.'; render(); return; }
       const root = String(fileList[0].webkitRelativePath || '').split('/')[0] || t('Klasör');
       const repicking = state.repickFolderId ? state.folders.find((item) => String(item.id) === String(state.repickFolderId)) : null;
       const folder = repicking || await saveFolder({ ownerId: ownerId(), name: root, mode: 'fallback' });
@@ -526,13 +537,14 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
       await scanFolder(folder, { files: fileList });
       await saveFolderScan(folder.id, ownerId(), entries);
       state.repickFolderId = null;
+      state.refreshStats = null;
       state.notice = repicking
-        ? t('Klasör yenilendi; dosya listesi güncellendi.')
-        : t('Klasör bu oturum için bağlandı. Sayfa yenilenirse klasörü yeniden seçmeniz gerekir.');
+        ? 'Klasör yenilendi; dosya listesi güncellendi.'
+        : 'Klasör bu oturum için bağlandı. Sayfa yenilenirse klasörü yeniden seçmeniz gerekir.';
       await load();
     } catch (error) {
       console.error(error);
-      state.error = t('Klasör bağlanamadı.');
+      state.error = 'Klasör bağlanamadı.';
       render();
     }
   }
@@ -561,8 +573,8 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
     } catch (error) {
       if (error.message === 'PERMISSION_REQUIRED' || error.message === 'REPICK_REQUIRED') {
         state.error = folder.mode === 'fallback'
-          ? t('Klasörü yeniden seçin: bu tarayıcıdosya erişimini sayfa yenilendikten sonra saklamıyor.')
-          : t('Klasör izni gerekiyor. “İzni yenile” ile yalnızca okuma izni verin.');
+          ? 'Klasörü yeniden seçin: bu tarayıcıdosya erişimini sayfa yenilendikten sonra saklamıyor.'
+          : 'Klasör izni gerekiyor. “İzni yenile” ile yalnızca okuma izni verin.';
         state.permissions.set(folder.id, error.permission || 'prompt');
         render();
         return;
@@ -603,7 +615,7 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
     if (!enabled()) return;
     const input = document.getElementById('localDocsFile');
     const file = input?.files?.[0];
-    if (!file) { state.error = t('Önce bir PDF veya EPUB seçin.'); render(); return; }
+    if (!file) { state.error = 'Önce bir PDF veya EPUB seçin.'; render(); return; }
     try {
       const hash = await hashFile(file);
       const existing = state.docs.find((doc) => !doc.folderId && doc.hash === hash);
@@ -617,8 +629,8 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
       await openDoc(doc, file);
     } catch (error) {
       console.error(error);
-      state.error = error.message === 'UNSUPPORTED_FORMAT' ? t('Yalnızca PDF veya EPUB açılabilir.')
-        : error.message === 'LOCAL_STORAGE_FULL' ? t('Yerel depolama dolu; belge kaydedilemedi.') : t('Belge açılamadı.');
+      state.error = error.message === 'UNSUPPORTED_FORMAT' ? 'Yalnızca PDF veya EPUB açılabilir.'
+        : error.message === 'LOCAL_STORAGE_FULL' ? 'Yerel depolama dolu; belge kaydedilemedi.' : 'Belge açılamadı.';
       render();
     }
   }
@@ -657,7 +669,7 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
       const hash = await hashFile(file);
       const doc = state.docs.find((item) => item.id === docId);
       if (doc?.hash && hash !== doc.hash) {
-        state.error = t('Seçilen dosya farklı; eski notlar uygulanmadı. Aynı içeriğe sahip dosyayı seçin.');
+        state.error = 'Seçilen dosya farklı; eski notlar uygulanmadı. Aynı içeriğe sahip dosyayı seçin.';
         render();
         return;
       }
@@ -679,7 +691,7 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
       toast(t('Belge yeniden bağlandı; notlar korundu.'));
     } catch (error) {
       console.error(error);
-      state.error = t('Dosya yeniden bağlanamadı.');
+      state.error = 'Dosya yeniden bağlanamadı.';
       render();
     }
   }
@@ -701,7 +713,7 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
     const owner = ownerId();
     const hash = await hashFile(file);
     if (doc?.hash && doc.hash !== hash) {
-      state.error = t('Dosyanın içeriği değişmiş; eski notlar uygulanmadı. “Yeniden bağla” ile aynı içeriği seçin veya bağlantıyı kaldırın.');
+      state.error = 'Dosyanın içeriği değişmiş; eski notlar uygulanmadı. “Yeniden bağla” ile aynı içeriği seçin veya bağlantıyı kaldırın.';
       render();
       return;
     }
@@ -732,7 +744,7 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
     if (!row) {
       const doc = state.docs.find((item) => String(item.id) === id);
       if (!doc) {
-        state.error = t('Belge bulunamadı; bağlantı kaldırılmış olabilir.');
+        state.error = 'Belge bulunamadı; bağlantı kaldırılmış olabilir.';
         render();
         return;
       }
@@ -762,16 +774,16 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
     } catch (error) {
       if (error.repick) {
         if (row.folder?.mode === 'fallback') {
-          state.error = t('Bu tarayıcıdosya erişimini saklamıyor; klasörü yeniden seçin.');
+          state.error = 'Bu tarayıcıdosya erişimini saklamıyor; klasörü yeniden seçin.';
           render();
           requestFolderRepick(row.folder);
           return;
         }
-        state.error = t('Dosyayı açmak için izin gerekiyor.');
+        state.error = 'Dosyayı açmak için izin gerekiyor.';
       } else if (error.message === 'PERMISSION_REQUIRED') {
-        state.error = t('Klasör izni gerekiyor. “İzni yenile” ile yalnızca okuma izni verin.');
+        state.error = 'Klasör izni gerekiyor. “İzni yenile” ile yalnızca okuma izni verin.';
       } else {
-        state.error = t('Belge açılamadı.');
+        state.error = 'Belge açılamadı.';
         console.error(error);
       }
       render();
@@ -792,7 +804,7 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
       toast(t('Yerel yedek dışa aktarıldı.'));
     } catch (error) {
       console.error(error);
-      state.error = t('Yerel yedek oluşturulamadı.');
+      state.error = 'Yerel yedek oluşturulamadı.';
       render();
     }
   }
@@ -807,7 +819,7 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
       toast(t('Yerel yedek geri yüklendi. Dosyalar pakette değilse yeniden bağlayın.'));
     } catch (error) {
       console.error(error);
-      state.error = t('Yedek geçersiz veya içe aktarılamadı.');
+      state.error = 'Yedek geçersiz veya içe aktarılamadı.';
       render();
     }
   }
@@ -871,3 +883,4 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
 function stripExtension(name) {
   return String(name || '').replace(/\.(pdf|epub)$/i, '');
 }
+

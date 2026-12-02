@@ -11,7 +11,7 @@ import { buildPdfStructure } from '/pdf-structure.mjs';
 import { renderHocrText } from '/ocr-layer.mjs';
 import { formatCitation, normalizePdfPageLabels, pdfPageLabel, pdfPageDescription, pdfCitationPage, formatCopiedSelection } from '/citations.mjs';
 import { EpubEngine } from '/epub-engine.mjs';
-import { initializeLanguage, toggleLanguage, setLanguage, t, translateDom, getLang, libraryText } from '/i18n.mjs?v=23';
+import { initializeLanguage, setLanguage, t, translateDom, getLang, libraryText } from '/i18n.mjs?v=23';
 import { fetchDownloadBlob, saveOfflineDownload } from '/downloads.mjs';
 import { startRouter, parseRoute } from '/router.mjs';
 import { createAdminPanel } from '/admin-panel.mjs';
@@ -962,6 +962,7 @@ async function copyCitation() {
 function updateCopyControls() {
   const blocked = state.book?.allow_copy === false;
   const local = Boolean(state.localDocument);
+  hlQuote.setAttribute('aria-label', t('Seçilen metin'));
   for (const button of [hlCopy, hlCopyCite]) {
     button.disabled = blocked;
     button.title = blocked ? t('Bu kitapta kopyalama kapalı') : t(button.dataset.hint || button.textContent.trim());
@@ -2052,18 +2053,39 @@ function applyTheme(theme) {
   }
 }
 
-function toggleReaderLanguage() {
-  setLanguage(getLang() === 'en' ? 'tr' : 'en');
+function refreshReaderLanguage() {
   themeBtn.textContent = t('Görünüm');
   raLabels();
   updateCopyControls();
-  try {
-    if (state.book && !state.epubMode) updatePageUi();
-  } catch { /* keep the current page untouched */ }
+  updateBookmarkUi();
+  if (state.book) updatePageUi();
+  if (!tocPanel.hidden) {
+    renderToc();
+    renderBookmarkList();
+  }
   // A draft owns the composer; otherwise refresh labels without touching note text.
   if (!hlNote.value.trim()) {
     try { renderNotes(); } catch { /* note list is optional */ }
   }
+  updateTranslationLanguageState();
+  syncPanelA11y();
+  syncReaderPanelToggle();
+  translateDom(document.body);
+}
+
+function toggleReaderLanguage() {
+  const selectionOpen = !hlBar.hidden;
+  setLanguage(getLang() === 'en' ? 'tr' : 'en');
+  refreshReaderLanguage();
+  if (selectionOpen) {
+    // The document-level outside-click handler must not consume the language click.
+    hlBar.hidden = false;
+    placeSelectionBar();
+    setTimeout(() => { if (selectionOpen && state.pending || state.epubSelection) { hlBar.hidden = false; placeSelectionBar(); } }, 0);
+  }
+  // The catalogue/sidebar is behind the reader, but it must carry the new language when closed.
+  library?.relabel();
+  designs?.paint();
 }
 
 async function resolveDest(dest, pdf) {
@@ -2304,10 +2326,23 @@ function openRailTab(tab) {
 
 function syncPanelA11y() {
   syncRail();
+  syncReaderPanelToggle();
   $('toggleNotes').setAttribute('aria-expanded', notesPanel.hidden ? 'false' : 'true');
   // Narrow panels cover the document, so its controls must not take focus
   // behind them. The visible reader toolbar and panel close buttons remain.
   pageArea.inert = window.innerWidth <= 820 && (!tocPanel.hidden || !notesPanel.hidden);
+}
+
+function syncReaderPanelToggle() {
+  const button = $('readerPanelToggle');
+  if (!button) return;
+  const open = !tocPanel.hidden;
+  button.setAttribute('aria-expanded', String(open));
+  const label = open ? t('Paneli gizle') : t('Paneli göster');
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  const text = $('readerPanelToggleText');
+  if (text) text.textContent = label;
 }
 
 function setNotesOpen(open) {
@@ -5576,6 +5611,8 @@ document.addEventListener('cut', (event) => {
 });
 
 document.addEventListener('mousedown', (event) => {
+  // Changing the interface language is not an outside click: keep the selection bar and draft.
+  if (event.target.closest?.('#readerLangBtn')) return;
   if (!hlBar.hidden && !hlBar.contains(event.target)) {
     hlBar.hidden = true;
     state.pending = null;
@@ -5734,16 +5771,16 @@ function markNav(page) {
 }
 
 function handleLanguageToggle() {
-  const fullPage = appRouter && (adminPanel?.route || documentsPage?.isVisible() || notesPage?.isVisible());
-  if (!fullPage) { toggleLanguage(); return; }
-  // In-place switch: no reload, so filters, a half-filled form and the reading position stay.
   const next = getLang() === 'en' ? 'tr' : 'en';
   setLanguage(next);
   translateDom(document.body);
   applyRoleUi();
+  library?.relabel();
+  designs?.paint();
   documentsPage?.refreshLanguage();
   notesPage?.refreshLanguage();
   adminPanel?.refreshLanguage();
+  if (state.book) refreshReaderLanguage();
   markNav(document.body.dataset.page || 'library');
 }
 
@@ -5821,13 +5858,18 @@ function startShell() {
   shellStarted = true;
   // "Yerel veriler" in the footer opens the same page: it is where backup and removal live.
   $('localDataBtn').addEventListener('click', () => appRouter.go('/documents'));
-  $('readerLangBtn').addEventListener('click', toggleReaderLanguage);
-  // The reader's left panel can be folded away while reading; the choice is per session.
-  $('readerPanelToggle').addEventListener('click', () => {
-    const collapsed = document.body.classList.toggle('sidebar-collapsed');
-    $('readerPanelToggle').setAttribute('aria-expanded', String(!collapsed));
-    $('readerPanelToggleText').textContent = collapsed ? t('Paneli göster') : t('Paneli gizle');
+  $('readerLangBtn').addEventListener('click', (event) => {
+    // Switching the UI language is not a click "outside" the selection bar: keep the bar,
+    // draft and selected passage in place.
+    event.stopPropagation();
+    toggleReaderLanguage();
   });
+  // The footer panel button owns the reader's navigation panel, not the catalogue sidebar.
+  $('readerPanelToggle').addEventListener('click', () => {
+    toggleToc();
+    syncReaderPanelToggle();
+  });
+  syncReaderPanelToggle();
 }
 
 (async function init() {
