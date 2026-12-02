@@ -153,6 +153,7 @@ const state = {
   typography: { ...DEFAULT_TYPOGRAPHY },
   epubSelection: null,
   activeBookmarkId: null,
+  activeAnnotationId: null,
   bookmarkJump: false,
   epubFrameObserver: null,
   offlineMode: false,
@@ -3379,7 +3380,7 @@ function renderHighlightsFor(pageNumber, scale, container) {
       const rects = Array.isArray(annotation.anchor?.rects) ? annotation.anchor.rects : [];
       rects.forEach((rect) => {
         const box = document.createElement('div');
-        box.className = `hl ${annotation.color || 'yellow'}`;
+        box.className = `hl ${annotation.color || 'yellow'}${String(annotation.id) === String(state.activeAnnotationId) ? ' active' : ''}`;
         box.style.left = `${rect[0] * scale}px`;
         box.style.top = `${rect[1] * scale}px`;
         box.style.width = `${rect[2] * scale}px`;
@@ -3663,17 +3664,33 @@ function appendAnnotationConflict(annotation, item) {
 
 // A note, a highlight or a bookmark takes the reader back to where it was made.
 async function goToAnnotation(annotation) {
+  if (!annotation) { toast(t('Not bulunamadı.')); return false; }
   if (annotation.color === 'bookmark') {
     state.activeBookmarkId = annotation.id;
+    state.activeAnnotationId = null;
     state.bookmarkJump = true;
   } else {
     state.activeBookmarkId = null;
+    state.activeAnnotationId = annotation.id;
   }
   if (annotation.anchor?.type === 'epub' && annotation.anchor?.cfi) {
     await state.epubEngine?.goToCfi(annotation.anchor.cfi);
   } else {
     await goToPage(Number(annotation.anchor?.page) || 1);
   }
+  if (!state.epubMode) renderHighlights();
+  return true;
+}
+
+async function goToAnnotationById(annotationId) {
+  const id = String(annotationId || '');
+  if (!id) return false;
+  const annotation = state.annotations.find((item) => String(item.id) === id);
+  if (!annotation) {
+    toast(t('Not bulunamadı veya bu belgeye ait değil.'));
+    return false;
+  }
+  return goToAnnotation(annotation);
 }
 
 function bookmarkPlace(annotation) {
@@ -5665,17 +5682,20 @@ function localOwnerId() {
   return state.user?.id || '';
 }
 
-async function openLocalDocument(record, file) {
+async function openLocalDocument(record, file, options = {}) {
   const book = localBook(record);
-  if (book.format === 'epub') await openEpubBook(book, { offlineBlob: file, localDocument: record });
-  else await openBook(book, { offlineBlob: file, localDocument: record });
+  const openOptions = { offlineBlob: file, localDocument: record };
+  if (book.format === 'epub') await openEpubBook(book, openOptions);
+  else await openBook(book, openOptions);
+  if (options.noteId) await goToAnnotationById(options.noteId);
 }
 
-async function openCatalogueAsset(assetId) {
+async function openCatalogueAsset(assetId, noteId = null) {
   const book = state.books.find((item) => String(item.asset_id) === String(assetId));
   if (!book) { toast(t('Bu yayın erişiminizde değil.')); return; }
   appRouter?.go('/');
   await openCardBook(book);
+  if (noteId) await goToAnnotationById(noteId);
 }
 
 function markNav(page) {
@@ -5726,7 +5746,7 @@ function handleRoute(route) {
   adminPanel?.hide();
   if (route.name === 'documents') {
     notesPage?.hide();
-    documentsPage.show({ docId: route.query.get('doc') });
+    documentsPage.show({ docId: route.query.get('doc'), noteId: route.query.get('note') });
     markNav('documents');
     return;
   }

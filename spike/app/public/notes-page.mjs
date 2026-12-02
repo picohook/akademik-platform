@@ -41,6 +41,7 @@ export function createNotesPage({ navigate, openAsset, currentUser }) {
           bookTitle: book?.title || t('Erişiminizde olmayan yayın'),
           bookFormat: book?.format || '',
           assetId: note.asset_id,
+          missing: !book,
         };
       });
       const local = [];
@@ -118,9 +119,17 @@ export function createNotesPage({ navigate, openAsset, currentUser }) {
       note.selected_text ? el('blockquote', { class: 'notes-quote', text: note.selected_text }) : null,
       note.note ? el('p', { class: 'notes-text', text: note.note }) : (note.selected_text ? null : el('p', { class: 'notes-text', text: t('Vurgu') })),
       el('div', { class: 'notes-item-actions' },
-        note.source === 'local'
-          ? el('button', { class: 'docs-btn', type: 'button', text: t('Belgelerim’de aç'), onclick: () => navigate(`/documents?doc=${encodeURIComponent(note.docId)}`) })
-          : el('button', { class: 'docs-btn', type: 'button', text: t('Kitabı aç'), onclick: () => openAsset?.(note.assetId) })))));
+        note.missing
+          ? el('span', { class: 'docs-status', text: t('Belge bulunamadı; not korunuyor.') })
+          : note.source === 'local'
+            ? el('button', {
+              class: 'docs-btn', type: 'button', text: t('Notu belgede aç'),
+              onclick: () => navigate(`/documents?doc=${encodeURIComponent(note.docId)}&note=${encodeURIComponent(note.id)}`),
+            })
+            : el('button', {
+              class: 'docs-btn', type: 'button', text: t('Notu kitapta aç'),
+              onclick: () => openAsset?.(note.assetId, note.id),
+            })))));
   }
 
   function show() {
