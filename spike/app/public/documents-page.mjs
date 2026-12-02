@@ -203,11 +203,24 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
   }
 
   async function refresh() {
+    const pathOf = (row) => `${row.folder.id}:${row.file.relativePath}`;
+    const beforePaths = new Set(rows().filter((row) => row.kind === 'folder' && row.file.present !== 0).map(pathOf));
+    // The top-level Refresh is the user's one action for the whole list: re-scan every linked
+    // folder handle before computing the diff. A fallback folder has no handle to scan; its
+    // own action stays "Klasörü yeniden seç" and its old metadata is left untouched here.
+    for (const folder of state.folders) {
+      if (folder.mode === 'fallback') continue;
+      try {
+        const entries = await scanFolder(folder);
+        await saveFolderScan(folder.id, ownerId(), entries);
+      } catch { /* permission/repick is reported by the folder action, not as a missing file */ }
+    }
     await load();
     const current = rows();
-    const newCount = current.filter((row) => row.kind === 'folder' && !row.doc).length;
+    const afterPaths = new Set(current.filter((row) => row.kind === 'folder' && row.file.present !== 0).map(pathOf));
+    const newCount = [...afterPaths].filter((path) => !beforePaths.has(path)).length;
+    const missingCount = [...beforePaths].filter((path) => !afterPaths.has(path)).length;
     const changedCount = current.filter((row) => row.status === 'changed').length;
-    const missingCount = current.filter((row) => row.status === 'missing').length;
     state.notice = `${t('Yenileme')}: ${newCount} ${t('yeni')}, ${changedCount} ${t('değişti')}, ${missingCount} ${t('bulunamadı')}. ${t('Arka planda sürekli izleme yok.')}`;
     render();
   }

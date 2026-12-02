@@ -197,7 +197,12 @@ export class EpubEngine {
     this.currentCfi = '';
     this.currentHref = '';
     this.annotations = new Map();
+    this.annotationColors = new Map();
     this.targetCfi = null;
+    this.targetId = null;
+    this.targetOriginalColor = null;
+    this.targetAppliedCfi = null;
+    this.targetRenderHandler = null;
     this.searchHighlights = [];
     this.locationsReady = false;
     this.disposed = false;
@@ -232,6 +237,13 @@ export class EpubEngine {
       this.currentHref = location?.start?.href || this.currentHref;
       this.onRelocated(this.getProgress());
     });
+    // A target CFI can be set before its chapter has rendered. Keep one listener per
+    // rendition and re-apply after that render; clearing/destroying removes it so a pending
+    // target can never move to the next document or accumulate listeners.
+    this.targetRenderHandler = () => {
+      if (this.targetCfi) this.applyTargetAnnotation(true);
+    };
+    this.rendition.on('rendered', this.targetRenderHandler);
     this.rendition.on('selected', (cfiRange, contents) => {
       const text = contents?.window?.getSelection()?.toString() || '';
       if (text.trim()) this.onSelected({ cfiRange, text: text.trim(), contents });
@@ -322,6 +334,11 @@ export class EpubEngine {
 
   destroy() {
     this.disposed = true;
+    this.clearTargetAnnotation();
+    if (this.targetRenderHandler && this.rendition) {
+      try { this.rendition.off('rendered', this.targetRenderHandler); } catch { /* noop */ }
+    }
+    this.targetRenderHandler = null;
     for (const dispose of this.copyPolicyDisposers) dispose();
     if (this.resizeObserver) this.resizeObserver.disconnect();
     if (this.resizeHandler) window.removeEventListener('resize', this.resizeHandler);
@@ -579,6 +596,7 @@ export class EpubEngine {
   addAnnotation({ id, cfiRange, color = '#ffc700', note = '' }) {
     if (!this.rendition || !cfiRange) return;
     this.annotations.set(id, cfiRange);
+    this.annotationColors.set(id, color);
     this.rendition.annotations.add(
       'highlight',
       cfiRange,
@@ -592,6 +610,7 @@ export class EpubEngine {
   updateAnnotation({ id, color }) {
     const cfiRange = this.annotations.get(id);
     if (!cfiRange || !color) return;
+    this.annotationColors.set(id, color);
     this.rendition.annotations.remove(cfiRange, 'highlight');
     this.rendition.annotations.add(
       'highlight',
@@ -608,27 +627,60 @@ export class EpubEngine {
     if (!cfiRange || !this.rendition) return;
     this.rendition.annotations.remove(cfiRange, 'highlight');
     this.annotations.delete(id);
+    this.annotationColors.delete(id);
   }
 
   // A separate underline annotation makes the note target unmistakable without replacing the
-  // reader's own colour highlight. It is cleared whenever the target changes or the book closes.
-  setTargetAnnotation(cfiRange) {
+  // reader's own colour highlight. It is applied immediately when possible and again after the
+  // containing chapter renders, because epub.js discards annotations added before that point.
+  setTargetAnnotation(cfiRange, id = null) {
     this.clearTargetAnnotation();
     if (!cfiRange || !this.rendition) return;
+    this.targetCfi = cfiRange;
+    this.targetId = id && this.annotations.has(id) ? id : null;
+    this.targetOriginalColor = this.targetId ? this.annotationColors.get(this.targetId) : null;
+    this.applyTargetAnnotation(false);
+  }
+
+  applyTargetAnnotation(force = false) {
+    if (!this.targetCfi || !this.rendition) return false;
+    if (!force && this.targetAppliedCfi === this.targetCfi) return true;
     try {
+      if (this.targetAppliedCfi) {
+        try { this.rendition.annotations.remove(this.targetAppliedCfi, 'highlight'); } catch { /* old section */ }
+      }
       this.rendition.annotations.add(
-        'underline', cfiRange, {}, undefined, 'app-epub-target',
-        { stroke: '#b45309', 'stroke-width': '3px', 'stroke-opacity': '1' },
+        'highlight', this.targetCfi, {}, undefined, 'app-epub-target',
+        { fill: '#b45309', 'fill-opacity': '0.36', 'mix-blend-mode': 'multiply' },
       );
-      this.targetCfi = cfiRange;
-    } catch { /* an invalid/expired CFI must not break navigation */ }
+      this.targetAppliedCfi = this.targetCfi;
+      return true;
+    } catch {
+      this.targetAppliedCfi = null;
+      return false;
+    }
   }
 
   clearTargetAnnotation() {
-    if (this.targetCfi && this.rendition) {
-      try { this.rendition.annotations.remove(this.targetCfi, 'underline'); } catch { /* noop */ }
+    if (this.targetAppliedCfi && this.rendition) {
+      try { this.rendition.annotations.remove(this.targetAppliedCfi, 'highlight'); } catch { /* noop */ }
+    }
+    // Restore the note's own colour after the target is no longer current.
+    if (this.targetId && this.targetOriginalColor && this.rendition) {
+      const cfi = this.annotations.get(this.targetId);
+      if (cfi) {
+        try {
+          this.rendition.annotations.add(
+            'highlight', cfi, { id: this.targetId }, undefined, 'app-epub-highlight',
+            { fill: this.targetOriginalColor, 'fill-opacity': '0.32', 'mix-blend-mode': 'multiply' },
+          );
+        } catch { /* section not mounted; base annotation is re-added on open */ }
+      }
     }
     this.targetCfi = null;
+    this.targetId = null;
+    this.targetOriginalColor = null;
+    this.targetAppliedCfi = null;
   }
 
   setTheme(theme) {

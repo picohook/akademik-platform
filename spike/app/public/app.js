@@ -3675,7 +3675,7 @@ async function goToAnnotation(annotation) {
   }
   if (annotation.anchor?.type === 'epub' && annotation.anchor?.cfi) {
     await state.epubEngine?.goToCfi(annotation.anchor.cfi);
-    state.epubEngine?.setTargetAnnotation(annotation.anchor.cfi);
+    state.epubEngine?.setTargetAnnotation(annotation.anchor.cfi, annotation.id);
     const badge = $('epubTargetBadge') || (() => {
       const el = document.createElement('div');
       el.id = 'epubTargetBadge';

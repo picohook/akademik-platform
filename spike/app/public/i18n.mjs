@@ -898,6 +898,7 @@ const DICT = {
   "Belgelerim’de aç": "Open in My documents",
   "Notu belgede aç": "Open note in document",
   "Notu kitapta aç": "Open note in book",
+  "Not hedefi": "Note target",
   "Kitabı aç": "Open the book",
   "Belge bulunamadı; not korunuyor.": "Document not found; the note is kept.",
   "Erişiminizde olmayan yayın": "Publication outside your access",
