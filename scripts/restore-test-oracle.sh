@@ -31,6 +31,27 @@ check() { # check <label> <expected> <actual>
   if [ "$2" = "$3" ]; then log "PASS  $1 = $3"; else log "FAIL  $1: expected '$2', got '$3'"; fail=1; fi
 }
 
+restore_status=failed
+restore_sha=''
+restore_scope=production
+[ "${RESTORE_SKIP_PROD_CHECKS:-0}" != "1" ] || restore_scope=generic
+if [ -n "${LIBREAD_OPS_STATUS_DIR:-}" ]; then
+  source "$(dirname "${BASH_SOURCE[0]}")/ops-status.sh"
+fi
+finish_restore() {
+  local exit_code=$?
+  trap - EXIT
+  if declare -F cleanup >/dev/null; then cleanup || { exit_code=1; restore_status=failed; }; fi
+  if [ -n "${LIBREAD_OPS_STATUS_DIR:-}" ]; then
+    if ! write_ops_status restore "$restore_status" "$restore_scope" "$restore_sha"; then
+      log "FAILED: could not publish restore status"
+      [ "$exit_code" -ne 0 ] || exit_code=1
+    fi
+  fi
+  exit "$exit_code"
+}
+trap finish_restore EXIT
+
 [ -f "$archive" ] && [ -f "$identity" ] || { log "archive or identity file not found"; exit 2; }
 command -v docker >/dev/null && command -v age >/dev/null || { log "docker and age are required"; exit 2; }
 
@@ -45,7 +66,7 @@ cleanup() {
   docker network rm "$net" >/dev/null 2>&1 || true
   if [ "${KEEP_WORKDIR:-0}" = "1" ]; then log "workdir kept: $work (contains secrets)"; else rm -rf "$work"; fi
 }
-trap cleanup EXIT
+restore_sha="$(sha256sum "$archive" | cut -d' ' -f1)"
 
 if [ -f "$archive.sha256" ]; then
   want="$(cut -d' ' -f1 <"$archive.sha256")"
@@ -127,4 +148,4 @@ for env_name in web-runtime.env web-release.env reader-integration.env; do
   else log "FAIL  config.tar has no $env_name"; fail=1; fi
 done
 
-if [ "$fail" -eq 0 ]; then log "RESULT: PASS"; else log "RESULT: FAIL"; exit 1; fi
+if [ "$fail" -eq 0 ]; then restore_status=success; log "RESULT: PASS"; else log "RESULT: FAIL"; exit 1; fi
