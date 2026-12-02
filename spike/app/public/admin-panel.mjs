@@ -259,12 +259,21 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     const scope = state.data?.scope;
     if (!tenant) return null;
     const platform = scope?.platform === true;
+    // platform describes the administrator's authority, not the rows returned by
+    // adminWorkspace(): users/collections/grants remain tenant-scoped for everyone.
+    const page = state.route?.name;
+    let label = t('Yalnız bu kurumun verileri');
+    if (page === 'admin.settings') {
+      label = t('Platform genelindeki okuyucu özelliklerini yönetin.');
+    } else if (['admin.works', 'admin.work', 'admin.workNew', 'admin.files'].includes(page)) {
+      label = ['Bu kurumun ve ortak kataloğun eserleri', 'Works from this institution and the shared catalogue'][getLang() === 'en' ? 1 : 0];
+    } else if (['admin.overview', 'admin.system'].includes(page)) {
+      label = ['Bu kurumun verileri · eser ve dosya sayıları ortak kataloğu içerir', 'This institution’s data · work and file counts include the shared catalogue'][getLang() === 'en' ? 1 : 0];
+    }
     return el('div', { class: 'adm-scope' },
       el('span', { class: 'adm-scope-dot', 'aria-hidden': 'true' }),
       el('strong', { text: tenant.name || tenant.id }),
-      el('span', { class: 'adm-scope-text', text: platform
-        ? t('Platform geneli · tüm kurumlar')
-        : t('Yalnız bu kurumun verileri') }),
+      el('span', { class: 'adm-scope-text', text: label }),
       el('span', { class: `adm-pill ${platform ? 'platform' : ''}`, text: roleLabel(scope?.role || '') }));
   }
 
