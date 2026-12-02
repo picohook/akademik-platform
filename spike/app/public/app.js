@@ -3687,7 +3687,14 @@ async function goToAnnotation(annotation) {
 async function goToAnnotationById(annotationId) {
   const id = String(annotationId || '');
   if (!id) return false;
-  const annotation = state.annotations.find((item) => String(item.id) === id);
+  let annotation = state.annotations.find((item) => String(item.id) === id);
+  // The reader loads annotations in parallel with the book. A note opened from
+  // Notlarım can arrive before that load finishes; wait briefly instead of
+  // showing "not found" and leaving the saved reading position in place.
+  for (let attempt = 0; !annotation && attempt < 30; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    annotation = state.annotations.find((item) => String(item.id) === id);
+  }
   if (!annotation) {
     toast(t('Not bulunamadı veya bu belgeye ait değil.'));
     return false;
