@@ -2,6 +2,35 @@
 
 Bu dosya yeni bir oturumda bağlam taşımak için kısa hafızadır. Uzun konuşma geçmişini tekrar okumayın.
 
+## Reader panel and in-place TR/EN — 2026-12-02 (live v167; Beta)
+
+**v167 is live.** Main merge `1e88b62a0c0d10e405f7cdebec4ea9d0e8c5be7b` (PR #121);
+merge tree `918d7063cebaec03086cb800647a232617a03406`. Image
+`libedge-oracle-v167:1e88b62-arm64`, ID
+`sha256:6158817f22722e7ebac39cb7f7a2ca258cf79c6dd8e2f9e2f908a33fc6f1a5d4`.
+Live `/api/config`: version 167, buildSha 1e88b62; translation Beta and local documents
+enabled; quotas unchanged at 3/min, 20/user/day, 60/global/day and attempts 40/120.
+No migration in v167.
+
+The reader footer panel toggle now controls `tocPanel` (not the catalogue sidebar), sits
+beside the bookmark in every design, and keeps visible label, tooltip, `aria-label`,
+`aria-controls` and `aria-expanded` synchronized. Language switching is in-place on library,
+reader, documents, notes and admin screens; it preserves selection, draft, user note text,
+reading position, document identity and translation source/target pair. `Çevir`/`Translate`
+is dictionary-backed; folder refresh uses a parameterized `{new, changed, missing}` sentence;
+admin repaint preserves unsaved fields/selections and the leave guard. User content is
+excluded from generic DOM translation.
+
+Targeted tests: local EPUB panels 78, reader panel/i18n matrix 216, language preservation 8,
+admin unsaved language 9, documents 39, translation UI 56+18, i18n 4/4. Live v167 acceptance
+passed for all three designs at desktop/390px, `Çevir`↔`Translate`, folder TR→EN→TR summary,
+and sidebar language switching, with **0** automatic translation requests. No existing user
+documents/notes or audit rows were modified.
+
+Primary rollback: stopped `libedge-oracle-v136-web-before-v167` + image
+`libedge-oracle-v166:8304e92-arm64`; v165 remains a deeper rollback. No migration to drop.
+Release record: `docs/deployments/2026-12-02-v167-reader-panel-i18n.md`.
+
 ## Local notes/folders, collection lifecycle and translation usage — 2026-12-02 (live v166; Beta)
 
 **v166 is live.** Main merge `8304e92883d06bc3f946775ddd48b8f631da13f0` (PR #120);
