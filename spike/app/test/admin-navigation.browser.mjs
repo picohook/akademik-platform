@@ -138,7 +138,7 @@ try {
   // ---- history boundaries are stated ------------------------------------------------
   await form.goto(base + '/admin/audit', { waitUntil: 'domcontentloaded' });
   await form.waitForFunction(() => document.querySelector('#adminContent h1')?.textContent === 'İşlem geçmişi');
-  check((await form.locator('#adminContent').innerText()).includes('son 100'), 'the activity page states its 100-record limit');
+  const auditText = await form.locator('#adminContent').innerText(); check(auditText.includes('Tarih, kullanıcı ve işlem türüyle filtreleyin') && auditText.includes('Sonraki sayfa'), 'the activity page states filters and pagination');
   await form.goto(`${base}/admin/works/${workId}`, { waitUntil: 'domcontentloaded' });
   await form.locator('.adm-tab', { hasText: 'İşlem geçmişi' }).click();
   await form.waitForTimeout(400);
@@ -152,3 +152,4 @@ try {
   server.kill();
   await new Promise((resolve) => setTimeout(resolve, 200));
 }
+
