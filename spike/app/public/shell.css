@@ -767,3 +767,8 @@ body.reader-open .reader-panel-toggle { display: inline-flex; }
 
 
 
+
+.adm-translation-usage { margin-top: 14px; }
+.adm-translation-usage h3 { font-size: 1rem; margin: 8px 0; }
+.adm-translation-usage .adm-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; padding: 0; list-style: none; }
+.adm-translation-usage .adm-list li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }

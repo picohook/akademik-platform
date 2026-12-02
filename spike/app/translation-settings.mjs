@@ -101,7 +101,7 @@ export function createTranslationSettingsStore({ withDb, withPlain = withDb, now
   async function usage(days = 30) {
     const span = Math.min(Math.max(Number(days) || 30, 1), 90);
     return withDb(async (client) => (await client.query(
-      `select to_char(day, 'YYYY-MM-DD') as day, scope, subject, used
+      `select to_char(day, 'YYYY-MM-DD') as day, scope, subject, used, attempts, failures, timeouts, latency_ms, samples
          from translation_usage_daily
         where day > (now() at time zone 'utc')::date - $1::int
         order by day desc, scope, used desc limit 500`,
@@ -110,3 +110,4 @@ export function createTranslationSettingsStore({ withDb, withPlain = withDb, now
   }
   return { get, save, usage };
 }
+

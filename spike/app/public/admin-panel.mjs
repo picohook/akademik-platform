@@ -1433,6 +1433,40 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       });
       return form;
     })() : null;
+    function translationUsageSummary(settings) {
+      const summary = settings.usageSummary || {};
+      const history = (settings.usage || []).filter((row) => row.scope === 'global').slice(0, 7);
+      const metric = (label, value) => el('li', null, el('span', { text: label }), el('strong', { text: value }));
+      const historyTable = el('div', { class: 'adm-table-wrap' },
+        el('table', { class: 'adm-table' },
+          el('thead', null, el('tr', null,
+            el('th', { text: t('Gün') }), el('th', { text: t('Başarılı') }), el('th', { text: t('Deneme') }), el('th', { text: t('Hata') }), el('th', { text: t('Ortalama gecikme') }))),
+          el('tbody', null, history.map((row) => {
+            const average = Number(row.samples || 0) > 0
+              ? `${Math.round(Number(row.latency_ms || 0) / Number(row.samples))} ms`
+              : t('Ölçüm yok');
+            return el('tr', null,
+              el('td', { text: row.day }),
+              el('td', { text: String(row.used ?? 0) }),
+              el('td', { text: String(row.attempts ?? 0) }),
+              el('td', { text: String(row.failures ?? 0) }),
+              el('td', { text: average }));
+          }))));
+      return el('div', { class: 'adm-translation-usage', id: 'adminTranslationUsage' },
+        el('h3', { text: t('Bugünkü çeviri kullanımı') }),
+        el('ul', { class: 'adm-list' },
+          metric(t('Başarılı'), String(summary.successful ?? 0)),
+          metric(t('Deneme'), String(summary.attempts ?? 0)),
+          metric(t('Kalan genel kota'), String(summary.remaining?.global ?? 0)),
+          metric(t('Kalan genel deneme'), String(summary.remaining?.globalAttempts ?? 0)),
+          metric(t('Kullanıcı kotası'), `${summary.remaining?.perUserDay ?? '—'} / ${summary.remaining?.perUserAttemptsDay ?? '—'}`),
+          metric(t('Hata'), String(summary.failures ?? 0)),
+          metric(t('Zaman aşımı'), String(summary.timeouts ?? 0)),
+          metric(t('Ortalama gecikme'), summary.averageLatencyMs == null ? t('Ölçüm yok') : `${summary.averageLatencyMs} ms`)),
+        el('p', { class: 'adm-hint', text: t('Yalnız sayaçlar ve gecikme toplamı tutulur; seçili metin, çeviri, dosya adı veya yol kaydedilmez. Geçmiş günler uydurulmaz.') }),
+        history.length ? historyTable : el('p', { class: 'adm-hint', text: t('Geçmiş ölçüm yok.') }));
+    }
+
     const localToggle = localDocs ? el('form', { class: 'adm-form' },
       el('div', { class: 'adm-toggle-row' },
         el('div', null,
@@ -1510,7 +1544,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Çeviri') }),
           el('span', { class: `adm-state ${translation?.active ? 'ok' : 'warn'}`, text: translation?.active ? t('Açık ve çalışıyor') : t('Kapalı') })),
-        translation ? translationForm : placeholder(t('Çeviri ayarı okunamadı.'), t('Çeviri varsayılan kapalıdır ve yalnızca platform yöneticisine açıktır.'))),
+        translation ? el('div', null, translationForm, translationUsageSummary(translation)) : placeholder(t('Çeviri ayarı okunamadı.'), t('Çeviri varsayılan kapalıdır ve yalnızca platform yöneticisine açıktır.'))),
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Belgelerim') })),
         localToggle || placeholder(t('Belgelerim ayarı okunamadı.'), t('Güvenli varsayılan kapalı; ayar yalnızca platform yöneticisine açık.'))),

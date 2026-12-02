@@ -4247,6 +4247,27 @@ async function handleRequest(req, res) {
         const [stored, status, usage] = await Promise.all([
           translationSettings.get(), translationService.current(), translationSettings.usage(30),
         ]);
+        const today = new Date().toISOString().slice(0, 10);
+        const globalToday = usage.find((row) => row.day === today && row.scope === 'global') || {};
+        const used = Number(globalToday.used || 0);
+        const attempts = Number(globalToday.attempts || 0);
+        const samples = Number(globalToday.samples || 0);
+        const latency = Number(globalToday.latency_ms || 0);
+        const usageSummary = {
+          day: today,
+          successful: used,
+          attempts,
+          failures: Number(globalToday.failures || 0),
+          timeouts: Number(globalToday.timeouts || 0),
+          samples,
+          averageLatencyMs: samples > 0 ? Math.round(latency / samples) : null,
+          remaining: {
+            global: Math.max(0, Number(status.cfg.perGlobalDay || 0) - used),
+            globalAttempts: Math.max(0, Number(status.cfg.perGlobalAttemptsDay || 0) - attempts),
+            perUserDay: Number(status.cfg.perUserDay || 0),
+            perUserAttemptsDay: Number(status.cfg.perUserAttemptsDay || 0),
+          },
+        };
         json(res, 200, {
           envEnabled: translationService.enabled,
           active: status.active,
@@ -4261,6 +4282,7 @@ async function handleRequest(req, res) {
             perUserAttemptsDay: status.cfg.perUserAttemptsDay,
             perGlobalAttemptsDay: status.cfg.perGlobalAttemptsDay,
           },
+          usageSummary,
           usage,
         });
         return;
