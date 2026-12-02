@@ -8,6 +8,7 @@
 import { t, getLang } from '/i18n.mjs?v=23';
 import { grantMatchesBook, grantState } from '/access-rules.mjs';
 import { el } from '/ui.mjs';
+import { ADMIN_WARNINGS, warningForRoute } from '/admin-warnings.mjs';
 
 const SECTIONS = [
   {
@@ -203,7 +204,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     const link = event.target.closest('a[data-link]');
     if (!link) return;
     const url = new URL(link.href, window.location.origin);
-    if (url.pathname === state.route.path) return;
+    if (`${url.pathname}${url.search}` === state.routeUrl) return;
     if (window.confirm(t('Kaydedilmemiş değişiklikler var. Bu sayfadan ayrılınsın mı?'))) {
       state.formDirty = false;
     } else {
@@ -275,6 +276,14 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       el('strong', { text: tenant.name || tenant.id }),
       el('span', { class: 'adm-scope-text', text: label }),
       el('span', { class: `adm-pill ${platform ? 'platform' : ''}`, text: roleLabel(scope?.role || '') }));
+  }
+
+  function warningBanner() {
+    const warning = warningForRoute(state.route);
+    if (!warning) return null;
+    return el('div', { class: 'adm-toolbar', role: 'status' },
+      el('strong', { text: `${t('Dikkat gerektirenler')}: ${t(warning.label)}` }),
+      el('a', { class: 'adm-btn', href: warning.path, 'data-link': true, text: t('Tümü') }));
   }
 
   function placeholder(title, text) {
@@ -394,10 +403,11 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     const groups = state.data?.groups || [];
     const assets = works.flatMap((work) => work.assets || []);
     const activeGrants = (state.grants || []).filter((grant) => grant.status === 'active').length;
-    const unlinked = assets.filter((asset) => !asset.storage_key).length;
-    const noAssets = works.filter((work) => !(work.assets || []).length).length;
-    const noCollections = works.filter((work) => !(work.collection_ids || []).length).length;
-    const emptyCollections = collections.filter((collection) => !collection.item_count).length;
+    const unlinked = assets.filter(ADMIN_WARNINGS['missing-storage'].matches).length;
+    const noAssets = works.filter(ADMIN_WARNINGS['no-assets'].matches).length;
+    const noCollections = works.filter(ADMIN_WARNINGS['no-collection'].matches).length;
+    const emptyCollections = collections.filter(ADMIN_WARNINGS['empty-collection'].matches).length;
+    const warningCounts = { 'no-assets': noAssets, 'missing-storage': unlinked, 'no-collection': noCollections, 'empty-collection': emptyCollections };
     const byFormat = (format) => assets.filter((asset) => String(asset.format).toLowerCase() === format).length;
     const metrics = [
       { label: 'Eser', value: works.length, note: `${noAssets} ${t('dosyasız')}` },
@@ -425,10 +435,10 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
           el('h2', { text: t('Dikkat gerektirenler') }),
           el('span', { class: 'adm-hint', text: t('Yalnız ölçülen kayıtlardan hesaplanır.') })),
         el('ul', { class: 'adm-list' },
-          el('li', null, el('strong', { text: `${noAssets} ${t('eser')}` }), el('span', { text: t('hiç dosya kaydı yok') })),
-          el('li', null, el('strong', { text: `${unlinked} ${t('dosya')}` }), el('span', { text: t('depolama anahtarı boş; dosya açılamaz') })),
-          el('li', null, el('strong', { text: `${noCollections} ${t('eser')}` }), el('span', { text: t('hiç koleksiyonda değil') })),
-          el('li', null, el('strong', { text: `${emptyCollections} ${t('koleksiyon')}` }), el('span', { text: t('içinde eser yok') })))),
+          Object.entries(ADMIN_WARNINGS).map(([key, warning]) =>
+            el('li', null, el('a', { class: 'adm-row-link', href: `${warning.path}?warning=${key}`, 'data-link': true },
+              el('strong', { text: `${warningCounts[key]} ${t(warning.unit)} ` }),
+              el('span', { text: t(warning.label) })))))),
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Bölümler') })),
         el('div', { class: 'adm-quick' }, quick.map((item) => el('a', { class: 'adm-quick-link', href: item.path, 'data-link': true },
@@ -607,6 +617,8 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
   function workRows() {
     const query = state.query.trim().toLocaleLowerCase('tr');
     return (state.data?.works || []).filter((work) => {
+      const warning = warningForRoute(state.route);
+      if (warning && !warning.matches(work)) return false;
       if (state.format === 'missing') {
         if ((work.assets || []).length && (work.assets || []).every((asset) => asset.storage_key)) return false;
       } else if (state.format && !(work.assets || []).some((asset) => String(asset.format).toLowerCase() === state.format)) {
@@ -630,6 +642,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
           el('a', { class: 'adm-btn primary', href: '/admin/works/new', 'data-link': true, id: 'adminAddWork', text: `+ ${t('Eser ekle')}` }),
           el('a', { class: 'adm-btn', href: '/admin/collections', 'data-link': true, text: t('Koleksiyonlar') }))),
       scopeBanner(),
+      warningBanner(),
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-toolbar' },
           el('label', { class: 'adm-search' },
@@ -934,7 +947,8 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
   }
 
   function renderCollections() {
-    const collections = state.data?.collections || [];
+    const warning = warningForRoute(state.route);
+    const collections = (state.data?.collections || []).filter(collection => !warning || warning.matches(collection));
     const createForm = el('form', { class: 'adm-inline-form' },
       el('label', { class: 'adm-field' }, el('span', { text: t('Yeni koleksiyon') }),
         el('input', { name: 'title', required: true, maxlength: '160', placeholder: t('Örn. Tıp Fakültesi') })),
@@ -966,6 +980,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
           el('h1', { text: t('Koleksiyonlar') }),
           el('p', { class: 'adm-lede', text: t('Koleksiyonlar eserleri gruplar; koleksiyon kapsamlı grant’in erişimini belirler.') }))),
       scopeBanner(),
+      warningBanner(),
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Yeni koleksiyon') })), createForm),
       el('section', { class: 'adm-card' },
@@ -1101,7 +1116,9 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     const works = state.data?.works || [];
     const rows = [];
     for (const work of works) for (const asset of work.assets || []) rows.push({ work, asset, format: String(asset.format).toLowerCase() });
+    const warning = warningForRoute(state.route);
     const filtered = rows.filter((row) => {
+      if (warning && !warning.matches(row.asset)) return false;
       if (state.format && state.format !== 'missing' && state.format !== 'restricted' && row.format !== state.format) return false;
       if (state.format === 'missing' && row.asset.storage_key) return false;
       if (state.format === 'restricted' && row.asset.access_status === 'open') return false;
@@ -1121,6 +1138,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
           el('h1', { text: t('Dosyalar ve formatlar') }),
           el('p', { class: 'adm-lede', text: t('Her format etiketi gerçek bir asset kaydından gelir; olmayan format gösterilmez.') }))),
       scopeBanner(),
+      warningBanner(),
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-chips' }, chips.map(([value, label]) => el('button', {
           type: 'button', class: `adm-chip${state.format === value ? ' active' : ''}`, 'aria-pressed': String(state.format === value),
@@ -1816,9 +1834,11 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
   function show(route) {
     state.route = route;
     state.routeUrl = `${window.location.pathname}${window.location.search}`;
-    const key = `${route.name}:${route.params.id || ''}`;
+    const key = `${route.name}:${route.params.id || ''}:${route.query?.get('warning') || ''}`;
     if (state.lastKey !== key) {
       state.lastKey = key;
+      state.query = '';
+      state.format = '';
       if (route.name === 'admin.work' || route.name === 'admin.collection') state.section = 'record';
       state.diagnosis = null;
       state.activity = null;
