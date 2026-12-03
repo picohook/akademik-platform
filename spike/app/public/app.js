@@ -1,3 +1,4 @@
+import '/vendor/pdfjs/compat.mjs';
 import { createLibrary } from '/library.mjs';
 import { createDesigns } from '/library-designs.mjs';
 import { coverFor } from '/library-covers.mjs';
@@ -79,7 +80,7 @@ for (const button of document.querySelectorAll('[data-lang-toggle]')) {
 }
 import { findWholeWord, findFuzzyWord, foldChars, normalizeSearch } from '/search.mjs?v=1';
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.mjs';
+pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.compat.mjs';
 
 function readCookie(name) {
   const prefix = `${name}=`;
