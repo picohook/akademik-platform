@@ -66,7 +66,10 @@
 // v55: read-aloud voice privacy (read-aloud.mjs, app.js, index.html, styles.css): automatic
 // selection is local-only, online voices need per-voice consent, and the player has a consent
 // control. A cached v54 shell would pair the new read-aloud module with the old markup.
-const CACHE = 'akademik-shell-v55';
+// v56: load the PDF.js compatibility polyfills before pdf.mjs and the worker (vendor/pdfjs/compat.mjs,
+// vendor/pdfjs/pdf.worker.compat.mjs, app.js, index.html). Rebased after v55, so the shell name is
+// advanced again: a cached v55 shell would not include the new worker entry point or compat module.
+const CACHE = 'akademik-shell-v56';
 const SHELL = [
   '/',
   '/styles.css',
@@ -104,6 +107,8 @@ const SHELL = [
   '/local-folders.mjs',
   '/vendor/pdfjs/pdf.mjs',
   '/vendor/pdfjs/pdf.worker.mjs',
+  '/vendor/pdfjs/compat.mjs',
+  '/vendor/pdfjs/pdf.worker.compat.mjs',
   '/vendor/epubjs/jszip.min.js',
   '/vendor/epubjs/epub.min.js',
   '/manifest.webmanifest',
