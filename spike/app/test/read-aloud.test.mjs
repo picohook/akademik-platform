@@ -52,33 +52,123 @@ test('punctuation-only and empty pieces are dropped', () => {
 const VOICES = [
   { voiceURI: 'tr-local', name: 'Tolga', lang: 'tr-TR', localService: true, default: false },
   { voiceURI: 'tr-natural', name: 'Microsoft Emel Online (Natural) - Turkish', lang: 'tr-TR', localService: false },
+  { voiceURI: 'tr-unknown', name: 'Natural but unclassified', lang: 'tr-TR' },
   { voiceURI: 'en-1', name: 'Samantha', lang: 'en-US', localService: true, default: true },
   { voiceURI: 'en-underscore', name: 'Android English', lang: 'en_GB', localService: true },
 ];
 
 test('voices are matched by base language, including the Android underscore form', () => {
-  assert.deepEqual(voicesFor(VOICES, 'tr').map((v) => v.voiceURI).sort(), ['tr-local', 'tr-natural']);
+  assert.deepEqual(voicesFor(VOICES, 'tr').map((v) => v.voiceURI).sort(), ['tr-local', 'tr-natural', 'tr-unknown']);
   assert.deepEqual(voicesFor(VOICES, 'en').map((v) => v.voiceURI).sort(), ['en-1', 'en-underscore']);
   assert.deepEqual(voicesFor(VOICES, 'de'), []);
 });
 
-test('the natural/online voice wins by default, a remembered voice wins over that, and none means null', () => {
-  assert.equal(pickVoice(VOICES, 'tr', '').voiceURI, 'tr-natural');
+test('automatic selection uses a local voice and never a remote or unclassified name', () => {
+  assert.equal(pickVoice(VOICES, 'tr', '').voiceURI, 'tr-local');
   assert.equal(pickVoice(VOICES, 'tr', 'tr-local').voiceURI, 'tr-local');
-  assert.equal(pickVoice(VOICES, 'tr', 'en-1').voiceURI, 'tr-natural', 'a remembered voice of another language is ignored');
+  assert.equal(pickVoice(VOICES, 'tr', 'en-1').voiceURI, 'tr-local', 'a remembered voice of another language is ignored');
   assert.equal(pickVoice(VOICES, 'de', ''), null);
   assert.equal(pickVoice([], 'tr', ''), null);
+  assert.equal(pickVoice([VOICES[1], VOICES[2]], 'tr', ''), null, 'remote and unknown voices are not automatic');
+  assert.equal(pickVoice([VOICES[2]], 'tr', ''), null, 'localService undefined is not local');
+});
+
+test('a remote voice is usable only when the caller explicitly allows that voice', () => {
+  assert.equal(pickVoice(VOICES, 'tr', 'tr-natural', { allowRemote: (v) => v.voiceURI === 'tr-natural' }).voiceURI, 'tr-natural');
+  assert.equal(pickVoice(VOICES, 'tr', 'tr-natural').voiceURI, 'tr-local', 'preference alone is not consent');
+  assert.equal(pickVoice([VOICES[1]], 'tr', 'tr-natural', { allowRemote: (v) => v.voiceURI === 'other' }), null, 'a different remote voice is not allowed');
+});
+
+test('with only remote voices, speech is not started and no_voice is reported', async () => {
+  const speech = fakeSpeech([VOICES[1]]);
+  const player = createReadAloud({ speech, source: fakeSource([['A.']], { lang: 'tr' }) });
+  await player.start(); await settle();
+  assert.equal(speech.spoken.length, 0, 'speechSynthesis is never asked to use its default voice');
+  assert.equal(player.state().error, 'no_voice');
+});
+
+test('a remembered remote voice is not consent: the local voice is used instead', async () => {
+  const speech = fakeSpeech();
+  const player = createReadAloud({
+    speech, source: fakeSource([['Merhaba.']], { lang: 'tr' }), initial: { voiceURI: 'tr-natural' },
+  });
+  await player.start(); await settle();
+  assert.equal(speech.spoken[0].options.voice.voiceURI, 'tr-local');
+});
+
+test('an explicitly allowed remote voice is used, and consent is scoped to that voice', async () => {
+  const voices = [...VOICES, { voiceURI: 'tr-natural-2', name: 'Another online voice', lang: 'tr-TR', localService: false }];
+  const speech = fakeSpeech(voices);
+  const allowed = new Set(['tr-natural']);
+  const player = createReadAloud({
+    speech, source: fakeSource([['Merhaba.']], { lang: 'tr' }), initial: { voiceURI: 'tr-natural' },
+    allowRemote: (voice) => allowed.has(voice.voiceURI),
+  });
+  await player.start(); await settle();
+  assert.equal(speech.spoken[0].options.voice.voiceURI, 'tr-natural');
+  player.setVoice('tr-natural-2'); await settle();
+  assert.equal(speech.spoken.at(-1).options.voice.voiceURI, 'tr-local', 'the second remote voice was not approved');
+});
+
+test('withdrawing consent blocks that remote voice but keeps the local fallback', async () => {
+  const speech = fakeSpeech();
+  let allowed = true;
+  const player = createReadAloud({
+    speech, source: fakeSource([['Merhaba.']], { lang: 'tr' }), initial: { voiceURI: 'tr-natural' },
+    allowRemote: () => allowed,
+  });
+  await player.start(); await settle();
+  assert.equal(speech.spoken[0].options.voice.voiceURI, 'tr-natural');
+  allowed = false;
+  player.setVoice('tr-natural'); await settle();
+  assert.equal(speech.spoken.at(-1).options.voice.voiceURI, 'tr-local', 'withdrawn consent falls back to local');
+});
+
+test('localService undefined is not treated as local by the controller', async () => {
+  const speech = fakeSpeech([VOICES[2]]);
+  const player = createReadAloud({ speech, source: fakeSource([['A.']], { lang: 'tr' }) });
+  await player.start(); await settle();
+  assert.equal(speech.spoken.length, 0);
+  assert.equal(player.state().error, 'no_voice');
+});
+
+test('when the selected local voice disappears the next sentence uses another local voice only', async () => {
+  const local2 = { voiceURI: 'tr-local-2', name: 'Zzz second device voice', lang: 'tr-TR', localService: true };
+  const speech = fakeSpeech([VOICES[0], local2, VOICES[1]]);
+  const player = createReadAloud({ speech, source: fakeSource([['One.', 'Two.']], { lang: 'tr' }) });
+  await player.start(); await settle();
+  assert.equal(speech.spoken[0].options.voice.voiceURI, 'tr-local');
+  speech.voices = [local2, VOICES[1]];
+  speech.finish(); await settle();
+  assert.deepEqual(speech.spoken.map((s) => s.options.voice.voiceURI), ['tr-local', 'tr-local-2']);
+});
+
+test('a language change and an error fallback never select an unapproved remote voice', async () => {
+  const speech = fakeSpeech([VOICES[0]]);
+  const source = fakeSource([['One.', 'Two.']], { lang: 'tr' });
+  const player = createReadAloud({ speech, source });
+  await player.start(); await settle();
+  assert.equal(speech.spoken.length, 1);
+  source.lang = () => 'de'; // no German voice is available
+  speech.fail(0); await settle();
+  assert.equal(speech.spoken.length, 1, 'no default/remote voice is started after the error');
+  assert.equal(player.state().error, 'no_voice');
+  speech.voices = [VOICES[1]]; // only an unapproved remote Turkish voice now exists
+  source.lang = () => 'tr';
+  player.setVoice('tr-natural'); await settle();
+  assert.equal(speech.spoken.length, 1, 'a remote voice without consent is not started');
 });
 
 // ---- controller --------------------------------------------------------------------------
 
 // A fake engine that completes an utterance only when the test says so.
-function fakeSpeech() {
+function fakeSpeech(voices = VOICES) {
   const spoken = [];
   const engine = {
     spoken,
+    voices: [...voices],
     cancelled: 0,
-    getVoices: () => VOICES,
+    getVoices: () => engine.voices,
     speak(text, options, handlers) {
       const record = { text, options, handlers, cancelled: false };
       spoken.push(record);
@@ -167,7 +257,7 @@ test('the engine receives language, rate and the best voice', async () => {
   const options = speech.spoken[0].options;
   assert.equal(options.lang, 'tr');
   assert.equal(options.rate, 1.5);
-  assert.equal(options.voice.voiceURI, 'tr-natural');
+  assert.equal(options.voice.voiceURI, 'tr-local');
 });
 
 test('start can begin in the middle of a segment (reading from a selection)', async () => {

@@ -224,12 +224,26 @@ try {
   await page.waitForFunction(() => window.__spoken.at(-1).rate === 2);
   same(await page.evaluate(() => window.__spoken.at(-1).rate), 2, 'new rate reaches the voice');
 
-  // voice choice: the best English voice is picked by default, a chosen one is used
+  // voice choice: a device voice is picked by default, a chosen one is used
   await page.locator('#raMoreLabel').click();
-  same(await page.locator('#raVoice option').allInnerTexts(), ['Otomatik (en iyi ses)', 'Test Natural English', 'Test Plain English'], 'only voices of the book language are offered');
+  same(await page.locator('#raVoice option').allInnerTexts(), ['Otomatik (cihaz sesi)', 'Test Natural English (çevrimiçi)', 'Test Plain English'], 'only voices of the book language are offered, with online voices marked');
   await page.selectOption('#raVoice', 'en-plain');
   await page.waitForFunction(() => window.__spoken.at(-1).voice === 'en-plain');
   same(await page.evaluate(() => window.__spoken.at(-1).voice), 'en-plain', 'the chosen voice is used');
+
+  // an online voice needs a clear confirmation, and consent can be withdrawn
+  const dialogs = [];
+  page.on('dialog', async (dialog) => { dialogs.push(dialog.message()); await dialog.accept(); });
+  await page.selectOption('#raVoice', 'en-natural');
+  await page.waitForFunction(() => window.__spoken.at(-1).voice === 'en-natural');
+  check(dialogs.length === 1 && /sağlayıcı/.test(dialogs[0]), 'selecting an online voice asks for consent: ' + dialogs.join(' | '));
+  check(await page.locator('#raConsentRow').isVisible(), 'the consent control is visible for an online voice');
+  check(await page.locator('#raConsent').isChecked(), 'an accepted online voice is checked');
+  check(await page.evaluate(() => Boolean(JSON.parse(localStorage.getItem('readAloudRemoteVoiceConsent') || '{}').voices?.['en-natural'])), 'consent is stored separately for that voice');
+  await page.locator('#raConsent').uncheck();
+  await page.waitForFunction(() => window.__spoken.at(-1).voice === 'en-plain');
+  check(await page.locator('#raConsentRow').isHidden(), 'withdrawing consent hides the online consent control');
+  check(await page.evaluate(() => !JSON.parse(localStorage.getItem('readAloudRemoteVoiceConsent') || '{}').voices?.['en-natural']), 'withdrawn consent is removed');
   await page.evaluate(() => { window.__speechMs = 40; });
 
   // it turns the page by itself and reads on, then finishes

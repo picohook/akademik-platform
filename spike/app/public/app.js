@@ -23,7 +23,7 @@ import {
   deleteLocalDocumentNote, saveLocalDocumentProgress, getLocalDocumentProgress,
   exportLocalData, importLocalData, hashFile,
 } from '/local-documents.mjs';
-import { RATES, createBrowserSpeech, createReadAloud, voicesFor } from '/read-aloud.mjs';
+import { RATES, createBrowserSpeech, createReadAloud, isLocalVoice, voicesFor } from '/read-aloud.mjs';
 import { createEpubSource, createPdfSource } from '/read-aloud-sources.mjs';
 
 // A page whose HTML is older than its scripts heals itself once. The HTML names its build in the script URL
@@ -1186,16 +1186,22 @@ async function submitTranslation() {
   }
 }
 
-// ---- Sesli oku: the book read aloud with the device's own voices (nothing leaves the device) ----
+// ---- Sesli oku: the book read aloud through the browser's Web Speech API ----
 const RA_WORDS = {
   listen: ['Sesli oku', 'Read aloud'], listenFromHere: ['Dinle', 'Listen'], region: ['Sesli okuma', 'Read aloud'],
   prev: ['Önceki cümle', 'Previous sentence'], next: ['Sonraki cümle', 'Next sentence'],
   play: ['Oynat', 'Play'], pause: ['Duraklat', 'Pause'], close: ['Kapat', 'Close'],
   speed: ['Hız', 'Speed'], voice: ['Ses', 'Voice'], sleep: ['Uyku zamanlayıcısı', 'Sleep timer'], more: ['Ses ve zamanlayıcı', 'Voice and timer'],
   skip: ['Üst/alt bilgi, sayfa numarası ve dipnotları atla', 'Skip headers, footers, page numbers and footnotes'],
-  auto: ['Otomatik (en iyi ses)', 'Automatic (best voice)'], off: ['Kapalı', 'Off'], min: ['dk', 'min'],
+  auto: ['Otomatik (cihaz sesi)', 'Automatic (device voice)'], off: ['Kapalı', 'Off'], min: ['dk', 'min'],
   reading: ['Okunuyor', 'Reading'], paused: ['Duraklatıldı', 'Paused'], loading: ['Hazırlanıyor…', 'Preparing…'],
   done: ['Okuma bitti.', 'Finished reading.'], ready: ['Hazır', 'Ready'],
+  voiceOnline: [' (çevrimiçi)', ' (online)'],
+  remoteConsentAsk: ['Bu çevrimiçi ses metni ses sağlayıcısına gönderebilir. Onaylıyor musunuz?', 'This online voice may send the text to its speech provider. Do you allow it?'],
+  remoteConsentLabel: ['Bu çevrimiçi sesin metni sağlayıcıya göndermesine izin ver', 'Allow this online voice to send text to its provider'],
+  remoteConsentHint: ['Bu ses çevrimiçi olabilir; metin sağlayıcıya gönderilebilir.', 'This voice may be online; text may be sent to its provider.'],
+  noLocalVoice: ['Bu cihazda bu dil için yerel ses yok. Çevrimiçi bir ses seçip onaylayın.', 'There is no device voice for this language. Choose an online voice and allow it.'],
+  noVoice: ['Bu dil için kullanılabilir ses yok. Çevrimiçi ses seçip onaylayın.', 'No usable voice for this language. Choose an online voice and allow it.'],
 };
 const raWord = (key) => RA_WORDS[key][getLang() === 'en' ? 1 : 0];
 const raSpeech = createBrowserSpeech(window);
@@ -1205,8 +1211,12 @@ const raPlay = $('raPlay');
 const raVoice = $('raVoice');
 const raRate = $('raRate');
 const raSleep = $('raSleep');
+const raConsent = $('raConsent');
+const raConsentRow = $('raConsentRow');
 const hlListen = $('hlListen');
 const RA_PREFS_KEY = 'readAloudPrefs';
+const RA_CONSENT_KEY = 'readAloudRemoteVoiceConsent';
+const RA_CONSENT_VERSION = 1;
 
 function raPrefs() {
   try { return JSON.parse(localStorage.getItem(RA_PREFS_KEY) || '{}') || {}; } catch { return {}; }
@@ -1216,6 +1226,36 @@ function raSavePrefs(patch) {
     const next = { ...raPrefs(), ...patch };
     localStorage.setItem(RA_PREFS_KEY, JSON.stringify(next));
   } catch { /* storage may be disabled */ }
+}
+// Remote-voice consent is intentionally separate from the saved preference:
+// a remembered online voice is not an approval to send text to its provider.
+function raConsentState() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RA_CONSENT_KEY) || '{}');
+    if (raw?.version !== RA_CONSENT_VERSION || !raw.voices || typeof raw.voices !== 'object') return { version: RA_CONSENT_VERSION, voices: {} };
+    return raw;
+  } catch { return { version: RA_CONSENT_VERSION, voices: {} }; }
+}
+function raHasRemoteConsent(uri) {
+  return Boolean(uri && raConsentState().voices[uri]);
+}
+function raSetRemoteConsent(uri, allowed) {
+  if (!uri) return;
+  try {
+    const current = raConsentState();
+    const voices = { ...current.voices };
+    if (allowed) voices[uri] = true; else delete voices[uri];
+    localStorage.setItem(RA_CONSENT_KEY, JSON.stringify({ version: RA_CONSENT_VERSION, voices }));
+  } catch { /* storage may be disabled: no approval means no remote speech */ }
+}
+const raVoiceFor = (uri) => voicesFor(raSpeech.getVoices(), raLang()).find((voice) => voice.voiceURI === uri) || null;
+function raUpdateConsent() {
+  const voice = raVoiceFor(raVoice.value);
+  const remote = Boolean(voice && !isLocalVoice(voice));
+  if (raConsentRow) raConsentRow.hidden = !remote;
+  if (raConsent) raConsent.checked = Boolean(remote && raHasRemoteConsent(voice.voiceURI));
+  $('raConsentLabel').textContent = raWord('remoteConsentLabel');
+  if (remote && !raConsent.checked) $('raHint').textContent = raWord('remoteConsentHint');
 }
 const raSkipChrome = () => raPrefs().skipChrome !== false;
 // The text items in the top and bottom tenth of a PDF page, read from the file itself (the page need not be drawn).
@@ -1285,10 +1325,16 @@ function raFillVoices() {
   const lang = raLang();
   const voices = voicesFor(raSpeech.getVoices(), lang);
   const saved = raPrefs().voices?.[lang] || '';
+  const savedVoice = voices.find((voice) => voice.voiceURI === saved);
+  const savedUsable = Boolean(savedVoice && (isLocalVoice(savedVoice) || raHasRemoteConsent(savedVoice.voiceURI)));
   raVoice.replaceChildren(new Option(raWord('auto'), ''));
-  for (const voice of voices) raVoice.append(new Option(voice.name, voice.voiceURI));
-  raVoice.value = voices.some((voice) => voice.voiceURI === saved) ? saved : '';
-  $('raHint').textContent = voices.length ? '' : t('Bu cihazda bu dil için ses yok; varsayılan ses kullanılacak.');
+  for (const voice of voices) {
+    raVoice.append(new Option(voice.name + (isLocalVoice(voice) ? '' : raWord('voiceOnline')), voice.voiceURI));
+  }
+  raVoice.value = savedUsable ? saved : '';
+  const hasLocal = voices.some(isLocalVoice);
+  $('raHint').textContent = hasLocal ? '' : raWord(voices.length ? 'noLocalVoice' : 'noVoice');
+  raUpdateConsent();
 }
 
 function raLabels() {
@@ -1350,7 +1396,7 @@ function raRender(s) {
   const key = s.status + '|' + s.error + '|' + s.finished;
   if (key !== raStatusKey) {
     raStatusKey = key;
-    const errors = { no_text: 'Burada okunabilir metin bulunamadı.', speech_failed: 'Ses motoru yanıt vermedi. Tarayıcının ses ayarlarını kontrol edin.', speech_stalled: 'Ses motoru yanıt vermedi. Tarayıcının ses ayarlarını kontrol edin.' };
+    const errors = { no_text: 'Burada okunabilir metin bulunamadı.', no_voice: raWord('noVoice'), speech_failed: 'Ses motoru yanıt vermedi. Tarayıcının ses ayarlarını kontrol edin.', speech_stalled: 'Ses motoru yanıt vermedi. Tarayıcının ses ayarlarını kontrol edin.' };
     $('raStatus').textContent = s.error ? t(errors[s.error] || errors.speech_failed)
       : (s.finished ? raWord('done') : raWord(s.status === 'playing' ? 'reading' : (s.status === 'paused' ? 'paused' : (s.status === 'loading' ? 'loading' : 'ready'))));
   }
@@ -1367,6 +1413,7 @@ function raEnsure() {
   readAloud = createReadAloud({
     speech: raSpeech, source: raSource(), onChange: raRender,
     initial: { rate: RATES.includes(prefs.rate) ? prefs.rate : 1, voiceURI: prefs.voices?.[raLang()] || '' },
+    allowRemote: (voice) => raHasRemoteConsent(voice?.voiceURI),
   });
   return readAloud;
 }
@@ -1401,7 +1448,7 @@ function raReset() {
   raMedia('idle');
 }
 
-const raMarkup = ['raPlayer', 'raBtn', 'raPlay', 'raPrev', 'raNext', 'raClose', 'raStatus', 'raRate', 'raRateLabel', 'raVoice', 'raVoiceLabel', 'raSleep', 'raSleepLabel', 'raSkip', 'raSkipLabel', 'raHint', 'raMoreLabel', 'hlListen']
+const raMarkup = ['raPlayer', 'raBtn', 'raPlay', 'raPrev', 'raNext', 'raClose', 'raStatus', 'raRate', 'raRateLabel', 'raVoice', 'raVoiceLabel', 'raConsentRow', 'raConsent', 'raConsentLabel', 'raSleep', 'raSleepLabel', 'raSkip', 'raSkipLabel', 'raHint', 'raMoreLabel', 'hlListen']
   .every((id) => document.getElementById(id));
 if (raMarkup) {
   raLabels();
@@ -1421,8 +1468,34 @@ if (raMarkup) {
   raRate.addEventListener('change', () => { const rate = Number(raRate.value); raSavePrefs({ rate }); readAloud?.setRate(rate); });
   raVoice.addEventListener('change', () => {
     const lang = raLang();
+    const chosen = raVoiceFor(raVoice.value);
+    const previous = raPrefs().voices?.[lang] || '';
+    if (chosen && !isLocalVoice(chosen) && !raHasRemoteConsent(chosen.voiceURI)) {
+      if (!window.confirm(raWord('remoteConsentAsk'))) {
+        const previousVoice = raVoiceFor(previous);
+        const previousUsable = Boolean(previousVoice && (isLocalVoice(previousVoice) || raHasRemoteConsent(previousVoice.voiceURI)));
+        raVoice.value = previousUsable ? previous : '';
+        raUpdateConsent();
+        return;
+      }
+      raSetRemoteConsent(chosen.voiceURI, true);
+    }
     raSavePrefs({ voices: { ...(raPrefs().voices || {}), [lang]: raVoice.value } });
     readAloud?.setVoice(raVoice.value);
+    raUpdateConsent();
+  });
+  raConsent.addEventListener('change', () => {
+    const lang = raLang();
+    const chosen = raVoiceFor(raVoice.value);
+    if (!chosen || isLocalVoice(chosen)) return;
+    raSetRemoteConsent(chosen.voiceURI, raConsent.checked);
+    if (!raConsent.checked) {
+      raSavePrefs({ voices: { ...(raPrefs().voices || {}), [lang]: '' } });
+      raVoice.value = '';
+      readAloud?.setVoice('');
+    }
+    raUpdateConsent();
+    raFillVoices();
   });
   $('raSkip').addEventListener('change', () => raSavePrefs({ skipChrome: $('raSkip').checked }));
   raSleep.addEventListener('change', () => readAloud?.setSleep(Number(raSleep.value)));
