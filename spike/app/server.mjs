@@ -1,3 +1,4 @@
+import { readOpsStatus } from './ops-status.mjs';
 import { createLibraryApi } from './library-api.mjs';
 import { sortBooks } from './public/library-model.mjs';
 import { createStorage, serveStoredAsset } from './storage.mjs';
@@ -3859,6 +3860,15 @@ async function handleRequest(req, res) {
       } catch (error) {
         collectionError(error, res, 'DELETE /api/admin/collections/:id/items/:workId');
       }
+      return;
+    }
+    if (pathname === '/api/admin/ops-status') {
+      if (auth.role !== 'admin' || auth.tenantId !== TENANT_ID) {
+        json(res, 403, { error: 'yetkiniz yok' }); return;
+      }
+      res.setHeader('cache-control', 'no-store');
+      if (req.method !== 'GET') { json(res, 405, { error: 'method not allowed' }); return; }
+      json(res, 200, await readOpsStatus());
       return;
     }
     if (pathname === '/api/admin/workspace' && req.method === 'GET') {

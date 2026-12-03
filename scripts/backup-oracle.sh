@@ -143,4 +143,11 @@ for f in "${old[@]}"; do
 done
 
 date -u +%FT%TZ >"$BACKUP_DIR/last-success"
+# Publish only after archive creation, optional offsite verification and retention succeed.
+if [ -n "${LIBREAD_OPS_STATUS_DIR:-}" ]; then
+  source "$(dirname "${BASH_SOURCE[0]}")/ops-status.sh"
+  status_scope=local
+  [ -z "$BACKUP_RCLONE_REMOTE" ] || status_scope=offsite
+  write_ops_status backup success "$status_scope" "$(cut -d' ' -f1 <"$BACKUP_DIR/$name.sha256")"
+fi
 log "OK"

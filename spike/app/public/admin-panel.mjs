@@ -1665,10 +1665,11 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
 
   // ---------- system ----------
   function ensureSystem() {
-    if (state.systemLoading || state.system) return;
+    if (!state.data || state.systemLoading || state.system) return;
     state.systemLoading = true;
-    Promise.all([api('/api/config').catch(() => null), api('/api/health').catch(() => null)])
-      .then(([config, health]) => { state.system = { config, health }; })
+    Promise.all([api('/api/config').catch(() => null), api('/api/health').catch(() => null),
+      state.data?.scope?.platform ? api('/api/admin/ops-status').catch(() => null) : Promise.resolve(null)])
+      .then(([config, health, ops]) => { state.system = { config, health, ops }; })
       .finally(() => { state.systemLoading = false; if (state.route?.name === 'admin.system') render(); });
   }
 
@@ -1683,7 +1684,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
         el('div', null,
           el('p', { class: 'adm-eyebrow', text: t('LIBREAD / YÖNETİM') }),
           el('h1', { text: t('Sistem ve yedek') }),
-          el('p', { class: 'adm-lede', text: t('Çalışan süreçten okunan değerler. Yedek zamanı bu uygulamada tutulmaz.') }))),
+          el('p', { class: 'adm-lede', text: getLang() === 'en' ? 'Values read from the running process.' : 'Çalışan süreçten okunan değerler.' }))),
       scopeBanner(),
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Çalışan sürüm') })),
@@ -1699,11 +1700,36 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
           ['Eser', String(works.length)], ['Dosya', String(assets.length)],
           ['Koleksiyon', String(state.data?.collections?.length || 0)], ['Kullanıcı', String(state.data?.users?.length || 0)],
         ])),
-      el('section', { class: 'adm-card' },
-        el('div', { class: 'adm-card-head' }, el('h2', { text: t('Yedek ve geri yükleme') })),
-        el('div', { class: 'adm-empty' },
-          el('p', { class: 'adm-empty-title', text: t('Yedek durumu bu panelde izlenmiyor.') }),
-          el('p', { class: 'adm-empty-text', text: t('Yedekleme ve geri yükleme doğrulaması sunucu işletim adımıdır; prosedür docs/DEPLOY.md içinde. Bu sayfa bir yedek zamanı veya başarı durumu göstermez, çünkü uygulama bunu ölçmüyor.') }))));
+      renderBackupStatus());
+  }
+
+  function renderBackupStatus() {
+    const label = (tr, en) => getLang() === 'en' ? en : tr;
+    const ops = state.system?.ops;
+    const describe = (record, kind) => {
+      if (!record || record.state !== 'recorded') return label('Doğrulanabilir kayıt yok', 'No verifiable record');
+      const status = record.status === 'failed' ? label('Başarısız', 'Failed') : label('Başarılı', 'Successful');
+      const scope = kind === 'backup'
+        ? (record.scope === 'offsite' ? label('Sunucu dışı kopya doğrulandı', 'Offsite copy verified') : label('Yalnız yerel kopya', 'Local copy only'))
+        : (record.scope === 'production' ? label('Tanımlı kontroller', 'Configured checks') : label('Sınırlı kontroller', 'Limited checks'));
+      return `${status} · ${formatDate(record.completedAt)} · ${scope}${record.stale ? label(' · Eski kayıt', ' · Stale record') : ''}`;
+    };
+    return el('section', { class: 'adm-card' },
+      el('div', { class: 'adm-card-head' }, el('h2', { text: t('Yedek ve geri yükleme') })),
+      !state.data?.scope?.platform ? el('p', { text: label('Yedek durumunu yalnız platform yöneticisi görüntüleyebilir.', 'Only platform administrators can view backup status.') })
+        : !ops ? el('p', { role: 'status', text: label('Yedek durum bilgisi henüz alınamadı.', 'Backup status has not been retrieved.') })
+        : !ops.configured ? el('p', { text: label('Yedek durum kaynağı bağlı değil.', 'Backup status source is not connected.') })
+        : el('div', null,
+          definition([
+            [label('Son başarılı yedek', 'Last successful backup'), describe(ops.backup, 'backup')],
+            [label('Son geri yükleme testi', 'Latest restore test'), describe(ops.restore, 'restore')],
+          ]),
+          el('p', { class: 'adm-hint', text: ops.restoreMatchesLatestBackup
+            ? label('Geri yükleme kaydı son yedekle aynı arşive ait; test sonucu yukarıda gösterilir.', 'The restore record refers to the latest backup archive; its result is shown above.')
+            : label('Son yedeğe ait bir geri yükleme testi doğrulanamadı.', 'A restore test for the latest backup could not be verified.') })),
+      el('p', { class: 'adm-hint', text: label(
+        'Son başarı kaydı, sonraki yedek denemelerinin sonucunu göstermez. Yedek 36 saatten, geri yükleme testi 30 günden eskiyse işaretlenir. R2 kitap içeriklerinin yedeklendiği anlamına gelmez.',
+        'The last success record does not show later backup attempts. Backups older than 36 hours and restore tests older than 30 days are marked stale. This does not imply that R2 book content is backed up.') }));
   }
 
   // ---------- audit ----------
