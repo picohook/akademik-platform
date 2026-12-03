@@ -1,6 +1,35 @@
-# Project state — 2026-12-02
+# Project state — 2026-12-03
 
 Bu dosya yeni bir oturumda bağlam taşımak için kısa hafızadır. Uzun konuşma geçmişini tekrar okumayın.
+
+## Admin warning links and backup-status read path — 2026-12-03 (live v168; stage 1)
+
+**v168 is live.** Main merge `fef8120556fb57062e49890879c8aa521afc614d`; tree
+`ee982caad4955cc7b431621e5f3693768267fa60`. Image
+`libedge-oracle-v168:fef8120-arm64`, ID
+`sha256:431ecbb68792592ed290504c292e58e229b0d6b602fcdd293e1e95cda015c711`.
+Base image v167; live container `libedge-oracle-v136-web`; rollback container
+`libedge-oracle-v136-web-before-v168` (v167, stopped). No migration.
+
+Stage 1 deployed only the application: admin warning links and the read path for
+backup/restore status. **The status source is not connected**: no status directory, no
+`LIBREAD_OPS_STATUS_DIR`, no new mount, and no backup/restore script was run. The system
+page shows “Yedek durum kaynağı bağlı değil”. The 50 env names and four mounts (seed RO,
+backups RW, uploads RW, OCR RW) were preserved from v167; no new mount/env was added.
+
+Verified: `/api/config` 168/`fef8120`; `app.js` token `fef8120`; `cf-cache-status:
+DYNAMIC`; admin modules served 200 with the new warning/scope/status strings; admin and
+ops endpoints 401 without authentication; production-asset UI fixture showed the scope
+label, four warning links and missing-status state with no page errors. Authenticated
+live login/book/admin-session verification was **not** executed because no authorized
+production credentials were available and the task forbids DB changes; this is a
+deployment verification gap.
+
+Backup/restore status activation and production mount/permission verification are
+separate stage 2. Restore migration defaults (31 / `031-book-favorites.sql`) must be
+independently checked for the actual archive before activation.
+
+Release record: `docs/deployments/2026-12-03-v168-admin-backup-status.md`.
 
 ## Reader panel and in-place TR/EN — 2026-12-02 (live v167; Beta)
 
@@ -103,6 +132,7 @@ on this machine on main as well. Negative controls: removing the activity role g
 403"; bypassing tenant_id fails "B cannot read A activity through an id". Merged as `49f3a4c` (tested candidate `e321f47`, identical tree) and deployed as **v160**; `localDocumentsEnabled:true`. Primary rollback is the stopped v159 container. See `docs/deployments/2026-12-01-v160-fullpage.md`. Authenticated live acceptance passed for admin pages, panel upload, form back/forward, catalogue PDF/EPUB TR→EN→TR, and isolated local folder notes/highlights after close/open and F5. One labelled test work (`TEST v160 kabul 1796144117787`) remains; no existing local documents or notes were touched. The live check found a pre-existing `/api/ocr/local:<uuid>` request on local PDFs (local UUID only); `fix/local-ocr-network` removes it and adds a no-content-API request test. The v160 image kept the old call; **v161** (`8f0bd2c`, image `libedge-oracle-v161:8f0bd2c-arm64`) was live and skips it. **v162** (`243bfa1`, image `libedge-oracle-v162:243bfa1-arm64`) added translation-off UI/backend and was live until v163. **v163** (`b83b960`, image `libedge-oracle-v163:b83b960-arm64`) added the SSO campus-NAT budgets: start 120/IP/15 min, failure 20/IP/15 min; successful callbacks do not consume start, and 20 failed callbacks temporarily block valid logins from the same IP. **v164** (`048fcc0`, image `libedge-oracle-v164:048fcc0-arm64`) added the language guard and Beta notice; translation was opened in Beta with separate `TRANSLATION_*` config and quotas 3/min, 20/user/day, 60/global/day, attempts 40/120. **v165** (`e674658`, image `libedge-oracle-v165:e674658-arm64`) is now live with linked source/target language selection; Beta remains open with unchanged quotas. `localDocumentsEnabled:true`; Explain/Summarise unchanged. Primary rollback is the stopped v164 container; v163/v162/v161/v160 remain deeper rollbacks. Migration 032 was applied; no new migration in v165. See `docs/deployments/2026-12-02-v165-linked-language.md`.
 
 ## Sürümler
+- **v168 canlı (2026-12-03, stage 1):** main `fef8120`, tree `ee982ca`, image `libedge-oracle-v168:fef8120-arm64` (`sha256:431ecbb6…`). Admin warning links + backup-status read path only; **status source not connected**, no `LIBREAD_OPS_STATUS_DIR`, no new mount, no migration. Rollback `libedge-oracle-v136-web-before-v168` + v167 image. Authenticated live login/book/admin session not verified without credentials. See `docs/deployments/2026-12-03-v168-admin-backup-status.md`.
 - **v166 canlı (2026-12-02):** merge `8304e92` (PR #120), tree `051095a` (= tested `7f72cf9`), image `libedge-oracle-v166:8304e92-arm64` (`sha256:a16c2e5f…`). Migrations 033–034; translation Beta/local documents on; quotas 3/20/60 and attempts 40/120 unchanged. Rollback `libedge-oracle-v136-web-before-v166` + v165 image. See `docs/deployments/2026-12-02-v166-local-admin-translation.md`.
 - **v136 canlı ve doğrulandı (2026-10-28 ~16:27 TRT):** Prod: **v136**, kaynak **96cc270** (`main`, PR #33), buildDate **2026-10-28**. İmaj `libedge-v136`, LABEL `96cc270`/`136`. Kanıt: `/api/config` → `136`/`96cc270`/`2026-10-28`; `/api/health` → `ok`/`db`; `curl /` → **`/app.js?v=96cc270`**; R2 **PASS**; container `libedge-v136 Up 15 seconds (healthy)`, db healthy. Build öncesi `sudo docker rmi libedge-v134`. **Migration yok** (001–020). Rollback: **`libedge-v135`** + **`.env.r2.bak-v135`**. `docs/deployments/2026-10-28-v136.md`.
 - **v136 ne yaptı:** EPUB bölümlerindeki **dış iframe'ler** (YouTube gömmeleri) artık **yeni sekme bağlantı kartı** — `target="_blank"` + `rel="noopener noreferrer"`, etiket yayıncı başlığı. Gizli (page-break) embed'lere dokunulmuyor; adressiz/göreli/http-dışı olanlar kaldırılıyor. `srcdoc` bölüm opaque origin + `frame-src 'self'` olduğu için gömme mümkün değildi; **CSP genişletilmedi**. `normalizeExternalEmbeds` idempotent, `contents.body` üzerinde observer. SW cache `v26`→`v27`. Test **143/143**; negatif kontrol kart üretimi kapatılınca 6/8 düşüyor. Tarayıcıda (Altan) doğrulandı.
