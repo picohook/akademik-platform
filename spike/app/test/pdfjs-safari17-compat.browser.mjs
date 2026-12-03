@@ -93,6 +93,12 @@ try {
   }, dataPdf);
   check(dataMode === 1, 'the data/offline-blob getDocument path loaded the PDF');
 
+  const fakeWorkerHandler = await page.evaluate(async () => {
+    const wrapper = await import('/vendor/pdfjs/pdf.worker.compat.mjs');
+    return typeof wrapper.WorkerMessageHandler;
+  });
+  check(fakeWorkerHandler === 'function', 'the worker wrapper re-exports WorkerMessageHandler for _setupFakeWorkerGlobal');
+
   console.log(JSON.stringify({ passed: true, checks }));
 } catch (error) {
   console.error(error);

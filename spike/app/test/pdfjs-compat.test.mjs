@@ -69,12 +69,14 @@ test('Promise.withResolvers is not replaced when native', async () => {
   assert.equal(Promise.withResolvers, before);
 });
 
-test('the worker entry point loads compat before pdf.worker.mjs', async () => {
+test('the worker entry point loads compat before pdf.worker.mjs and re-exports its handler', async () => {
   const source = await readFile(worker, 'utf8');
   const compatAt = source.indexOf("import './compat.mjs';");
   const workerAt = source.indexOf("import './pdf.worker.mjs';");
+  const exportAt = source.indexOf("export * from './pdf.worker.mjs';");
   assert.ok(compatAt >= 0, 'compat import is present');
   assert.ok(workerAt >= 0, 'pdf.worker import is present');
   assert.ok(compatAt < workerAt, 'compat is imported before pdf.worker');
+  assert.ok(exportAt > workerAt, 'WorkerMessageHandler is re-exported after both imports');
   assert.equal((source.match(/import '\.\/(?:compat|pdf\.worker)\.mjs';/g) || []).length, 2, 'exactly the two intended imports');
 });
