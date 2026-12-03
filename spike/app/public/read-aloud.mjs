@@ -3,7 +3,10 @@
 // highlighted, how the next page or chapter is reached) live in read-aloud-sources.mjs and are
 // handed in as a `source`, so everything below can be tested with a fake speech engine.
 //
-// Speech runs on the device (Web Speech API). No text is sent anywhere.
+// Speech runs through the browser's Web Speech API. A voice whose
+// `localService` is exactly true is treated as a device voice; false or an
+// absent flag is remote/unknown and must not be selected without consent.
+// A voice's name (Natural, Neural, Online, ...) is never used to decide this.
 
 // ---- segmentation ------------------------------------------------------------------------
 
@@ -118,23 +121,27 @@ export function voicesFor(voices, lang) {
   return (voices || []).filter((voice) => baseLang(voice.lang) === want);
 }
 
-function voiceScore(voice) {
-  const name = String(voice.name || '').toLowerCase();
-  let score = 0;
-  if (/natural|neural|online/.test(name)) score += 3;
-  if (/enhanced|premium|siri/.test(name)) score += 2;
-  if (voice.default) score += 1;
-  if (voice.localService === false) score += 1;
-  return score;
+export function isLocalVoice(voice) {
+  return voice?.localService === true;
 }
 
-// The preferred voice if it still exists and speaks the language, else the best-scored one, else null.
-export function pickVoice(voices, lang, preferredURI) {
+function voiceScore(voice) {
+  // Names are deliberately ignored: "Natural" and "Online" do not prove where
+  // speech is rendered, and some remote voices do not include those words.
+  return voice?.default ? 1 : 0;
+}
+
+// The preferred voice if it is usable for this language, else a local voice,
+// else null. A remote voice is usable only when allowRemote(voice) explicitly
+// permits it; a remembered remote preference is not consent by itself.
+export function pickVoice(voices, lang, preferredURI, { allowRemote = () => false } = {}) {
   const candidates = voicesFor(voices, lang);
   if (!candidates.length) return null;
   const chosen = candidates.find((voice) => voice.voiceURI === preferredURI);
-  if (chosen) return chosen;
-  return [...candidates].sort((a, b) => voiceScore(b) - voiceScore(a) || String(a.name).localeCompare(String(b.name)))[0];
+  if (chosen && (isLocalVoice(chosen) || allowRemote(chosen))) return chosen;
+  const local = candidates.filter(isLocalVoice);
+  if (!local.length) return null;
+  return [...local].sort((a, b) => voiceScore(b) - voiceScore(a) || String(a.name).localeCompare(String(b.name)))[0];
 }
 
 // ---- browser speech adapter --------------------------------------------------------------
@@ -186,7 +193,7 @@ const MAX_CONSECUTIVE_FAILURES = 3;
 // segment: { label, units: [{ text, lang?, activate(): Promise|void, deactivate(): void }] }
 export function createReadAloud({
   speech, source, onChange = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now,
-  voices = () => speech.getVoices?.() || [], initial = {},
+  voices = () => speech.getVoices?.() || [], initial = {}, allowRemote = () => false,
 } = {}) {
   let generation = 0;
   let segment = null;
@@ -241,12 +248,17 @@ export function createReadAloud({
 
   async function speakCurrent(token) {
     const current = unit();
-    if (!current) return;
-    try { await current.activate?.(); } catch { /* highlighting is best effort */ }
-    if (token !== generation) { try { current.deactivate?.(); } catch { /* noop */ } return; }
-    lit = current;
+    if (!current) return false;
     const lang = current.lang || source.lang?.() || 'en';
-    const voice = pickVoice(voices(), lang, state.voiceURI);
+    const voice = pickVoice(voices(), lang, state.voiceURI, { allowRemote });
+    if (!voice) {
+      // Never let speechSynthesis choose its own default: that voice may be remote.
+      halt({ status: 'idle', error: 'no_voice', lang });
+      return false;
+    }
+    try { await current.activate?.(); } catch { /* highlighting is best effort */ }
+    if (token !== generation) { try { current.deactivate?.(); } catch { /* noop */ } return false; }
+    lit = current;
     if (state.status === 'loading') set({ status: 'playing' });
     set({ index, count: segment.units.length, lang });
     const budget = 6000 + (current.text.length * 150) / state.rate;
@@ -307,6 +319,7 @@ export function createReadAloud({
         advance(token);
       },
     });
+    return true;
   }
 
   async function advance(token) {

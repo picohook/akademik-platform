@@ -63,7 +63,10 @@
 // the v53 name on the full-page shell. The two changes reach one image together, so the shell is
 // renamed once more: a reader who downloaded the v53 shell before this release would keep the old
 // i18n.mjs module and still see the Turkish label in the English UI.
-const CACHE = 'akademik-shell-v54';
+// v55: read-aloud voice privacy (read-aloud.mjs, app.js, index.html, styles.css): automatic
+// selection is local-only, online voices need per-voice consent, and the player has a consent
+// control. A cached v54 shell would pair the new read-aloud module with the old markup.
+const CACHE = 'akademik-shell-v55';
 const SHELL = [
   '/',
   '/styles.css',
