@@ -1,0 +1,91 @@
+# Self-hosted (turnkey) LibRead: database, one-shot setup, app, HTTPS front door.
+# Standalone file - do not combine it with the other compose files.
+# Guide: docs/KURULUM-ANAHTAR-TESLIM.md
+name: libread
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: akademik
+      POSTGRES_USER: akademik
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./backups:/backups
+    healthcheck:
+      # Over TCP, so the temporary server of the first initialisation does not count.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U akademik -d akademik"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  setup:
+    build:
+      context: .
+      dockerfile: db/setup.Dockerfile
+    environment:
+      DATABASE_ADMIN_URL: postgres://akademik:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/akademik
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD}
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET}
+      INSTITUTION_NAME: ${INSTITUTION_NAME:?set INSTITUTION_NAME}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_NAME: ${ADMIN_NAME:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  web:
+    build:
+      context: ./spike/app
+    environment:
+      DATABASE_URL: postgres://akademik_app:${APP_DB_PASSWORD:?set APP_DB_PASSWORD}@db:5432/akademik
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET}
+      BRAND_NAME: ${INSTITUTION_NAME:?set INSTITUTION_NAME}
+      BRAND_TAGLINE: ${BRAND_TAGLINE:-}
+      SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
+      SOCIAL_DRM_B2B: ${SOCIAL_DRM_B2B:-true}
+      APP_VERSION: ${APP_VERSION:?set APP_VERSION}
+      APP_ENV: production
+      PORT: 3000
+    expose:
+      - "3000"
+    volumes:
+      - uploads:/app/public/uploads
+      - ocr:/app/public/ocr
+      - ./backups:/backups
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infra/Caddyfile.turnkey:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  uploads:
+  ocr:
+  caddy_data:
+  caddy_config:

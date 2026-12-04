@@ -1,0 +1,14 @@
+# Allow list: nothing else from the repository (and no env file) reaches the build.
+*
+!spike
+spike/*
+!spike/app
+spike/app/*
+!spike/app/package.json
+!spike/app/package-lock.json
+!db
+db/*
+!db/schema.sql
+!db/migrate.mjs
+!db/setup.mjs
+!db/migrations

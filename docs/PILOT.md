@@ -1,5 +1,9 @@
 # Pilot kurulumu
 
+> Kurumun kendi sunucusuna yeni kurulum için [KURULUM-ANAHTAR-TESLIM.md](KURULUM-ANAHTAR-TESLIM.md)
+> dosyasını kullanın. Aşağıdaki eski yol demo hesaplar ve sabit bir veritabanı parolasıyla
+> gelir ve güncel migration'ları kurmaz.
+
 Bu doküman tek sunuculu, tek kiracılı bir kurum pilotu içindir. Üretim sertleştirmesi için `docs/PLATFORM-SPEC.md` ve güvenlik açık maddeleri ayrıca kapatılmalıdır.
 
 Sosyal DRM kapsamı uygulamadaki **İndir** ve yeni **Çevrimdışı ↓** kayıtlarıdır.
