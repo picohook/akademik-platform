@@ -1,5 +1,6 @@
 import { readOpsStatus } from './ops-status.mjs';
 import { createLibraryApi } from './library-api.mjs';
+import { createUserAdmin } from './user-admin.mjs';
 import { sortBooks } from './public/library-model.mjs';
 import { createStorage, serveStoredAsset } from './storage.mjs';
 import { updateGlobalWork, writeGlobalCover } from './catalog-edit.mjs';
@@ -2014,6 +2015,8 @@ async function withPlainClient(fn) {
   try { return await fn(client); } finally { client.release(); }
 }
 const libraryApi = createLibraryApi({ withDb: pool ? withTenant : null, listBooks, getBook, canAccessBook, demoProgress });
+// Institution administrators manage their own local accounts; needs a database.
+const userAdmin = pool ? createUserAdmin({ withTenant, currentTenant }) : null;
 const aiSettings = pool ? createSettingsStore({ withDb: withTenant, withPlain: withPlainClient }) : null;
 const localDocsSettings = pool ? createLocalDocsSettings({ withDb: withTenant, withPlain: withPlainClient }) : null;
 async function localDocumentsEnabled() {
@@ -2889,7 +2892,7 @@ async function serveStatic(req, res, pathname) {  const requested = pathname ===
     '/book-variants.mjs', '/board-clip.mjs', '/book-links.mjs', '/library.mjs', '/library-model.mjs', '/library.css', '/library-designs.mjs', '/library-covers.mjs','/reader-appearance.mjs','/subject-groups.mjs','/library-designs.css', '/design-init.js',
     '/index.html', '/app.js', '/styles.css', '/i18n.mjs', '/citations.mjs', '/pdf-structure.mjs',
     '/search.mjs', '/epub-engine.mjs', '/offline.mjs', '/downloads.mjs', '/ocr-layer.mjs', '/read-aloud.mjs', '/read-aloud-sources.mjs', '/local-documents.mjs', '/admin-workspace.mjs', '/sw.js', '/manifest.webmanifest',
-    '/router.mjs', '/admin-panel.mjs', '/admin-warnings.mjs', '/documents-page.mjs', '/local-folders.mjs', '/notes-page.mjs', '/ui.mjs', '/access-rules.mjs', '/shell.css',
+    '/router.mjs', '/admin-panel.mjs', '/admin-users.mjs', '/admin-warnings.mjs', '/documents-page.mjs', '/local-folders.mjs', '/notes-page.mjs', '/ui.mjs', '/access-rules.mjs', '/shell.css',
     // Browsers request /favicon.ico on their own when a page declares no icon,
     // and Safari still prefers it over <link rel="icon">. It is the only file at
     // the root that is not a module, so it is listed explicitly.
@@ -3952,6 +3955,17 @@ async function handleRequest(req, res) {
       } catch (error) {
         json(res, error.statusCode || 400, { error: error.message });
       }
+      return;
+    }
+    if (pathname === '/api/admin/users' || pathname.startsWith('/api/admin/users/')) {
+      // Session and CSRF were checked above; roles and tenant are checked in the module.
+      res.setHeader('cache-control', 'no-store');
+      if (!userAdmin) { json(res, 501, { error: 'database required' }); return; }
+      const result = await userAdmin({
+        method: req.method, pathname, search: url.searchParams, auth,
+        readBody: () => readJson(req, 200_000),
+      });
+      json(res, result.status, result.body);
       return;
     }
     if (pathname === '/api/collections' && req.method === 'GET') {

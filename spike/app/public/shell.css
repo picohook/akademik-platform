@@ -412,6 +412,10 @@ body.admin-mode #adminShell { display: grid; }
 #adminShell .adm-inline-form > select { width: auto; min-width: 150px; flex: 1 1 180px; }
 #adminShell .adm-field { display: grid; gap: 5px; font-size: 12px; color: var(--adm-muted); }
 #adminShell .adm-field.grow { flex: 1 1 260px; }
+#adminShell .adm-stack { display: grid; gap: 18px; min-width: 0; }
+#adminShell .adm-stack:empty { display: none; }
+#adminShell .adm-import { display: grid; gap: 8px; justify-items: start; }
+#adminShell .adm-textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--adm-line); border-radius: 7px; background: #fff; color: var(--adm-ink); font: 12px/1.5 ui-monospace, monospace; resize: vertical; }
 
 #adminShell .adm-btn {
   display: inline-flex;
