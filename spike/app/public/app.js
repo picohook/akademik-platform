@@ -4655,8 +4655,12 @@ function placeSelectionBar() {
   }
   const roomAbove = selectionAnchor.top - margin - gap;
   const roomBelow = window.innerHeight - selectionAnchor.bottom - margin - gap;
+  // On a touch screen the system's own selection menu sits above the words, so the bar goes below them
+  // (clear of the selection handles) whenever it fits there.
+  const touchBelow = touchSelecting() && barHeight <= roomBelow - 16;
   let top;
-  if (barHeight <= roomAbove) top = selectionAnchor.top - gap - barHeight;
+  if (touchBelow) top = selectionAnchor.bottom + gap + 16;
+  else if (barHeight <= roomAbove) top = selectionAnchor.top - gap - barHeight;
   else if (barHeight <= roomBelow) top = selectionAnchor.bottom + gap;
   else {
     // neither side holds all of it: take the larger one and let the bar scroll inside it
@@ -5641,6 +5645,51 @@ function updateLiveSelection() {
   }
   renderPending(built.rects, pane.highlights, pane.viewport?.scale || 1);
 }
+
+// Touch screens (iPad, phones). Selecting with a finger ends without the mouseup the PDF bar waits for, and
+// tapping a menu to reach "Seçim araçları" drops the selection; so the bar opens once the selection settles.
+let lastPointerType = '';
+document.addEventListener('pointerdown', (event) => { lastPointerType = event.pointerType; }, true);
+function touchSelecting() {
+  return navigator.maxTouchPoints > 0 && lastPointerType !== 'mouse';
+}
+let touchSelectionTimer = null;
+let touchSelectionShown = '';
+function openSettledPdfSelection() {
+  if (reader.hidden || state.epubMode) return;
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || !selection.anchorNode) return;
+  const node = selection.anchorNode;
+  if (!(node.nodeType === 1 ? node : node.parentElement)?.closest('.textLayer')) return;
+  const signature = `${selection.anchorOffset}:${selection.focusOffset}:${selection}`;
+  if (!hlBar.hidden && signature === touchSelectionShown) return;
+  touchSelectionShown = signature;
+  onSelection(paneForNode(node));
+}
+document.addEventListener('selectionchange', () => {
+  clearTimeout(touchSelectionTimer);
+  if (touchSelecting()) touchSelectionTimer = setTimeout(openSettledPdfSelection, 600);
+});
+
+// An EPUB chapter is a sandboxed frame without scripts; WebKit does not deliver its selection events, so on a
+// touch screen the page reads the frame's selection itself. It opens the bar once per settled selection, and
+// stays out of the way after a mouse was used (touch laptops), where the engine's own event does the work.
+let epubSeen = '';
+let epubOpened = '';
+function watchEpubSelection() {
+  let selected = null;
+  if (!reader.hidden && state.epubMode && touchSelecting()) {
+    try { selected = state.epubEngine?.getSelection() || null; } catch { /* the chapter is being replaced */ }
+  }
+  if (!selected) { epubSeen = ''; epubOpened = ''; return; }
+  const key = selected.cfiRange;
+  if (key !== epubSeen) { epubSeen = key; return; }
+  if (key === epubOpened) return;
+  epubOpened = key;
+  if (!hlBar.hidden && state.epubSelection?.cfiRange === key) return;
+  handleEpubSelection(selected);
+}
+if (navigator.maxTouchPoints > 0) setInterval(watchEpubSelection, 350);
 
 document.addEventListener('selectionchange', () => {
   if (selectionFrame) return;
