@@ -519,7 +519,7 @@ async function main() {
 // anything, so main() only runs when it is the entry point.
 export {
   expectRunnable, loadFiles, psqlMetaCommands, psqlTransactionControl, refuseUnbaselined,
-  maskDollarQuotedBodies, TRANSACTION_CONTROL, PSQL_METACOMMAND,
+  maskDollarQuotedBodies, TRANSACTION_CONTROL, PSQL_METACOMMAND, REGISTRY_DDL,
 };
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

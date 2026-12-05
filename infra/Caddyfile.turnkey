@@ -1,0 +1,9 @@
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy web:3000 {
+		# The app counts sign-in attempts per CF-Connecting-IP. There is no Cloudflare
+		# in front of a self-hosted install, so overwrite whatever the client sent;
+		# otherwise anyone could pick a new address per request and never be limited.
+		header_up CF-Connecting-IP {remote_host}
+	}
+}

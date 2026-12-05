@@ -4,6 +4,13 @@
 - `seed.sql` — one demo tenant, user, work, asset, collection, and grant.
 - `migrations/` — incremental migrations for an existing volume (not re-run on init).
 
+## Self-hosted installations
+
+`db/setup.mjs` installs and upgrades a turnkey database (`docs/KURULUM-ANAHTAR-TESLIM.md`).
+It records 001-017 (already in `schema.sql`) and the LibEdge-only data move 023 without
+running them. A new migration that only moves LibEdge's own data must be added to
+`LIBEDGE_ONLY` there. One that stops on a new database makes `db/setup.test.mjs` fail.
+
 ## Applying a migration
 
 Migrations are applied by `db/migrate.mjs`, which records what ran in
