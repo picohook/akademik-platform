@@ -352,6 +352,7 @@ const DICT = {
   "Eklenen kullanıcı": "Users added",
   "Listeden toplu ekle": "Add many from a list",
   "Bu kurumun kullanıcıları LibEdge'den yönetilir.": "This institution's users are managed in LibEdge.",
+  "Bu kurulumda kullanıcı yönetimi kapalı.": "User management is turned off on this installation.",
   "Giriş kapalı": "Sign-in closed",
   "Eşleşen kullanıcı yok.": "No matching users.",
   "Önceki": "Previous",

@@ -2016,7 +2016,9 @@ async function withPlainClient(fn) {
 }
 const libraryApi = createLibraryApi({ withDb: pool ? withTenant : null, listBooks, getBook, canAccessBook, demoProgress });
 // Institution administrators manage their own local accounts; needs a database.
-const userAdmin = pool ? createUserAdmin({ withTenant, currentTenant }) : null;
+// Creating and changing accounts is opt-in: only a deployment that owns its users sets it.
+const userAdmin = pool
+  ? createUserAdmin({ withTenant, currentTenant, enabled: process.env.LOCAL_USER_ADMIN === '1' }) : null;
 const aiSettings = pool ? createSettingsStore({ withDb: withTenant, withPlain: withPlainClient }) : null;
 const localDocsSettings = pool ? createLocalDocsSettings({ withDb: withTenant, withPlain: withPlainClient }) : null;
 async function localDocumentsEnabled() {

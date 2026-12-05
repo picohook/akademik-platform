@@ -11,8 +11,10 @@
 // Boundaries, each checked here and covered by test/user-admin.integration.mjs:
 //   - only the signed-in tenant: RLS plus an explicit tenant_id filter;
 //   - the actor's role is re-read from the database, not trusted from the cookie;
-//   - institutions provisioned by LibEdge are read-only here: their accounts come
-//     from LibEdge and a local password would be a second way in;
+//   - off unless the deployment turns it on (LOCAL_USER_ADMIN=1): a tenant that is
+//     LibEdge's but carries no mark must not gain local passwords by default;
+//   - institutions provisioned by LibEdge are read-only here even then: their
+//     accounts come from LibEdge and a local password would be a second way in;
 //   - nobody changes their own role or disables themselves, so an administrator
 //     always remains;
 //   - changing a role, resetting a password or disabling ends that user's sessions
@@ -68,6 +70,11 @@ export function normalizeAccount(input, { roles = ROLES } = {}) {
 
 // Small CSV reader: "," or ";" (Turkish Excel), quoted fields, optional header row.
 // Columns: e-mail, name, role.
+const HEADER_CELL = /^(e[- ]?posta|e[- ]?mail|mail)( adresi| address)?$/;
+// Only a recognisable header is dropped: any other first line without an address is a
+// broken row and has to be reported, not swallowed.
+const isHeader = (cell = '') => [cell.toLocaleLowerCase('tr'), cell.toLowerCase()].some((v) => HEADER_CELL.test(v));
+
 export function parseCsv(text) {
   const source = String(text || '').replace(/^﻿/, '');
   const firstLine = source.split(/\r?\n/, 1)[0] || '';
@@ -97,7 +104,7 @@ export function parseCsv(text) {
     else if (char !== '\r') field += char;
   }
   endRow();
-  if (rows.length && !rows[0].values.some((value) => value.includes('@'))) rows.shift();
+  if (rows.length && isHeader(rows[0].values[0])) rows.shift();
   return rows.map(({ line: at, values }) => ({ line: at, email: values[0] || '', name: values[1] || '', role: values[2] || '' }));
 }
 
@@ -110,7 +117,7 @@ const MESSAGES = {
   DUPLICATE_ROW: 'Dosyada aynı adres birden fazla kez geçiyor.',
 };
 
-export function createUserAdmin({ withTenant, currentTenant }) {
+export function createUserAdmin({ withTenant, currentTenant, enabled = false }) {
   // withTenant hands out a pooled connection with the tenant already bound.
   const transaction = (fn) => withTenant(async (client) => {
     await client.query('begin');
@@ -124,23 +131,33 @@ export function createUserAdmin({ withTenant, currentTenant }) {
     }
   });
 
-  // Read through to_jsonb so a database without the LibEdge columns (no 021) works.
-  const isLibEdgeManaged = async (client) => {
+  // Who owns this institution's accounts: 'libedge', 'local', or 'off' when this
+  // deployment has not turned local management on. Any LibEdge mark wins. Read through
+  // to_jsonb so a database without the LibEdge columns (no 021) works.
+  const managedBy = async (client) => {
     const { rows } = await client.query(
-      "select to_jsonb(t) ->> 'libedge_kind' as kind from tenants t where t.id = $1", [currentTenant()]);
-    return Boolean(rows[0]?.kind);
+      `select to_jsonb(t) ->> 'libedge_kind' is not null
+           or to_jsonb(t) ->> 'libedge_ref' is not null
+           or exists (select 1 from users u
+                       where u.tenant_id = t.id and to_jsonb(u) ->> 'libedge_user_id' is not null) as marked
+         from tenants t where t.id = $1`, [currentTenant()]);
+    if (rows[0]?.marked) return 'libedge';
+    return enabled ? 'local' : 'off';
   };
 
-  // Mutations of one institution run one at a time, and only after the actor is
-  // confirmed to still be its administrator.
+  // Mutations run one at a time, across institutions too: an address must be unique in
+  // the whole database, which no constraint enforces. Each runs only after the actor is
+  // confirmed to still be an administrator.
   const asAdmin = (auth, fn) => transaction(async (client) => {
-    await client.query("select pg_advisory_xact_lock(hashtext('user-admin:' || $1))", [currentTenant()]);
+    await client.query("select pg_advisory_xact_lock(hashtext('user-admin'))");
     const { rows } = await client.query(
       'select role from users where tenant_id = $1 and id = $2', [currentTenant(), auth.userId]);
     if (rows[0]?.role !== 'admin') return fail(403, 'FORBIDDEN', 'yetkiniz yok');
-    if (await isLibEdgeManaged(client)) {
+    const managed = await managedBy(client);
+    if (managed === 'libedge') {
       return fail(409, 'LIBEDGE_MANAGED', "Bu kurumun kullanıcıları LibEdge'den yönetilir.");
     }
+    if (managed === 'off') return fail(409, 'USER_ADMIN_OFF', 'Bu kurulumda kullanıcı yönetimi kapalı.');
     return fn(client);
   });
 
@@ -194,7 +211,7 @@ export function createUserAdmin({ withTenant, currentTenant }) {
       const users = (await client.query(
         `select ${columns} from users where ${where} order by display_name, email limit ${PAGE_SIZE} offset $3`,
         [currentTenant(), like, offset])).rows;
-      const managed = await isLibEdgeManaged(client) ? 'libedge' : 'local';
+      const managed = await managedBy(client);
       return {
         status: 200,
         body: { users, total, offset, pageSize: PAGE_SIZE, managed, canManage: auth.role === 'admin' && managed === 'local' },
@@ -207,7 +224,7 @@ export function createUserAdmin({ withTenant, currentTenant }) {
       const user = (await client.query(
         `select ${columns} from users where tenant_id = $1 and id = $2`, [currentTenant(), userId])).rows[0];
       if (!user) return fail(404, 'NOT_FOUND', 'Kullanıcı bulunamadı.');
-      const managed = await isLibEdgeManaged(client) ? 'libedge' : 'local';
+      const managed = await managedBy(client);
       return { status: 200, body: { user, managed, canManage: auth.role === 'admin' && managed === 'local', self: user.id === auth.userId } };
     });
   }

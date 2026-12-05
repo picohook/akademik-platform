@@ -181,6 +181,7 @@ export function createUserViews({ el, t, api, toast, roleLabel, groupName, userG
       if (!forms.childElementCount) {
         if (data.canManage) forms.append(addForm(), importForm());
         else if (data.managed === 'libedge') forms.append(el('p', { class: 'adm-hint', text: t("Bu kurumun kullanıcıları LibEdge'den yönetilir.") }));
+        else if (data.managed === 'off') forms.append(el('p', { class: 'adm-hint', text: t('Bu kurulumda kullanıcı yönetimi kapalı.') }));
       }
       count.textContent = `${data.total}`;
       rows.replaceChildren(...(data.users.length ? data.users.map((user) => el('tr', null,
@@ -249,6 +250,7 @@ export function createUserViews({ el, t, api, toast, roleLabel, groupName, userG
     api(`/api/admin/users/${encodeURIComponent(userId)}`).then(({ user, canManage, self, managed }) => {
       if (!canManage) {
         if (managed === 'libedge') holder.append(el('p', { class: 'adm-hint', text: t("Bu kurumun kullanıcıları LibEdge'den yönetilir.") }));
+        else if (managed === 'off') holder.append(el('p', { class: 'adm-hint', text: t('Bu kurulumda kullanıcı yönetimi kapalı.') }));
         return;
       }
       const path = `/api/admin/users/${encodeURIComponent(user.id)}`;

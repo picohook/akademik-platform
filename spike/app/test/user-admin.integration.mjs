@@ -31,6 +31,8 @@ let containerCreated = false;
 let tempDir;
 let admin;
 let child;
+let appEnv;
+let appCwd;
 let base;
 let log = '';
 let checks = 0;
@@ -151,11 +153,94 @@ async function setup() {
       PORT: String(appPort),
       DEMO_TENANT_ID: A,
       SESSION_SECRET: randomBytes(32).toString('hex'),
+      LOCAL_USER_ADMIN: '1',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  appEnv = { ...process.env, DATABASE_URL: `postgres://akademik_app:${appPassword}@127.0.0.1:${port}/users_test`,
+    PORT: String(appPort), DEMO_TENANT_ID: A, SESSION_SECRET: randomBytes(32).toString('hex') };
+  appCwd = sandbox;
+  await started();
+}
+
+async function started() {
   for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk) => { log = (log + chunk).slice(-8000); });
   await eventually('app startup', async () => (await fetch(`${base}/api/health`)).ok);
+}
+
+async function stopApp() {
+  if (child && child.exitCode === null) {
+    const exited = once(child, 'exit');
+    child.kill();
+    await exited;
+  }
+}
+
+// Same database, same server, without LOCAL_USER_ADMIN.
+async function offByDefault() {
+  await stopApp();
+  delete appEnv.LOCAL_USER_ADMIN;
+  child = spawn(process.execPath, ['server.mjs'], { cwd: appCwd, env: appEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+  await started();
+  // The earlier tests may have changed adminB's password or role; B is untouched here.
+  const b = await login(users.adminB.email);
+  const list = await request('/api/admin/users', b);
+  eq([list.status, list.data.managed, list.data.canManage], [200, 'off', false], `list: ${list.text}`);
+  const one = await request(`/api/admin/users/${users.readerB.id}`, b);
+  eq([one.data.managed, one.data.canManage], ['off', false], `one: ${one.text}`);
+  const before = await userCount();
+  const original = await dbUser(users.readerB.id);
+  for (const [route, method, body] of mutations(users.readerB.id, 'kapali')) {
+    const result = await request(route, b, { method, body });
+    eq([result.status, result.data?.code], [409, 'USER_ADMIN_OFF'], `${method} ${route}`);
+  }
+  eq(await userCount(), before, 'no account was added');
+  eq(await dbUser(users.readerB.id), original, 'no account was changed');
+  const l = await login(users.adminL.email);
+  eq((await request('/api/admin/users', l)).data.managed, 'libedge', 'a LibEdge tenant still says so');
+  console.log('PASS user management is off unless the deployment turns it on.');
+}
+
+const mutations = (userId, tag) => [
+  ['/api/admin/users', 'POST', { email: `${tag}@x.test` }],
+  ['/api/admin/users/import', 'POST', { csv: `${tag}2@x.test` }],
+  [`/api/admin/users/${userId}`, 'PATCH', { role: 'admin' }],
+  [`/api/admin/users/${userId}/password`, 'POST', {}],
+  [`/api/admin/users/${userId}/disable`, 'POST', {}],
+];
+
+// A LibEdge tenant that lost, or never had, its kind is still LibEdge's.
+async function partlyMarked() {
+  const b = await login(users.adminB.email);
+  for (const [label, mark, unmark] of [
+    ['libedge_ref only', "update tenants set libedge_ref = '7' where id = $1", 'update tenants set libedge_ref = null where id = $1'],
+    ['a LibEdge user only', "update users set libedge_user_id = '900' where tenant_id = $1 and email = 'gizli@b.test'",
+      'update users set libedge_user_id = null where tenant_id = $1'],
+  ]) {
+    await admin.query(mark, [B]);
+    const list = await request('/api/admin/users', b);
+    eq([list.data.managed, list.data.canManage], ['libedge', false], `${label}: ${list.text}`);
+    const result = await request('/api/admin/users', b, { method: 'POST', body: { email: 'isaretli@b.test' } });
+    eq([result.status, result.data?.code], [409, 'LIBEDGE_MANAGED'], label);
+    await admin.query(unmark, [B]);
+  }
+  console.log('PASS any LibEdge mark keeps accounts read-only.');
+}
+
+// Two institutions, one address, at the same moment. Holding the audit table keeps both
+// transactions open past their address check, so the outcome does not depend on timing.
+async function oneAddressAcrossInstitutions() {
+  const a = await login(users.adminA.email);
+  const b = await login(users.adminB.email);
+  await admin.query('begin');
+  await admin.query('lock table audit_events in exclusive mode');
+  const both = Promise.all([a, b].map((session) =>
+    request('/api/admin/users', session, { method: 'POST', body: { email: 'ortak@x.test' } })));
+  await pause(2000);
+  await admin.query('commit');
+  eq((await both).map((r) => r.status).sort(), [201, 409], 'one address, one account');
+  eq((await admin.query("select count(*)::int as n from users where email = 'ortak@x.test'")).rows[0].n, 1, 'stored once');
+  console.log('PASS an address cannot be taken by two institutions at once.');
 }
 
 async function createAndList() {
@@ -343,13 +428,7 @@ async function managedByLibEdge() {
   eq([list.status, list.data.managed, list.data.canManage, list.data.total], [200, 'libedge', false, 2], `list: ${list.text}`);
   const before = await userCount();
   const original = await dbUser(users.readerL.id);
-  for (const [route, method, body] of [
-    ['/api/admin/users', 'POST', { email: 'yerel@l.test' }],
-    ['/api/admin/users/import', 'POST', { csv: 'yerel2@l.test' }],
-    [`/api/admin/users/${users.readerL.id}`, 'PATCH', { role: 'admin' }],
-    [`/api/admin/users/${users.readerL.id}/password`, 'POST', {}],
-    [`/api/admin/users/${users.readerL.id}/disable`, 'POST', {}],
-  ]) {
+  for (const [route, method, body] of mutations(users.readerL.id, 'yerel')) {
     const result = await request(route, l, { method, body });
     eq([result.status, result.data?.code], [409, 'LIBEDGE_MANAGED'], `${method} ${route}`);
   }
@@ -359,11 +438,7 @@ async function managedByLibEdge() {
 }
 
 async function cleanup() {
-  if (child && child.exitCode === null) {
-    const exited = once(child, 'exit');
-    child.kill();
-    await exited;
-  }
+  await stopApp();
   await admin?.end().catch(() => {});
   if (containerCreated) {
     const label = await docker('inspect', '--format', '{{ index .Config.Labels "akademik.users-test" }}', container);
@@ -383,6 +458,9 @@ try {
   await lifecycle();
   await importList();
   await managedByLibEdge();
+  await partlyMarked();
+  await oneAddressAcrossInstitutions();
+  await offByDefault();
   console.log(`\nUser administration: passed, ${checks} checks.`);
 } catch (error) {
   console.error(error);

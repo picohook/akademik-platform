@@ -40,6 +40,11 @@ bookmark and a shared link all work. The client router is `public/router.mjs`.
 
 `user-admin.mjs` serves `/api/admin/users`; `public/admin-users.mjs` draws it.
 
+**Off by default.** Set `LOCAL_USER_ADMIN=1` only on a deployment that owns its users (an
+institution's own installation). Without it the list can be read but every change answers
+409 `USER_ADMIN_OFF`. Do not set it on a deployment that serves LibEdge customers without
+first checking that every such tenant carries a LibEdge mark.
+
 | Request | Who | Effect |
 | --- | --- | --- |
 | `GET /api/admin/users?q=&offset=` and `/<id>` | admin, librarian | list (50 per page) / one account |
@@ -53,7 +58,8 @@ Rules the server enforces:
 
 - only the signed-in tenant (row-level security and an explicit `tenant_id` filter), and the
   actor's role is re-read from the database;
-- tenants provisioned by LibEdge (`tenants.libedge_kind` set) are read-only here (409);
+- tenants with any LibEdge mark (`libedge_kind`, `libedge_ref`, or a user with
+  `libedge_user_id`) are read-only here (409), even when user management is on;
 - nobody changes their own role, closes their own account or resets their own password here;
 - a role change, reset or close ends the user's sessions;
 - an import cannot create administrators; an address already used by any tenant is refused,

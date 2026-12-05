@@ -17,6 +17,15 @@ test('CSV: comma separated, no header, quoted line break keeps later line number
   ]);
 });
 
+test('CSV: only a recognisable header is dropped; a broken first row is kept to be reported', () => {
+  for (const header of ['e-posta;ad', 'E-POSTA;Ad', 'EMAIL,name', 'E-Mail Adresi;Ad', 'Mail;Ad', 'eposta']) {
+    assert.deepEqual(parseCsv(`${header}\na@x.test`).map((row) => row.line), [2], header);
+  }
+  for (const first of ['bozuk;Satır;reader', 'mail.ornek.com;Ad', 'Ad Soyad;a@x.test']) {
+    assert.deepEqual(parseCsv(`${first}\nb@x.test;B`).map((row) => row.line), [1, 2], first);
+  }
+});
+
 test('accounts: Turkish role names in any case; imports cannot name an administrator', () => {
   for (const [typed, role] of [['OKUYUCU', 'reader'], ['Kütüphaneci', 'librarian'], ['YAYINCI', 'publisher'], ['ADMIN', 'admin'], ['YÖNETİCİ', 'admin'], ['', 'reader']]) {
     assert.equal(normalizeAccount({ email: 'a@x.test', role: typed }).role, role, typed);
