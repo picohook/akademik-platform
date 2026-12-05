@@ -5497,11 +5497,18 @@ $('rotateBtn').addEventListener('click', async () => {
   renderPage();
 });
 $('fullscreenBtn').addEventListener('click', async () => {
+  if (document.fullscreenElement) {
+    try { await document.exitFullscreen(); } catch { toast('Tam ekran başlatılamadı'); }
+    return;
+  }
   try {
-    if (document.fullscreenElement) await document.exitFullscreen();
-    else await reader.requestFullscreen();
+    await reader.requestFullscreen();
   } catch {
-    toast('Tam ekran başlatılamadı');
+    // An iPad home-screen app refuses element fullscreen. It already fills the screen, so hiding the
+    // reader's own bars (focus mode, left again with "Odak modundan çık") is what is still missing.
+    reader.classList.add('reading-focus');
+    $('readerFocus').checked = true;
+    document.querySelectorAll('.reader-menu').forEach((menu) => { menu.open = false; });
   }
 });
 document.getElementById('readerTheme').addEventListener('change', (event) => {
