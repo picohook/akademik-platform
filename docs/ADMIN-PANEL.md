@@ -69,7 +69,8 @@ Rules the server enforces:
 
 Not provided yet: e-mail invitations, a forced password change at first sign-in, groups in the
 import file. The grant and diagnosis dropdowns still read the workspace's first 200 users.
-Local accounts sign in under **Yönetici girişi** on the sign-in screen, whatever their role.
+Local accounts sign in under **Yönetici girişi** on the sign-in screen, whatever their role
+(in institution mode, `BRAND_MODE=institution`, the form is open to everyone).
 
 ## Where the numbers come from
 

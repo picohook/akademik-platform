@@ -12,6 +12,7 @@ sayfası kurumun adı ve logosuyla açılır.
 | `BRAND_TAGLINE` | İsteğe bağlı kısa alt yazı. |
 | `BRAND_LOGO_FILE` | İsteğe bağlı. Sunucudaki (container içindeki) logo dosyasının yolu: PNG, JPEG ya da WebP, en çok 1 MB. SVG kabul edilmez. |
 | `SUPPORT_EMAIL` | Alt bilgideki destek bağlantısı. |
+| `LOCAL_USER_ADMIN` | `1`: yönetici panelden kullanıcı ekleyip yönetebilir (varsayılan kapalı, bkz. `ADMIN-PANEL.md`). |
 
 Logo dosyası okunamazsa kütüphane logosuz açılır; nedeni uygulama kaydına yazılır
 (`[brand] BRAND_LOGO_FILE not used: ...`). Logo ya da ad değişince uygulama yeniden başlatılır.
