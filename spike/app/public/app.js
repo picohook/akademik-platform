@@ -1746,8 +1746,9 @@ function applyBrand(name, tagline) {
   brandTag.hidden = !tag;
   // The sign-in box and the page title carry the product name, not the deployment's
   // BRAND_NAME (which is still "LibEdge" in production); the top bar and footer keep it.
+  // A page served in institution mode names the institution in the document (branding.mjs).
   loginBrand.textContent = t('Size açık yayınlara ulaşın');
-  document.title = `${PRODUCT_NAME} — ${t('LibEdge E-Kütüphane')}`;
+  document.title = `${PRODUCT_NAME} — ${document.documentElement.dataset.institution || t('LibEdge E-Kütüphane')}`;
 }
 
 function applyFooter(config) {
