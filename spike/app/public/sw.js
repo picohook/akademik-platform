@@ -73,7 +73,8 @@
 // v56 shell would pair the new panel with a missing module.
 // v58: institution mode (app.js, styles.css, i18n.mjs).
 // v59: both together; a v58 shell has neither the user management module nor its panel.
-const CACHE = 'akademik-shell-v60';
+// v61: the library stays inside the window on touch screens (library-designs.css).
+const CACHE = 'akademik-shell-v61';
 const SHELL = [
   '/',
   '/styles.css',
