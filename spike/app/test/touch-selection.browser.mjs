@@ -152,6 +152,18 @@ try {
     await page.waitForTimeout(1200);
     same(await page.locator('#hlBar').isVisible(), false, `${kind}: saved, and the bar does not come back`);
     same(errors, [], `${kind}: no page errors`);
+    if (kind === 'pdf') {
+      await select(page);
+      await page.locator('#hlBar').waitFor({ state: 'visible', timeout: 4000 });
+      await page.locator('#hlSticky').tap();
+      await page.locator('#stickyEditorBackdrop').waitFor({ state: 'visible' });
+      await page.locator('#stickyText').fill('touch sticky note');
+      await page.locator('#stickySave').tap();
+      await page.waitForTimeout(500);
+      check(await page.locator('#stickyLayer .sticky-note').count() === 1, 'touch selection bar creates a visible sticky note');
+      check((await page.locator('#stickyLayer .sticky-note').innerText()).includes('touch sticky note'), 'touch sticky note text is visible');
+      same(errors, [], 'touch sticky flow has no page errors');
+    }
     if (kind === 'epub') {
       // a touch laptop used with the mouse: the page does not read the EPUB selection on its own
       await page.evaluate(() => document.querySelector('#epubView iframe').contentWindow.getSelection().removeAllRanges());
