@@ -21,6 +21,10 @@ coverage/
 secrets/
 caddy-root.crt
 
+# The institution's own logo in a turnkey install
+brand/*
+!brand/.gitkeep
+
 # Runtime data
 data/
 uploads/

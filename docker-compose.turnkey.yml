@@ -44,7 +44,13 @@ services:
     environment:
       DATABASE_URL: postgres://akademik_app:${APP_DB_PASSWORD:?set APP_DB_PASSWORD}@db:5432/akademik
       SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET}
+      # A self-hosted install belongs to one institution: its own sign-in page and users.
+      BRAND_MODE: institution
       BRAND_NAME: ${INSTITUTION_NAME:?set INSTITUTION_NAME}
+      BRAND_LOGO_FILE: ${BRAND_LOGO_FILE:-}
+      LOCAL_USER_ADMIN: "1"
+      BUILD_SHA: ${BUILD_SHA:-}
+      BUILD_DATE: ${BUILD_DATE:-}
       BRAND_TAGLINE: ${BRAND_TAGLINE:-}
       SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
       SOCIAL_DRM_B2B: ${SOCIAL_DRM_B2B:-true}
@@ -56,6 +62,8 @@ services:
     volumes:
       - uploads:/app/public/uploads
       - ocr:/app/public/ocr
+      # Optional logo: put the file in ./brand and set BRAND_LOGO_FILE.
+      - ./brand:/app/brand:ro
       - ./backups:/backups
     depends_on:
       setup:

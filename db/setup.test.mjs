@@ -177,6 +177,10 @@ for (const [label, change, message] of [
   ['the demo administrator password', { ADMIN_PASSWORD: 'demo1234' }, /published default/],
   ['no administrator password', { ADMIN_PASSWORD: '' }, /ADMIN_PASSWORD is required/],
   ['a non-ASCII administrator address', { ADMIN_EMAIL: 'yönetici@example.test' }, /plain ASCII/],
+  ['an address with two @ signs', { ADMIN_EMAIL: 'admin@@example.test' }, /plain ASCII/],
+  ['an address without a domain ending', { ADMIN_EMAIL: 'admin@example' }, /plain ASCII/],
+  ['an address with a space', { ADMIN_EMAIL: 'ad min@example.test' }, /plain ASCII/],
+  ['an institution name the sign-in page cannot take', { INSTITUTION_NAME: 'A'.repeat(121) }, /at most 120/],
 ]) {
   test(`refuses ${label} and creates nothing`, async () => {
     const database = await newDatabase();
@@ -200,4 +204,43 @@ test('refuses a database it did not create and changes nothing', async () => {
   const [after] = await query(database, "select rolpassword from pg_authid where rolname = 'akademik_app'");
   assert.equal(after.rolpassword, before.rolpassword);
   assert.equal((await query(database, 'select 1 from users')).length, 0);
+});
+
+// Someone else's database may well have a table called install_info.
+for (const [label, prepare] of [
+  ['only a table of that name', ['create table install_info (installed_at timestamptz not null default now())']],
+  ['the LibRead schema and an unmarked install_info', ['schema',
+    'create table schema_migrations (filename text primary key, checksum text, duration_ms int, applied_at timestamptz default now())',
+    'create table install_info (installed_at timestamptz not null default now())']],
+  ['a marker of another product', ['schema',
+    'create table schema_migrations (filename text primary key, checksum text, duration_ms int, applied_at timestamptz default now())',
+    'create table install_info (product text, installed_at timestamptz default now())',
+    "insert into install_info (product) values ('something-else')"]],
+]) {
+  test(`refuses a foreign database with ${label}`, async () => {
+    const database = await newDatabase();
+    for (const statement of prepare) {
+      await query(database, statement === 'schema' ? await readFile(path.join(dbDir, 'schema.sql'), 'utf8') : statement);
+    }
+    // The role is shared by the whole server and may not exist yet when this runs first.
+    const password = async () => (await query(database, "select rolpassword from pg_authid where rolname = 'akademik_app'"))[0]?.rolpassword;
+    const before = await password();
+    const tables = await tableCount(database);
+
+    const result = await setup(database, settings());
+    assert.equal(result.code, 1, result.out);
+    assert.match(result.out, /not created by db\/setup\.mjs/);
+    assert.equal(await password(), before);
+    assert.equal(await tableCount(database), tables);
+  });
+}
+
+test('the turnkey web service runs as the institution’s own library', async () => {
+  const compose = await readFile(path.join(dbDir, '../docker-compose.turnkey.yml'), 'utf8');
+  const web = compose.slice(compose.indexOf('\n  web:'), compose.indexOf('\n  caddy:'));
+  for (const line of [
+    'BRAND_MODE: institution', 'BRAND_NAME: ${INSTITUTION_NAME:?set INSTITUTION_NAME}',
+    'BRAND_LOGO_FILE: ${BRAND_LOGO_FILE:-}', 'LOCAL_USER_ADMIN: "1"', '- ./brand:/app/brand:ro',
+  ]) assert.ok(web.includes(line), line);
+  assert.ok(!/LIBEDGE_/.test(compose), 'no LibEdge connection');
 });

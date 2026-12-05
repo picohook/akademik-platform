@@ -32,6 +32,11 @@ const pg = createRequire(path.join(dbDir, '../spike/app/package.json'))('pg');
 // and takes its own lock while this one is still held.
 const SETUP_LOCK_KEY = 8_026_071_002;
 const DEFAULT_TENANT_ID = '11111111-1111-1111-1111-111111111111';
+// Written into install_info; only a database carrying it is upgraded.
+const PRODUCT = 'libread-turnkey';
+// The same shape the panel accepts (spike/app/user-admin.mjs): an address the sign-in
+// form rejects would leave an installation with no usable administrator.
+const EMAIL = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 
 // 001-017 predate the runner and are already part of schema.sql.
 const IN_SCHEMA_THROUGH = 17;
@@ -65,11 +70,15 @@ function readConfig(env) {
     throw new Error('APP_DB_PASSWORD may contain only letters, digits, "-" and "_"');
   }
   secret(env, 'SESSION_SECRET', 32);
+  const institution = required(env, 'INSTITUTION_NAME');
+  // The web service shows this name on the sign-in page and refuses a longer one
+  // (spike/app/branding.mjs): say so here instead of leaving it restarting.
+  if (institution.length > 120) throw new Error('INSTITUTION_NAME must be at most 120 characters');
   const tenantId = String(env.DEMO_TENANT_ID || DEFAULT_TENANT_ID).trim();
   return {
     adminUrl: required(env, 'DATABASE_ADMIN_URL'),
     appPassword,
-    institution: required(env, 'INSTITUTION_NAME'),
+    institution,
     tenantId,
   };
 }
@@ -78,7 +87,7 @@ function readAdmin(env) {
   const email = required(env, 'ADMIN_EMAIL').toLowerCase();
   // The server lower-cases the typed address with Turkish rules, so a non-ASCII
   // address could be stored in a form that never matches at sign-in.
-  if (!/^[\x21-\x7e]+@[\x21-\x7e]+$/.test(email)) throw new Error('ADMIN_EMAIL must be a plain ASCII e-mail address');
+  if (!EMAIL.test(email)) throw new Error('ADMIN_EMAIL must be a plain ASCII e-mail address such as admin@kurum.edu.tr');
   return {
     email,
     name: String(env.ADMIN_NAME || '').trim() || email,
@@ -108,17 +117,31 @@ async function transaction(client, fn) {
 const setAppPassword = (client, password) =>
   client.query(`alter role akademik_app password ${client.escapeLiteral(password)}`);
 
-async function prepareSchema(client, config) {
-  const { rows: [state] } = await client.query(
-    `select to_regclass('public.install_info') is not null as ours,
-            (select count(*) from pg_tables where schemaname = 'public')::int as tables`,
+// A table called install_info proves nothing: another application may have one. Ask for
+// our marker, next to the registry and the tables this script builds, before changing anything.
+async function isOurInstall(client) {
+  const { rows: [{ complete }] } = await client.query(
+    `select to_regclass('public.schema_migrations') is not null
+        and to_regclass('public.tenants') is not null
+        and to_regclass('public.users') is not null
+        and exists (select 1 from information_schema.columns
+                     where table_schema = 'public' and table_name = 'install_info'
+                       and column_name = 'product') as complete`,
   );
-  if (state.ours) {
+  if (!complete) return false;
+  return (await client.query('select 1 from public.install_info where product = $1', [PRODUCT])).rowCount > 0;
+}
+
+async function prepareSchema(client, config) {
+  if (await isOurInstall(client)) {
     await setAppPassword(client, config.appPassword);
     console.log('  existing installation: applying pending migrations');
     return;
   }
-  if (state.tables > 0) {
+  const { rows: [{ tables }] } = await client.query(
+    "select count(*)::int as tables from pg_tables where schemaname = 'public'",
+  );
+  if (tables > 0) {
     throw new Error('this database already has tables and was not created by db/setup.mjs; nothing was changed');
   }
 
@@ -137,9 +160,10 @@ async function prepareSchema(client, config) {
         [file.name, file.checksum],
       );
     }
-    await client.query('create table install_info (installed_at timestamptz not null default now())');
+    await client.query(
+      'create table install_info (product text not null, installed_at timestamptz not null default now())');
     await client.query('revoke all on install_info from public, akademik_app');
-    await client.query('insert into install_info default values');
+    await client.query('insert into install_info (product) values ($1)', [PRODUCT]);
   });
   console.log(`  new installation: schema created, ${recorded.length} migration(s) recorded without running`);
 }
@@ -195,8 +219,7 @@ async function main(env) {
   try {
     await client.query('select pg_advisory_lock($1)', [SETUP_LOCK_KEY]);
     // Check the administrator settings before building anything, so a typo fails early.
-    const { rows: [{ ours }] } = await client.query("select to_regclass('public.install_info') is not null as ours");
-    if (!ours) readAdmin(env);
+    if (!await isOurInstall(client)) readAdmin(env);
     await prepareSchema(client, config);
     runMigrations(config.adminUrl);
     await ensureAdmin(client, config, env);
