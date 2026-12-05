@@ -177,6 +177,7 @@ for (const [label, change, message] of [
   ['the demo administrator password', { ADMIN_PASSWORD: 'demo1234' }, /published default/],
   ['no administrator password', { ADMIN_PASSWORD: '' }, /ADMIN_PASSWORD is required/],
   ['a non-ASCII administrator address', { ADMIN_EMAIL: 'yönetici@example.test' }, /plain ASCII/],
+  ['an institution name the sign-in page cannot take', { INSTITUTION_NAME: 'A'.repeat(121) }, /at most 120/],
 ]) {
   test(`refuses ${label} and creates nothing`, async () => {
     const database = await newDatabase();
@@ -200,4 +201,14 @@ test('refuses a database it did not create and changes nothing', async () => {
   const [after] = await query(database, "select rolpassword from pg_authid where rolname = 'akademik_app'");
   assert.equal(after.rolpassword, before.rolpassword);
   assert.equal((await query(database, 'select 1 from users')).length, 0);
+});
+
+test('the turnkey web service runs as the institution’s own library', async () => {
+  const compose = await readFile(path.join(dbDir, '../docker-compose.turnkey.yml'), 'utf8');
+  const web = compose.slice(compose.indexOf('\n  web:'), compose.indexOf('\n  caddy:'));
+  for (const line of [
+    'BRAND_MODE: institution', 'BRAND_NAME: ${INSTITUTION_NAME:?set INSTITUTION_NAME}',
+    'BRAND_LOGO_FILE: ${BRAND_LOGO_FILE:-}', 'LOCAL_USER_ADMIN: "1"', '- ./brand:/app/brand:ro',
+  ]) assert.ok(web.includes(line), line);
+  assert.ok(!/LIBEDGE_/.test(compose), 'no LibEdge connection');
 });

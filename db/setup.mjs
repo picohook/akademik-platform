@@ -65,11 +65,15 @@ function readConfig(env) {
     throw new Error('APP_DB_PASSWORD may contain only letters, digits, "-" and "_"');
   }
   secret(env, 'SESSION_SECRET', 32);
+  const institution = required(env, 'INSTITUTION_NAME');
+  // The web service shows this name on the sign-in page and refuses a longer one
+  // (spike/app/branding.mjs): say so here instead of leaving it restarting.
+  if (institution.length > 120) throw new Error('INSTITUTION_NAME must be at most 120 characters');
   const tenantId = String(env.DEMO_TENANT_ID || DEFAULT_TENANT_ID).trim();
   return {
     adminUrl: required(env, 'DATABASE_ADMIN_URL'),
     appPassword,
-    institution: required(env, 'INSTITUTION_NAME'),
+    institution,
     tenantId,
   };
 }
