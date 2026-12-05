@@ -1,0 +1,259 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
+import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import JSZip from 'jszip';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
+
+// Sticky-note acceptance in Chromium with a fake-free demo reader. This is not
+// an iPad test; touch selection and fullscreen have their own Chromium harnesses.
+//
+//   PLAYWRIGHT_MODULE=<playwright> [SHOTS_DIR=<dir>] node test/sticky-notes.browser.mjs
+
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const appDir = fileURLToPath(new URL('../', import.meta.url));
+const samplePdf = path.join(appDir, 'public/seed/sample.pdf');
+const shotsDir = process.env.SHOTS_DIR || '';
+let checks = 0;
+const check = (condition, message) => { assert.ok(condition, message); checks += 1; };
+const same = (actual, expected, message) => { assert.deepEqual(actual, expected, message); checks += 1; };
+const freePort = () => new Promise((resolve, reject) => {
+  const probe = net.createServer();
+  probe.listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)); });
+  probe.on('error', reject);
+});
+
+async function makePdf() {
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const page = pdf.addPage([595, 842]);
+  ['Sticky note test page.', 'A second line for selection.', 'A third line for the reader.'].forEach((line, index) => {
+    page.drawText(line, { x: 50, y: 700 - index * 42, size: 15, font });
+  });
+  return Buffer.from(await pdf.save());
+}
+async function makeEpub() {
+  const zip = new JSZip();
+  zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
+  zip.file('META-INF/container.xml', '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
+  zip.file('OEBPS/content.opf', '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">sticky-epub</dc:identifier><dc:title>Sticky EPUB</dc:title><dc:language>en</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>');
+  zip.file('OEBPS/nav.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="c1.xhtml">One</a></li></ol></nav></body></html>');
+  zip.file('OEBPS/c1.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><title>One</title></head><body><h1>Sticky EPUB chapter</h1><p id="p1">A paragraph that receives a visible sticky note and keeps its text binding.</p><p id="p2">A second paragraph.</p></body></html>');
+  return zip.generateAsync({ type: 'nodebuffer' });
+}
+
+const port = await freePort();
+const base = `http://127.0.0.1:${port}`;
+const env = { ...process.env, PORT: String(port), NODE_ENV: 'development', APP_ENV: 'development', LOCAL_DOCUMENTS_PROTOTYPE: '1' };
+delete env.DATABASE_URL;
+const server = spawn(process.execPath, ['server.mjs'], { cwd: appDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+let serverLog = '';
+server.stdout.on('data', (chunk) => { serverLog += chunk; });
+server.stderr.on('data', (chunk) => { serverLog += chunk; });
+
+let browser;
+try {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    try { if ((await fetch(`${base}/api/health`)).ok) break; } catch { /* starting */ }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    if (attempt === 99) throw new Error(`server did not start:\n${serverLog}`);
+  }
+  const pdfBytes = await makePdf();
+  const epubBytes = await makeEpub();
+  browser = await chromium.launch();
+  const shoot = async (page, name) => {
+    if (!shotsDir) return;
+    await mkdir(shotsDir, { recursive: true });
+    await page.screenshot({ path: path.join(shotsDir, `${name}.png`) });
+  };
+
+  async function open(kind, viewport = { width: 1280, height: 900 }) {
+    const context = await browser.newContext({ viewport });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await page.route('**/api/books', async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const response = await route.fetch();
+      const books = await response.json();
+      const epub = { ...books[0], id: '44444444-4444-4444-4444-444444444444', title: 'Sticky EPUB', subtitle: '', format: 'epub', asset_id: '66666666-6666-6666-6666-666666666666', storage_key: 'sticky.epub', page_count: null };
+      return route.fulfill({ response, json: [books[0], epub] });
+    });
+    await page.route(/\/api\/books\/55555555-5555-5555-5555-555555555555\/file/, (route) => route.fulfill({ status: 200, contentType: 'application/pdf', body: pdfBytes }));
+    await page.route(/\/api\/books\/66666666-6666-6666-6666-666666666666\/book\.epub/, (route) => route.fulfill({ status: 200, contentType: 'application/epub+zip', body: epubBytes }));
+    await page.goto(base);
+    await page.locator('#adminLogin > summary').click();
+    await page.fill('#loginEmail', 'librarian@example.edu.tr');
+    await page.fill('#loginPassword', 'demo1234');
+    await page.locator('#adminLogin button[type=submit]').click();
+    await page.locator('#loginScreen').waitFor({ state: 'hidden' });
+    await page.locator('.card', { hasText: kind === 'epub' ? 'Sticky EPUB' : 'Demo PDF' }).first().locator('button', { hasText: 'Oku' }).first().click();
+    if (kind === 'pdf') await page.locator('#textLayer span').first().waitFor();
+    else await page.locator('#epubView iframe').first().waitFor();
+    await page.waitForTimeout(400);
+    return { page, errors, context };
+  }
+
+  const createPdfNote = async (page, { text = 'A visible sticky note on the page.', x = 140, y = 180 } = {}) => {
+    await page.locator('#stickyAddBtn').click();
+    await page.locator('#pageWrap').click({ position: { x, y } });
+    await page.locator('#stickyEditorBackdrop').waitFor({ state: 'visible' });
+    await page.fill('#stickyText', text);
+    await page.locator('#stickyColors [data-color="lavender"]').click();
+    await page.locator('#stickyPinned').check();
+    await page.locator('#stickyTranslucent').check();
+    await page.locator('#stickySave').click();
+    await page.locator('#stickyEditorBackdrop').waitFor({ state: 'hidden' });
+    await page.waitForTimeout(250);
+  };
+
+  // ---- PDF ----
+  const { page, errors, context } = await open('pdf');
+  check(await page.locator('#stickyAddBtn').isVisible(), 'the sticky-note action is visible');
+  await createPdfNote(page);
+  let cards = page.locator('#stickyLayer .sticky-note');
+  same(await cards.count(), 1, 'one card is visible after save');
+  check((await cards.first().innerText()).includes('A visible sticky note'), 'the note text is visible without clicking the card');
+  check((await cards.first().getAttribute('class')).includes('lavender'), 'the lavender colour is rendered');
+  check((await cards.first().getAttribute('class')).includes('translucent'), 'the translucent preference is rendered');
+  check(await cards.first().locator('.sticky-pin').count() === 1, 'the pin is rendered');
+  const noteId = await cards.first().getAttribute('data-annotation-id');
+  check(Boolean(noteId), 'the card carries its annotation id');
+  await page.locator('#stickyAddBtn').focus();
+  await page.keyboard.press('Enter');
+  await page.locator('#stickyEditorBackdrop').waitFor({ state: 'visible' });
+  check(await page.evaluate(() => document.activeElement?.id === 'stickyText'), 'keyboard activation opens the note editor');
+  await page.locator('#stickyCancel').click();
+  await shoot(page, 'sticky-pdf-desktop');
+
+  // language changes repaint the reader without losing the visible note
+  await page.locator('#readerLangBtn').click();
+  await page.waitForTimeout(250);
+  check((await page.locator('#stickyLayer .sticky-note').innerText()).includes('A visible sticky note'), 'the card survives TR→EN');
+  await page.locator('#readerLangBtn').click();
+
+  await cards.first().click();
+  await page.locator('#stickyEditorBackdrop').waitFor({ state: 'visible' });
+  await shoot(page, 'sticky-pdf-editor');
+  check((await page.locator('#stickyText').inputValue()).includes('visible sticky note'), 'clicking the card opens its editor');
+  await page.fill('#stickyText', 'Edited sticky note text.');
+  await page.locator('#stickyColors [data-color="green"]').click();
+  await page.locator('#stickySave').click();
+  await page.waitForTimeout(250);
+  cards = page.locator('#stickyLayer .sticky-note');
+  check((await cards.first().innerText()).includes('Edited sticky note text'), 'the edit is visible on the card');
+  check((await cards.first().getAttribute('class')).includes('green'), 'the edited colour is visible');
+
+  // hide/show: list remains and a list click brings the card back
+  await page.locator('#stickyToggleBtn').click();
+  same(await page.locator('#stickyLayer').isHidden(), true, 'hide hides the card layer');
+  await page.locator('#toggleNotes').click();
+  check(await page.locator('#notesList .note-item').count() > 0, 'the notes list remains usable while cards are hidden');
+  await page.locator('#notesList .note-item').first().click();
+  same(await page.locator('#stickyLayer').isHidden(), false, 'opening a note from the list shows the cards');
+  if (await page.locator('#notesPanel').isVisible()) await page.locator('#closeNotes').click();
+  await page.locator('#stickyToggleBtn').click();
+  same(await page.locator('#stickyLayer').isHidden(), true, 'cards can be hidden again');
+  await page.locator('#stickyToggleBtn').click();
+
+  // delete + undo
+  await page.locator('#stickyLayer .sticky-note').first().click();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.locator('#stickyDelete').click();
+  await page.waitForTimeout(200);
+  same(await page.locator('#stickyLayer .sticky-note').count(), 0, 'delete removes the card');
+  await page.locator('#stickyUndoBtn').click();
+  await page.waitForTimeout(250);
+  same(await page.locator('#stickyLayer .sticky-note').count(), 1, 'undo restores the card');
+
+  // second note is independent, and a narrow screen keeps both cards in the page area
+  await createPdfNote(page, { text: 'A second independent note.', x: 24, y: 28 });
+  same(await page.locator('#stickyLayer .sticky-note').count(), 2, 'multiple notes are independent');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(300);
+  check(await page.locator('#stickyLayer .sticky-note').count() === 2, 'both cards remain after the narrow resize');
+  await shoot(page, 'sticky-pdf-narrow');
+
+  // reopen persistence
+  await page.locator('#closeReader').click();
+  await page.locator('#reader').waitFor({ state: 'hidden' });
+  await page.locator('.card', { hasText: 'Demo PDF' }).first().locator('button', { hasText: 'Oku' }).first().click();
+  await page.locator('#textLayer span').first().waitFor();
+  await page.waitForTimeout(500);
+  same(await page.locator('#stickyLayer .sticky-note').count(), 2, 'notes persist after closing and reopening the book');
+  same(errors, [], 'no page errors in PDF flow');
+  await context.close();
+
+  // ---- EPUB ----
+  {
+    const ep = await open('epub', { width: 1024, height: 900 });
+    const epPage = ep.page;
+    await epPage.locator('#stickyAddBtn').click();
+    await epPage.frameLocator('#epubView iframe').locator('p').first().click();
+    await epPage.locator('#stickyEditorBackdrop').waitFor({ state: 'visible' });
+    await epPage.fill('#stickyText', 'An EPUB-bound sticky note.');
+    await epPage.locator('#stickySave').click();
+    await epPage.waitForTimeout(300);
+    same(await epPage.locator('#stickyLayer .sticky-note').count(), 1, 'EPUB sticky note card is visible');
+    check((await epPage.locator('#stickyLayer .sticky-note').innerText()).includes('EPUB-bound'), 'EPUB note text is visible');
+    await epPage.locator('#epubSize').evaluate((el) => { el.value = '150'; el.dispatchEvent(new Event('change', { bubbles: true })); });
+    await epPage.waitForTimeout(300);
+    same(await epPage.locator('#stickyLayer .sticky-note').count(), 1, 'the EPUB card survives a font-size change');
+    same(ep.errors, [], 'no page errors in EPUB flow');
+    await ep.context.close();
+  }
+
+  // ---- local document: notes stay on the device and survive close/reopen ----
+  {
+    const localContext = await browser.newContext({ viewport: { width: 1100, height: 900 } });
+    const localPage = await localContext.newPage();
+    const localErrors = [];
+    localPage.on('pageerror', (error) => localErrors.push(String(error)));
+    await localPage.goto(base);
+    await localPage.locator('#adminLogin > summary').click();
+    await localPage.fill('#loginEmail', 'librarian@example.edu.tr');
+    await localPage.fill('#loginPassword', 'demo1234');
+    await localPage.locator('#adminLogin button[type=submit]').click();
+    await localPage.locator('#loginScreen').waitFor({ state: 'hidden' });
+    await localPage.goto(base + '/documents');
+    await localPage.locator('#documentsPage:not([hidden])').waitFor();
+    await localPage.waitForTimeout(800);
+    await localPage.locator('#localDocsFile').setInputFiles(samplePdf);
+    await localPage.waitForFunction(() => document.querySelector('#localDocsFile')?.files?.length === 1);
+    await localPage.waitForTimeout(350);
+    await localPage.locator('#localDocsMode').selectOption('persist');
+    await localPage.locator('#localDocsOpen').click();
+    await localPage.locator('#textLayer span').first().waitFor({ timeout: 30000 });
+    await localPage.locator('#stickyAddBtn').click();
+    await localPage.locator('#pageWrap').click({ position: { x: 120, y: 160 } });
+    await localPage.locator('#stickyEditorBackdrop').waitFor({ state: 'visible' });
+    await localPage.fill('#stickyText', 'A local-only sticky note.');
+    await localPage.locator('#stickySave').click();
+    await localPage.waitForTimeout(350);
+    same(await localPage.locator('#stickyLayer .sticky-note').count(), 1, 'local document accepts a sticky note');
+    await localPage.locator('#closeReader').click();
+    await localPage.locator('#reader').waitFor({ state: 'hidden' });
+    await localPage.locator('#localDocsList tr', { hasText: 'sample.pdf' }).locator('button', { hasText: 'Aç' }).first().click();
+    await localPage.locator('#textLayer span').first().waitFor({ timeout: 30000 });
+    await localPage.waitForTimeout(400);
+    same(await localPage.locator('#stickyLayer .sticky-note').count(), 1, 'local sticky note survives close and reopen');
+    await localPage.locator('#stickyLayer .sticky-note').first().click();
+    await localPage.locator('#stickyEditorBackdrop').waitFor({ state: 'visible' });
+    await localPage.fill('#stickyText', 'Edited local-only sticky note.');
+    await localPage.locator('#stickySave').click();
+    await localPage.waitForTimeout(300);
+    check((await localPage.locator('#stickyLayer .sticky-note').innerText()).includes('Edited local-only'), 'local sticky note can be edited');
+    same(localErrors, [], 'local document flow has no page errors');
+    await localContext.close();
+  }
+
+  console.log(JSON.stringify({ passed: true, checks }));
+} catch (error) {
+  console.error(error);
+  process.exitCode = 1;
+} finally {
+  await browser?.close().catch(() => {});
+  server.kill();
+}

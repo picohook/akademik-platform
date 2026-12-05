@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const COLORS = ['yellow', 'green', 'blue', 'pink', 'bookmark'];
+const COLORS = ['yellow', 'green', 'blue', 'pink', 'lavender', 'cream', 'bookmark'];
+const STICKY_KEYS = new Set(['v', 'x', 'y', 'w', 'h', 'pinned', 'translucent']);
 const FIELDS = 'id, asset_id, anchor, color, note, selected_text, tags, status, created_at, updated_at, version';
 const reply = (status, body) => ({ status, body });
 const error = (status, code) => reply(status, { error: code });
@@ -14,6 +15,23 @@ function tags(value) {
   const values = Array.isArray(value) ? value : String(value || '').split(/[;,]/);
   return [...new Set(values.map(v => String(v || '').trim()).filter(Boolean))].slice(0, 20);
 }
+const unit = (value) => Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= 1;
+function sticky(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  if (Object.keys(value).some(key => !STICKY_KEYS.has(key))) return null;
+  if (!['x', 'y', 'w', 'h'].every(key => unit(value[key]))) return null;
+  if (Number(value.w) < 0.05 || Number(value.h) < 0.05) return null;
+  if (Number(value.x) + Number(value.w) > 1.001 || Number(value.y) + Number(value.h) > 1.001) return null;
+  if (typeof value.pinned !== 'boolean' || typeof value.translucent !== 'boolean') return null;
+  return { v: 1, x: Number(value.x), y: Number(value.y), w: Number(value.w), h: Number(value.h),
+    pinned: value.pinned, translucent: value.translucent };
+}
+function anchorWithSticky(anchor) {
+  if (!anchor || typeof anchor !== 'object' || Array.isArray(anchor)) return null;
+  if (!Object.hasOwn(anchor, 'sticky')) return anchor;
+  const normalized = sticky(anchor.sticky);
+  return normalized ? { ...anchor, sticky: normalized } : null;
+}
 function prepare({ method, id, body, userId }) {
   if (!body || typeof body !== 'object') return error(400, 'invalid_annotation_request');
   if (Object.hasOwn(body, 'ownerId') && body.ownerId !== userId) return error(403, 'annotation_owner_mismatch');
@@ -24,12 +42,18 @@ function prepare({ method, id, body, userId }) {
   const data = {};
   if (method === 'POST') {
     if (!UUID.test(body.assetId || '') || !body.anchor || typeof body.anchor !== 'object' || Array.isArray(body.anchor)) return error(400, 'invalid_annotation_anchor');
-    Object.assign(data, { assetId: body.assetId.toLowerCase(), anchor: body.anchor, color: body.color || 'yellow',
+    const anchor = anchorWithSticky(body.anchor);
+    if (!anchor) return error(400, 'invalid_annotation_sticky');
+    Object.assign(data, { assetId: body.assetId.toLowerCase(), anchor, color: body.color || 'yellow',
       note: String(body.note || '').trim() || null, selectedText: body.selectedText || null, tags: tags(body.tags) });
   } else if (method === 'PATCH') {
     if (Object.hasOwn(body, 'note')) data.note = String(body.note || '').trim() || null;
     if (Object.hasOwn(body, 'color')) data.color = body.color;
     if (Object.hasOwn(body, 'tags')) data.tags = tags(body.tags);
+    if (Object.hasOwn(body, 'sticky')) {
+      data.sticky = sticky(body.sticky);
+      if (!data.sticky) return error(400, 'invalid_annotation_sticky');
+    }
     if (!Object.keys(data).length) return error(400, 'annotation_changes_required');
   }
   if (Object.hasOwn(data, 'color') && !COLORS.includes(data.color)) return error(400, 'invalid_annotation_color');
@@ -69,6 +93,10 @@ export async function mutateAnnotation(client, context) {
     } else {
       const values = [], sets = [];
       for (const key of ['note', 'color', 'tags']) if (Object.hasOwn(data, key)) { values.push(data[key]); sets.push(`${key}=$${values.length}`); }
+      if (Object.hasOwn(data, 'sticky')) {
+        values.push(JSON.stringify(data.sticky));
+        sets.push(`anchor=jsonb_set(anchor,'{sticky}',$${values.length}::jsonb,true)`);
+      }
       values.push(id, userId, data.baseVersion);
       const changed = (await client.query(`update annotations set ${sets.join(', ')}
         where id=$${values.length - 2} and user_id=$${values.length - 1} and version=$${values.length} returning ${FIELDS}`, values)).rows[0];
@@ -180,7 +208,7 @@ export function memoryAnnotationMutations(rows) {
     } else if (!row) result = reply(404, { error: 'annotation_not_found', current: null });
     else if (row.version !== p.data.baseVersion) result = reply(409, { error: 'annotation_conflict', current: row });
     else if (method === 'DELETE') { rows.splice(rows.indexOf(row), 1); result = reply(200, { ok: true, id, version: row.version }); }
-    else { for (const field of ['note', 'color', 'tags']) if (Object.hasOwn(p.data, field)) row[field] = p.data[field]; row.version++; row.updated_at = new Date().toISOString(); result = reply(200, row); }
+    else { for (const field of ['note', 'color', 'tags']) if (Object.hasOwn(p.data, field)) row[field] = p.data[field]; if (Object.hasOwn(p.data, 'sticky')) row.anchor = { ...row.anchor, sticky: p.data.sticky }; row.version++; row.updated_at = new Date().toISOString(); result = reply(200, row); }
     result = structuredClone(result);
     if (result.body?.user_id) delete result.body.user_id;
     if (result.body?.current?.user_id) delete result.body.current.user_id;

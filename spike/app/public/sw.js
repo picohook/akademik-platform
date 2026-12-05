@@ -73,7 +73,10 @@
 // v56 shell would pair the new panel with a missing module.
 // v58: institution mode (app.js, styles.css, i18n.mjs).
 // v59: both together; a v58 shell has neither the user management module nor its panel.
-const CACHE = 'akademik-shell-v60';
+// v60: the touch selection bar and iPad fullscreen fallback.
+// v61: sticky notes (app.js, index.html, styles.css, i18n.mjs): a cached v60 shell would pair the old
+// reader with the new sticky-note layer/editor and its six colours.
+const CACHE = 'akademik-shell-v61';
 const SHELL = [
   '/',
   '/styles.css',

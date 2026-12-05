@@ -166,6 +166,15 @@ export async function removeQueuedCreate(localId) {
     for (const op of ops) if (op.localId === localId && op.type === 'create' && !op.request) queue.delete(op.opId);
   });
 }
+function stickyChange(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid annotation sticky');
+  const keys = new Set(['v', 'x', 'y', 'w', 'h', 'pinned', 'translucent']);
+  if (Object.keys(value).some(key => !keys.has(key))) throw new Error('invalid annotation sticky');
+  if (!['x', 'y', 'w', 'h'].every(key => Number.isFinite(Number(value[key])) && Number(value[key]) >= 0 && Number(value[key]) <= 1)) throw new Error('invalid annotation sticky');
+  if (Number(value.w) < 0.05 || Number(value.h) < 0.05 || Number(value.x) + Number(value.w) > 1.001 || Number(value.y) + Number(value.h) > 1.001) throw new Error('invalid annotation sticky');
+  if (typeof value.pinned !== 'boolean' || typeof value.translucent !== 'boolean') throw new Error('invalid annotation sticky');
+  return { v: 1, x: Number(value.x), y: Number(value.y), w: Number(value.w), h: Number(value.h), pinned: value.pinned, translucent: value.translucent };
+}
 export function annotationChanges(changes) {
   const result = {};
   if (Object.hasOwn(changes, 'note')) result.note = String(changes.note || '').trim() || null;
@@ -174,9 +183,10 @@ export function annotationChanges(changes) {
     result.tags = [...new Set(tags.map(v => String(v || '').trim()).filter(Boolean))].slice(0, 20);
   }
   if (Object.hasOwn(changes, 'color')) {
-    if (!['yellow', 'green', 'blue', 'pink'].includes(changes.color)) throw new Error('invalid annotation color');
+    if (!['yellow', 'green', 'blue', 'pink', 'lavender', 'cream'].includes(changes.color)) throw new Error('invalid annotation color');
     result.color = changes.color;
   }
+  if (Object.hasOwn(changes, 'sticky')) result.sticky = stickyChange(changes.sticky);
   if (!Object.keys(result).length) throw new Error('annotation changes required');
   return result;
 }
@@ -204,10 +214,18 @@ export async function editLocalAnnotation(id, changes, ownerId, expected) {
     const now = new Date().toISOString();
     const op = prior ? { ...prior } : { opId: revision(), type: 'update', localId: id, serverId: sid,
       assetId: local.asset_id, baseVersion: local.version, ownerId, protocol: PROTOCOL, createdAt: now };
-    if (op.type === 'create') op.payload = { ...op.payload, ...patch };
-    else { op.type = 'update'; op.changes = { ...op.changes, ...patch }; }
+    const { sticky, ...rest } = patch;
+    if (op.type === 'create') {
+      op.payload = { ...op.payload, ...rest };
+      if (sticky) op.payload = { ...op.payload, anchor: { ...(op.payload.anchor || local.anchor), sticky } };
+    } else {
+      op.type = 'update';
+      op.changes = { ...op.changes, ...rest };
+      if (sticky) op.changes.sticky = sticky;
+    }
     op.revision = revision();
-    const edited = { ...local, ...patch, deletedLocally: false, pending: true, updated_at: now, localRevision: revision() };
+    const edited = { ...local, ...rest, deletedLocally: false, pending: true, updated_at: now, localRevision: revision() };
+    if (sticky) edited.anchor = { ...(local.anchor || {}), sticky };
     if (stale && !local.conflict) {
       edited.conflict = { kind: 'local', reason: 'another_tab', current: local, desiredType: 'update' };
       op.conflict = true;
