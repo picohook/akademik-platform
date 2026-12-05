@@ -40,7 +40,9 @@ cp .env.turnkey.example .env.turnkey
 ```
 
 - Üç gizli değer (`POSTGRES_PASSWORD`, `APP_DB_PASSWORD`, `SESSION_SECRET`) birbirinden
-  farklı, uzun ve rastgele olmalı; yalnız harf ve rakam kullanın.
+  farklı, uzun ve rastgele olmalı; yalnız harf ve rakam kullanın. `@ : / #` gibi karakterler
+  bağlantı adresini bozar. Veritabanı `POSTGRES_PASSWORD` ile ilk açılışta kurulur; sonradan
+  dosyada değiştirmek veritabanındaki parolayı değiştirmez.
 - `APP_DB_PASSWORD` en az 16, `SESSION_SECRET` en az 32, `ADMIN_PASSWORD` en az 12 karakter.
 - `ADMIN_EMAIL` yalnız İngilizce harfler içermeli.
 - `INSTITUTION_NAME` giriş sayfasında görünür; en çok 120 karakter.
@@ -66,6 +68,15 @@ satırı `setup complete` olur; hata varsa `setup failed:` ile yazılır.
 Sonra `https://ADRESINIZ` adresinde yönetici e-postası ve parolasıyla girin (giriş formu açık
 gelir) ve `.env.turnkey` içindeki `ADMIN_PASSWORD` değerini silin. Demo hesap ve demo kitap
 yüklenmez. Kullanıcılar **Yönetim → Kullanıcılar** sayfasından tek tek ya da CSV ile eklenir.
+
+`ADMIN_EMAIL` adresini yanlış yazıp giriş yapamıyorsanız ve henüz hiçbir veri girmediyseniz,
+`.env.turnkey` dosyasını düzeltip kurulumu baştan yapın. **`down -v` bütün veriyi siler**;
+kullanımdaki bir kurulumda çalıştırmayın:
+
+```
+docker compose --env-file .env.turnkey -f docker-compose.turnkey.yml down -v
+docker compose --env-file .env.turnkey -f docker-compose.turnkey.yml up -d --build
+```
 
 ## 4. Güncelleme
 
