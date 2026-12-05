@@ -15,15 +15,15 @@ function tags(value) {
   const values = Array.isArray(value) ? value : String(value || '').split(/[;,]/);
   return [...new Set(values.map(v => String(v || '').trim()).filter(Boolean))].slice(0, 20);
 }
-const unit = (value) => Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= 1;
+const unit = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
 function sticky(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   if (Object.keys(value).some(key => !STICKY_KEYS.has(key))) return null;
   if (!['x', 'y', 'w', 'h'].every(key => unit(value[key]))) return null;
-  if (Number(value.w) < 0.05 || Number(value.h) < 0.05) return null;
-  if (Number(value.x) + Number(value.w) > 1.001 || Number(value.y) + Number(value.h) > 1.001) return null;
+  if (value.w < 0.05 || value.h < 0.05) return null;
+  if (value.x + value.w > 1.001 || value.y + value.h > 1.001) return null;
   if (typeof value.pinned !== 'boolean' || typeof value.translucent !== 'boolean') return null;
-  return { v: 1, x: Number(value.x), y: Number(value.y), w: Number(value.w), h: Number(value.h),
+  return { v: 1, x: value.x, y: value.y, w: value.w, h: value.h,
     pinned: value.pinned, translucent: value.translucent };
 }
 function anchorWithSticky(anchor) {

@@ -141,7 +141,11 @@ const revision = () => crypto.randomUUID();
 const owned = (row, ownerId) => Boolean(ownerId && row?.ownerId === ownerId);
 const versioned = row => Number.isInteger(row?.version) && row.version > 0;
 const findOp = (ops, id) => ops.find(op => op.type !== 'lease' && op.localId === id);
-const draftFields = row => ({ note: row.note || null, tags: row.tags || [], color: row.color || 'yellow' });
+const draftFields = row => {
+  const fields = { note: row.note || null, tags: row.tags || [], color: row.color || 'yellow' };
+  if (row.anchor && Object.hasOwn(row.anchor, 'sticky')) fields.sticky = row.anchor.sticky;
+  return fields;
+};
 const createPayload = row => ({ assetId: row.asset_id, anchor: row.anchor, selectedText: row.selected_text || null, ...draftFields(row) });
 const serverId = row => Object.hasOwn(row, 'server_id') ? (row.server_id || null) : (!row.id.startsWith('offline-') ? row.id : null);
 function requireOwner(row, ownerId) {
@@ -170,7 +174,7 @@ function stickyChange(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid annotation sticky');
   const keys = new Set(['v', 'x', 'y', 'w', 'h', 'pinned', 'translucent']);
   if (Object.keys(value).some(key => !keys.has(key))) throw new Error('invalid annotation sticky');
-  if (!['x', 'y', 'w', 'h'].every(key => Number.isFinite(Number(value[key])) && Number(value[key]) >= 0 && Number(value[key]) <= 1)) throw new Error('invalid annotation sticky');
+  if (!['x', 'y', 'w', 'h'].every(key => typeof value[key] === 'number' && Number.isFinite(value[key]) && value[key] >= 0 && value[key] <= 1)) throw new Error('invalid annotation sticky');
   if (Number(value.w) < 0.05 || Number(value.h) < 0.05 || Number(value.x) + Number(value.w) > 1.001 || Number(value.y) + Number(value.h) > 1.001) throw new Error('invalid annotation sticky');
   if (typeof value.pinned !== 'boolean' || typeof value.translucent !== 'boolean') throw new Error('invalid annotation sticky');
   return { v: 1, x: Number(value.x), y: Number(value.y), w: Number(value.w), h: Number(value.h), pinned: value.pinned, translucent: value.translucent };

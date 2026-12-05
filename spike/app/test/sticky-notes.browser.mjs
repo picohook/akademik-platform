@@ -109,6 +109,54 @@ try {
     await page.waitForTimeout(250);
   };
 
+  const stickySyncChecks = (page) => page.evaluate(async () => {
+    const o = await import('/offline.mjs');
+    const owner = (await (await fetch('/api/me')).json()).id;
+    const assetId = '55555555-5555-5555-5555-555555555555';
+    const anchor = { type: 'pdf', page: 999, rects: [], sticky: { v: 1, x: 0.2, y: 0.2, w: 0.28, h: 0.22, pinned: false, translucent: false } };
+    const created = await (await fetch('/api/annotations/v1', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+      operationId: crypto.randomUUID(), assetId, anchor, color: 'yellow', note: 'sync base',
+    }) })).json();
+    await o.saveLocalAnnotation({ ...created, server_id: created.id, ownerId: owner, pending: false });
+    await o.editLocalAnnotation(created.id, { note: 'queued', sticky: { ...anchor.sticky, pinned: true } }, owner);
+
+    let start;
+    let release;
+    const started = new Promise((resolve) => { start = resolve; });
+    const gate = new Promise((resolve) => { release = resolve; });
+    let patched = false;
+    const patchBodies = [];
+    const flush = o.syncAnnotationOperations(owner, async (url, options) => {
+      if (options.method === 'PATCH') patchBodies.push(JSON.parse(options.body || '{}'));
+      const response = await fetch(url, options);
+      if (options.method === 'PATCH' && !patched) { patched = true; start(); await gate; }
+      return response;
+    });
+    await started;
+    await o.editLocalAnnotation(created.id, { note: 'next update', sticky: { ...anchor.sticky, translucent: true } }, owner);
+    release();
+    await flush;
+
+    const conflictRow = { ...created, anchor, note: 'conflict local', pending: true, ownerId: owner,
+      conflict: { kind: 'server', current: { ...created, version: created.version + 1, note: 'server current' }, desiredType: 'update' } };
+    await o.saveLocalAnnotation(conflictRow);
+    await o.queueAnnotationOp({ opId: crypto.randomUUID(), type: 'update', localId: created.id, serverId: created.id,
+      assetId, baseVersion: created.version, ownerId: owner, protocol: 1, changes: { note: 'conflict local' }, createdAt: new Date().toISOString() });
+    await o.resolveAnnotationConflict(created.id, 'local', owner);
+    const localOps = (await o.listAnnotationOps()).filter((op) => op.ownerId === owner && op.localId === created.id);
+
+    await o.saveLocalAnnotation({ ...conflictRow, conflict: { ...conflictRow.conflict, desiredType: 'update' } });
+    await o.queueAnnotationOp({ opId: crypto.randomUUID(), type: 'update', localId: created.id, serverId: created.id,
+      assetId, baseVersion: created.version, ownerId: owner, protocol: 1, changes: { note: 'conflict copy' }, createdAt: new Date().toISOString() });
+    await o.resolveAnnotationConflict(created.id, 'copy', owner);
+    const copyOps = (await o.listAnnotationOps()).filter((op) => op.ownerId === owner && op.localId !== created.id);
+    return {
+      ackSticky: patchBodies.length >= 2 && Boolean(patchBodies[patchBodies.length - 1]?.sticky),
+      conflictSticky: Boolean(localOps[0]?.changes?.sticky),
+      copySticky: copyOps.some((op) => Boolean(op.changes?.sticky)),
+    };
+  });
+
   // ---- PDF ----
   const { page, errors, context } = await open('pdf');
   check(await page.locator('#stickyAddBtn').isVisible(), 'the sticky-note action is visible');
@@ -126,6 +174,10 @@ try {
   await page.locator('#stickyEditorBackdrop').waitFor({ state: 'visible' });
   check(await page.evaluate(() => document.activeElement?.id === 'stickyText'), 'keyboard activation opens the note editor');
   await page.locator('#stickyCancel').click();
+  const sync = await stickySyncChecks(page);
+  check(sync.ackSticky, 'acknowledged sticky update keeps its sticky position in the next queue entry ' + JSON.stringify({ ops: sync.ackOps, local: sync.localAfter }));
+  check(sync.conflictSticky, 'resolving a conflict with the local version keeps sticky data in the queued update');
+  check(sync.copySticky, 'resolving a conflict by copying keeps sticky data in the queued update');
   await shoot(page, 'sticky-pdf-desktop');
 
   // language changes repaint the reader without losing the visible note

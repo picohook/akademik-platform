@@ -66,6 +66,10 @@ test('invalid sticky geometry, unknown keys, colours and missing flags are rejec
     { ...sticky, w: 0.01 },
     { ...sticky, extra: true },
     { ...sticky, pinned: 'yes' },
+    { ...sticky, x: '0.2' },
+    { ...sticky, y: '' },
+    { ...sticky, w: null },
+    { ...sticky, h: '0.22' },
   ]) {
     const response = call(mutate, 'POST', null, { ...base, operationId: randomUUID(), anchor: { ...base.anchor, sticky: bad } });
     assert.equal(response.status, 400, JSON.stringify(bad));
@@ -89,6 +93,10 @@ test('the offline change queue carries sticky fields and all six colours', () =>
   assert.equal(changed.note, 'offline');
   assert.equal(changed.sticky.pinned, true);
   assert.deepEqual(changed.sticky, { ...sticky, pinned: true });
+  assert.equal(Object.hasOwn(annotationChanges({ note: 'old note' }), 'sticky'), false, 'old notes do not gain a sticky field');
   assert.throws(() => annotationChanges({ color: 'orange' }), /invalid annotation color/);
   assert.throws(() => annotationChanges({ sticky: { ...sticky, x: 0.9 } }), /invalid annotation sticky/);
+  assert.throws(() => annotationChanges({ sticky: { ...sticky, x: '0.2' } }), /invalid annotation sticky/);
+  assert.throws(() => annotationChanges({ sticky: { ...sticky, y: '' } }), /invalid annotation sticky/);
+  assert.throws(() => annotationChanges({ sticky: { ...sticky, w: null } }), /invalid annotation sticky/);
 });
