@@ -6,6 +6,7 @@ import { updateGlobalWork, writeGlobalCover } from './catalog-edit.mjs';
 import { APP_CSP, appCsp } from './security-headers.mjs';
 import { grantAllows, diagnoseAccess } from './public/access-rules.mjs';
 import { assetVersionToken, versionShellAssets } from './asset-version.mjs';
+import { LOGO_PATH, brandingFrom, institutionHtml, institutionManifest, readLogo } from './branding.mjs';
 import { normalizeBookVariant } from './public/book-variants.mjs';
 import { mutateAnnotation, memoryAnnotationMutations, purgeAnnotationReceipts } from './annotation-sync.mjs';
 import { currentTenant, runWithTenant } from './tenant-context.mjs';
@@ -84,8 +85,27 @@ const loginAttempts = new Map();
 const demoSessions = new Map();
 const DEMO_EMAIL = process.env.DEMO_EMAIL || 'reader@example.edu.tr';
 const DEMO_PASSWORD = process.env.DEMO_PASSWORD || 'demo1234';
-const BRAND_NAME = process.env.BRAND_NAME || 'Akademik Platform';
-const BRAND_TAGLINE = process.env.BRAND_TAGLINE || 'spike';
+// BRAND_MODE unset = the LibEdge face, unchanged. 'institution' = branding.mjs.
+function readBranding() {
+  try {
+    return brandingFrom(process.env);
+  } catch (error) {
+    console.error('[brand]', error.message);
+    process.exit(1);
+  }
+}
+const BRANDING = readBranding();
+const BRAND_NAME = BRANDING.name;
+const BRAND_TAGLINE = BRANDING.tagline;
+// A logo is cosmetic: a bad or missing file is reported, and the library starts without it.
+let brandLogo = null;
+if (BRANDING.logoFile) {
+  try {
+    brandLogo = readLogo(BRANDING.logoFile);
+  } catch (error) {
+    console.error(`[brand] BRAND_LOGO_FILE not used: ${error.message}`);
+  }
+}
 // No real release number as a fallback: an unset APP_VERSION must look obviously
 // wrong (v0-dev) instead of silently reporting a plausible release (see docs/DEPLOY.md).
 const APP_VERSION = process.env.APP_VERSION || '0-dev';
@@ -2924,7 +2944,7 @@ async function serveStatic(req, res, pathname) {  const requested = pathname ===
   const edgeHeaders = edgeNever ? { 'cloudflare-cdn-cache-control': 'no-store', 'cdn-cache-control': 'no-store' } : {};
   // index.html is the one file served with a mutable body: the asset version
   // token is stamped in at response time so it always matches the running build.
-  if (ext === '.html' && ASSET_VERSION) {
+  if (ext === '.html' && (ASSET_VERSION || BRANDING.institution)) {
     let html;
     try {
       html = await readFile(filePath, 'utf8');
@@ -2932,6 +2952,7 @@ async function serveStatic(req, res, pathname) {  const requested = pathname ===
       json(res, 404, { error: 'not found' });
       return;
     }
+    if (BRANDING.institution) html = institutionHtml(html, { name: BRAND_NAME, logoUrl: brandLogo?.url });
     const body = Buffer.from(versionShellAssets(html, ASSET_VERSION), 'utf8');
     res.writeHead(200, {
       'content-type': MIME[ext],
@@ -2939,6 +2960,12 @@ async function serveStatic(req, res, pathname) {  const requested = pathname ===
       'cache-control': 'no-cache',
       ...edgeHeaders,
     });
+    res.end(body);
+    return;
+  }
+  if (BRANDING.institution && relative === '/manifest.webmanifest') {
+    const body = Buffer.from(institutionManifest(await readFile(filePath, 'utf8'), { name: BRAND_NAME }), 'utf8');
+    res.writeHead(200, { 'content-type': MIME[ext], 'content-length': body.length, 'cache-control': 'no-cache' });
     res.end(body);
     return;
   }
@@ -2952,6 +2979,13 @@ async function serveStatic(req, res, pathname) {  const requested = pathname ===
 }
 
 await mkdir(UPLOAD_DIR, { recursive: true });
+
+if (BRANDING.institution) {
+  // Fail at startup, not on the first visitor, if index.html and branding.mjs drifted apart.
+  institutionHtml(await readFile(path.join(PUBLIC_DIR, 'index.html'), 'utf8'), { name: BRAND_NAME });
+  console.log(`[brand] institution mode: ${BRAND_NAME}${brandLogo ? ' (with logo)' : ''}`);
+  if (process.env.LIBEDGE_SSO_PUBLIC_KEYS) console.log('[brand] LibEdge sign-in is off in institution mode; LIBEDGE_SSO_PUBLIC_KEYS is ignored');
+}
 
 // The very first statement in the request handler binds the tenant, so every
 // withTenant call anywhere below it - through download-tickets, annotation
@@ -3135,9 +3169,11 @@ function boardInboxUrl(value) {
     return (url.protocol === 'https:' || local) && url.pathname === '/api/inbox' && !url.username && !url.password && !url.search && !url.hash ? url.href : null;
   } catch { return null; }
 }
-const BOARD_INBOX_URL = boardInboxUrl(process.env.LIBEDGE_BOARD_INBOX_URL);
+// An institution's own deployment has no tie to the LibEdge site: no board, and no
+// LibEdge page may read its users' book lists.
+const BOARD_INBOX_URL = BRANDING.institution ? null : boardInboxUrl(process.env.LIBEDGE_BOARD_INBOX_URL);
 // Pages of the LibEdge site that may read the signed-in user's book list (read only, with cookies).
-const BOARD_ORIGINS = String(process.env.LIBEDGE_BOARD_ORIGINS || 'https://libedge.com,https://www.libedge.com').split(',').map((item) => item.trim()).filter(Boolean);
+const BOARD_ORIGINS = BRANDING.institution ? [] : String(process.env.LIBEDGE_BOARD_ORIGINS || 'https://libedge.com,https://www.libedge.com').split(',').map((item) => item.trim()).filter(Boolean);
 const ssoStartAttempts = new Map();
 const ssoFailureAttempts = new Map();
 
@@ -3435,10 +3471,20 @@ async function handleRequest(req, res) {
       json(res, 200, { ok: true, mode: pool ? 'db' : 'demo', tenantId: TENANT_ID });
       return;
     }
+    if (brandLogo && pathname === LOGO_PATH && ['GET', 'HEAD'].includes(req.method)) {
+      res.writeHead(200, { 'content-type': brandLogo.type, 'content-length': brandLogo.body.length, 'cache-control': 'public, max-age=3600' });
+      res.end(req.method === 'HEAD' ? undefined : brandLogo.body);
+      return;
+    }
+    // The public demo and the LibEdge sign-in belong to the LibEdge deployment only.
+    if (BRANDING.institution && (pathname === '/demo' || pathname.startsWith('/demo/') || pathname.startsWith('/auth/libedge/'))) {
+      json(res, 404, { error: 'not found' });
+      return;
+    }
     if (pathname === '/demo') { res.writeHead(301, { location: '/demo/' }); res.end(); return; }
     if (pathname === '/demo/' || pathname.startsWith('/demo/')) { await serveDemo(req, res, pathname); return; }
     const demoBook = /^\/api\/books\/([0-9a-f-]{36}\/(?:file|book\.epub))$/.exec(pathname);
-    if (demoBook && DEMO_BOOK_FILES.has(demoBook[1]) && ['GET', 'HEAD'].includes(req.method)) {
+    if (!BRANDING.institution && demoBook && DEMO_BOOK_FILES.has(demoBook[1]) && ['GET', 'HEAD'].includes(req.method)) {
       await serveDemoFile(req, res, DEMO_BOOK_FILES.get(demoBook[1]));
       return;
     }

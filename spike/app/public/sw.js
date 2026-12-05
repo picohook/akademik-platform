@@ -69,7 +69,8 @@
 // v56: load the PDF.js compatibility polyfills before pdf.mjs and the worker (vendor/pdfjs/compat.mjs,
 // vendor/pdfjs/pdf.worker.compat.mjs, app.js, index.html). Rebased after v55, so the shell name is
 // advanced again: a cached v55 shell would not include the new worker entry point or compat module.
-const CACHE = 'akademik-shell-v56';
+// v58: institution mode (app.js, styles.css, i18n.mjs). v57 is taken by the user management branch.
+const CACHE = 'akademik-shell-v58';
 const SHELL = [
   '/',
   '/styles.css',

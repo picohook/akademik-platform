@@ -14,6 +14,7 @@ const DICT = {
 "Okurken vurgulayın, not alın ve çalışmanızı düzenleyin.": "Highlight, take notes, and organise your work as you read.",
 "Size açık yayınlara ulaşın": "Access your available publications",
 "Kütüphane ve okuyucuyu kullanmak için LibEdge hesabınızla giriş yapın. Erişiminiz, hesabınıza veya kurumunuza tanımlanan ürün ve yayınlara bağlıdır.": "Sign in with your LibEdge account to use the library and reader. Access depends on the products and publications assigned to your account or institution.",
+"Kütüphaneyi kullanmak için kurumunuzun size verdiği e-posta ve parolayla giriş yapın. Erişiminiz, hesabınıza veya kurumunuza tanımlanan yayınlara bağlıdır.": "Sign in with the e-mail and password your institution gave you to use the library. Access depends on the publications assigned to your account or institution.",
 "Bir sayfa daha. Bir fikir daha.": "One more page. One more idea.",
 "LibRead hakkında": "About LibRead",
 "LibEdge ürünleri": "LibEdge products",
