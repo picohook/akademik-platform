@@ -16,7 +16,7 @@ Every page reads and writes the existing authenticated admin routes; there is no
 | `/admin/collections/<id>` | Collection detail: search, add/remove works, effect on access |
 | `/admin/files` | Files and formats, linked/missing storage, content status |
 | `/admin/users` | Users, groups and grants (three tabs) |
-| `/admin/users/<id>` | User detail: groups, access definitions, diagnosis |
+| `/admin/users/<id>` | User detail: account actions, groups, access definitions, diagnosis |
 | `/admin/settings` | Feature settings (platform administrator only) |
 | `/admin/system` | Running version, scope counts, backup statement |
 | `/admin/audit` | Tenant activity feed |
@@ -35,6 +35,42 @@ bookmark and a shared link all work. The client router is `public/router.mjs`.
   also carries an explicit `tenant_id` filter; the tenant tests prove that removing it lets
   another tenant's rows through, so both layers are deliberate.
 - A reader who opens `/admin` is redirected to `/` with a short notice.
+
+## Managing users
+
+`user-admin.mjs` serves `/api/admin/users`; `public/admin-users.mjs` draws it.
+
+**Off by default.** Set `LOCAL_USER_ADMIN=1` only on a deployment that owns its users (an
+institution's own installation). Without it the list can be read but every change answers
+409 `USER_ADMIN_OFF`. Do not set it on a deployment that serves LibEdge customers without
+first checking that every such tenant carries a LibEdge mark.
+
+| Request | Who | Effect |
+| --- | --- | --- |
+| `GET /api/admin/users?q=&offset=` and `/<id>` | admin, librarian | list (50 per page) / one account |
+| `POST /api/admin/users` | admin | create; returns a temporary password once |
+| `POST /api/admin/users/import` `{csv}` | admin | up to 500 rows: e-mail, name, role (`,` or `;`) |
+| `PATCH /api/admin/users/<id>` `{name, role}` | admin | rename or change role |
+| `POST /api/admin/users/<id>/password` | admin | new temporary password (also reopens a closed account) |
+| `POST /api/admin/users/<id>/disable` | admin | remove the password; nothing is deleted |
+
+Rules the server enforces:
+
+- only the signed-in tenant (row-level security and an explicit `tenant_id` filter), and the
+  actor's role is re-read from the database;
+- tenants with any LibEdge mark (`libedge_kind`, `libedge_ref`, or a user with
+  `libedge_user_id`) are read-only here (409), even when user management is on;
+- nobody changes their own role, closes their own account or resets their own password here;
+- a role change, reset or close ends the user's sessions;
+- an import cannot create administrators; an address already used by any tenant is refused,
+  because sign-in resolves the tenant from the address;
+- changes are audited as `user.create`, `user.update`, `user.password_reset`, `user.disable`,
+  never with a password.
+
+Not provided yet: e-mail invitations, a forced password change at first sign-in, groups in the
+import file. The grant and diagnosis dropdowns still read the workspace's first 200 users.
+Local accounts sign in under **Yönetici girişi** on the sign-in screen, whatever their role
+(in institution mode, `BRAND_MODE=institution`, the form is open to everyone).
 
 ## Where the numbers come from
 
@@ -111,6 +147,10 @@ PLAYWRIGHT_MODULE=... CHROME_PATH=... node test/admin-form-history.browser.mjs
 
 # Router table
 node --test test/router.test.mjs
+
+# User management: roles, tenant isolation, sessions, CSV import, LibEdge read-only
+node test/user-admin.integration.mjs
+node --test test/user-admin.test.mjs
 ```
 
 The activity endpoint's two controls were verified by mutation: removing the role guard makes

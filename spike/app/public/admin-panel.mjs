@@ -8,6 +8,7 @@
 import { t, getLang } from '/i18n.mjs?v=23';
 import { grantMatchesBook, grantState } from '/access-rules.mjs';
 import { el } from '/ui.mjs';
+import { createUserViews } from '/admin-users.mjs';
 import { ADMIN_WARNINGS, warningForRoute } from '/admin-warnings.mjs';
 
 const SECTIONS = [
@@ -107,6 +108,10 @@ const GRANT_STATE = {
 const grantStateLabel = (value) => (GRANT_STATE[value] || [value, value])[getLang() === 'en' ? 1 : 0];
 
 const ACTION_LABELS = {
+  'user.create': ['Kullanıcı eklendi', 'User added'],
+  'user.update': ['Kullanıcı güncellendi', 'User updated'],
+  'user.password_reset': ['Parola sıfırlandı', 'Password reset'],
+  'user.disable': ['Kullanıcı girişi kapatıldı', 'User sign-in closed'],
   'book.view': ['Kitap görüntülendi', 'Book viewed'],
   'book.download': ['Kitap indirildi', 'Book downloaded'],
   'work.update': ['Künye güncellendi', 'Record updated'],
@@ -226,7 +231,8 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     navigate(target);
   });
   window.addEventListener('beforeunload', (event) => {
-    if (!state.formDirty) return;
+    // Temporary passwords are shown once; closing the tab would lose them.
+    if (!state.formDirty && !(state.route && userViews.hasPasswords())) return;
     event.preventDefault();
     event.returnValue = '';
   });
@@ -1159,8 +1165,16 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
   }
 
   // ---------- users ----------
+  const userViews = createUserViews({
+    el, t, api, toast, roleLabel, clearDirty,
+    groupName: (id) => groupById(id)?.name,
+    userGrantCount: (user) => (state.grants || []).filter((grant) => (grant.subject_type === 'user' && String(grant.subject_id) === String(user.id))
+      || (grant.subject_type === 'group' && (user.group_ids || []).map(String).includes(String(grant.subject_id)))).length,
+    rerender: () => render(),
+    reload: () => load(true),
+  });
+
   function renderUsers() {
-    const users = state.data?.users || [];
     const groups = state.data?.groups || [];
     const tab = ['users', 'groups', 'grants'].includes(state.draft.usersTab) ? state.draft.usersTab : 'users';
     return el('div', { class: 'adm-page' },
@@ -1175,33 +1189,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
           type: 'button', class: `adm-tab${key === tab ? ' active' : ''}`, role: 'tab', 'aria-selected': String(key === tab),
           text: t(label), onclick: () => { state.draft.usersTab = key; render(); },
         }))),
-      tab === 'users' ? usersTable(users) : tab === 'groups' ? groupsPanel(groups) : grantsPanel());
-  }
-
-  function usersTable(users) {
-    const query = state.query.trim().toLocaleLowerCase('tr');
-    return el('section', { class: 'adm-card' },
-      el('div', { class: 'adm-toolbar' },
-        el('label', { class: 'adm-search' }, el('span', { class: 'sr-only', text: t('Kullanıcı ara') }),
-          el('input', { type: 'search', placeholder: t('Ad veya e-posta ara'), value: state.query,
-            oninput: (event) => { state.query = event.target.value; render(); } })),
-        el('span', { class: 'adm-hint', text: `${users.length}` })),
-      el('div', { class: 'adm-table-wrap' },
-        el('table', { class: 'adm-table' },
-          el('thead', null, el('tr', null,
-            el('th', { text: t('Kullanıcı') }), el('th', { text: t('Rol') }), el('th', { text: t('Gruplar') }), el('th', { text: t('Grant') }), el('th', { text: '' }))),
-          el('tbody', null, users.filter((user) => !query || `${user.display_name} ${user.email}`.toLocaleLowerCase('tr').includes(query)).map((user) => {
-            const userGrants = (state.grants || []).filter((grant) => (grant.subject_type === 'user' && String(grant.subject_id) === String(user.id))
-              || (grant.subject_type === 'group' && (user.group_ids || []).map(String).includes(String(grant.subject_id))));
-            const names = (user.group_ids || []).map((id) => groupById(id)?.name).filter(Boolean);
-            return el('tr', null,
-              el('td', null, el('a', { class: 'adm-row-title', href: `/admin/users/${user.id}`, 'data-link': true, text: user.display_name || user.email }),
-                el('span', { class: 'adm-row-meta', text: user.email })),
-              el('td', null, el('span', { class: `adm-role adm-role-${user.role}`, text: roleLabel(user.role) })),
-              el('td', { text: names.join(', ') || '—' }),
-              el('td', { text: String(userGrants.length) }),
-              el('td', null, el('a', { class: 'adm-row-link', href: `/admin/users/${user.id}`, 'data-link': true, text: t('Ayrıntı') })));
-          })))));
+      tab === 'users' ? userViews.usersTab() : tab === 'groups' ? groupsPanel(groups) : grantsPanel());
   }
 
   function groupsPanel(groups) {
@@ -1330,7 +1318,16 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
 
   function renderUserDetail(route) {
     const user = userById(route.params.id);
-    if (!user) return placeholder(t('Kullanıcı bulunamadı.'), t('Bu kullanıcı bu kurumun kapsamında değil.'));
+    if (!user) {
+      const missing = () => placeholder(t('Kullanıcı bulunamadı.'), t('Bu kullanıcı bu kurumun kapsamında değil.'));
+      const holder = el('div', null, el('p', { class: 'adm-hint', text: t('Yükleniyor…') }));
+      userViews.find(route.params.id).then((found) => {
+        if (state.route?.params.id !== route.params.id || userById(found.id)) return;
+        state.data.users.push(found);
+        render();
+      }).catch(() => holder.replaceChildren(missing()));
+      return holder;
+    }
     const groups = (user.group_ids || []).map((id) => groupById(id)).filter(Boolean);
     const grants = (state.grants || []).filter((grant) => (grant.subject_type === 'user' && String(grant.subject_id) === String(user.id))
       || (grant.subject_type === 'group' && (user.group_ids || []).map(String).includes(String(grant.subject_id))));
@@ -1350,6 +1347,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Hesap') })),
         definition([['Ad', user.display_name], ['E-posta', user.email], ['Rol', roleLabel(user.role)], ['Kimlik', user.id]])),
+      userViews.accountCard(user.id),
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Gruplar') }), el('span', { class: 'adm-hint', text: `${groups.length}` })),
         groups.length ? el('div', { class: 'adm-badges' }, groups.map((group) => el('span', { class: 'adm-tag', text: group.name })))
@@ -1868,6 +1866,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       if (route.name === 'admin.work' || route.name === 'admin.collection') state.section = 'record';
       state.diagnosis = null;
       state.activity = null;
+      userViews.forget();
     }
     document.body.classList.add('admin-mode');
     root.hidden = false;
