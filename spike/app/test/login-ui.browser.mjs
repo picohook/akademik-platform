@@ -90,6 +90,9 @@ try {
   same((await page.locator('#loginBrand').innerText()).trim(), 'Size açık yayınlara ulaşın', 'access heading');
   if (process.env.PRODUCT_PAGE_NEGATIVE_CONTROL === '1') await page.locator('.product-intro').evaluate(el => el.remove());
   check(await page.locator('#productTitle').isVisible(), 'public product introduction is visible');
+  // The page is Turkish, so upper-casing turns "i" into "İ". The brand is written LIB, never LİB.
+  same((await page.locator('.product-eyebrow').innerText()).trim(), 'LIBEDGE E-KÜTÜPHANE', 'brand casing in the eyebrow');
+  check(!/LİB(EDGE|READ)/.test(await page.locator('body').innerText()), 'no LİBEDGE or LİBREAD on the sign-in page');
   same(await page.locator('.product-features article').count(), 3, 'three product features are public');
   check((await page.locator('.product-access-note').innerText()).includes('hesabınıza veya kurumunuza'), 'product access requirements are explicit');
   await page.waitForFunction(() => document.title.startsWith('LibRead'));
@@ -160,6 +163,7 @@ try {
   await mobile.evaluate(() => localStorage.setItem('uiLang', 'en'));
   await mobile.reload();
   await mobile.waitForFunction(() => document.querySelector('#productTitle')?.textContent.includes('Your digital library'));
+  same((await mobile.locator('.product-eyebrow').innerText()).trim(), 'LIBEDGE E-LIBRARY', 'brand casing in English');
   check((await mobile.locator('.product-access-note').innerText()).includes('assigned to your account or institution'), 'English access explanation');
   await shoot(mobile, 'phone-product-en');
   await phone.close();
