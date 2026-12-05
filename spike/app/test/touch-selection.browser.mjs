@@ -152,6 +152,15 @@ try {
     await page.waitForTimeout(1200);
     same(await page.locator('#hlBar').isVisible(), false, `${kind}: saved, and the bar does not come back`);
     same(errors, [], `${kind}: no page errors`);
+    if (kind === 'epub') {
+      // a touch laptop used with the mouse: the page does not read the EPUB selection on its own
+      await page.evaluate(() => document.querySelector('#epubView iframe').contentWindow.getSelection().removeAllRanges());
+      await page.waitForTimeout(800);
+      await page.locator('.reader-title').click();
+      await selectEpub(page);
+      await page.waitForTimeout(1500);
+      same(await page.locator('#hlBar').isVisible(), false, 'touch screen, mouse in use: no bar from the page reading the frame');
+    }
     await context.close();
   }
 

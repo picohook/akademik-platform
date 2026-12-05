@@ -5672,12 +5672,13 @@ document.addEventListener('selectionchange', () => {
 });
 
 // An EPUB chapter is a sandboxed frame without scripts; WebKit does not deliver its selection events, so on a
-// touch screen the page reads the frame's selection itself. It opens the bar once per settled selection.
+// touch screen the page reads the frame's selection itself. It opens the bar once per settled selection, and
+// stays out of the way after a mouse was used (touch laptops), where the engine's own event does the work.
 let epubSeen = '';
 let epubOpened = '';
 function watchEpubSelection() {
   let selected = null;
-  if (!reader.hidden && state.epubMode) {
+  if (!reader.hidden && state.epubMode && touchSelecting()) {
     try { selected = state.epubEngine?.getSelection() || null; } catch { /* the chapter is being replaced */ }
   }
   if (!selected) { epubSeen = ''; epubOpened = ''; return; }
