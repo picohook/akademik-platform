@@ -71,7 +71,9 @@
 // advanced again: a cached v55 shell would not include the new worker entry point or compat module.
 // v57: institution user management (admin-users.mjs, admin-panel.mjs, i18n.mjs, shell.css). A cached
 // v56 shell would pair the new panel with a missing module.
-const CACHE = 'akademik-shell-v57';
+// v58: institution mode (app.js, styles.css, i18n.mjs).
+// v59: both together; a v58 shell has neither the user management module nor its panel.
+const CACHE = 'akademik-shell-v59';
 const SHELL = [
   '/',
   '/styles.css',
