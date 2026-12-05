@@ -184,6 +184,12 @@ html[data-design="salon"] .lr-catalogue-title h2 { font: 400 22px/1.3 Georgia, s
 #libraryFilters[open] summary { background: var(--d-soft); border-color: var(--d-accent-2); }
 #libraryFilters[open] summary::after { transform: rotate(-135deg) translateY(-2px); }
 .library-facets { clear: both; display: grid; grid-template-columns: 1fr 1.2fr 1.3fr; gap: 14px 18px; margin-top: 12px; padding: 16px 18px 18px; border: 1px solid var(--d-line); border-radius: 6px; background: var(--d-soft); }
+/* A closed filter panel is squeezed to the width of its button; its fields then reached past the window. */
+#libraryFilters:not([open]) .library-facets { display: none; }
+/* On touch screens a library wider than the window can be dragged under the sidebar. */
+.lr-workspace #mainContent { overflow-x: clip; }
+/* Opened from a home-screen icon there is no browser chrome to pull, so the page need not bounce. */
+@media (display-mode: standalone) { html, body { overscroll-behavior: none; } }
 .library-facets label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--d-muted); }
 .library-facets select, .library-facets input { padding: 8px 9px; min-height: 36px; border: 1px solid var(--d-line); border-radius: 4px; background: var(--d-surface); color: var(--d-ink); font-size: 13px; }
 #libraryStatus { margin: 0 0 12px; color: var(--d-muted); font-size: 12.5px; }
