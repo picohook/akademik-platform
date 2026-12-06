@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MAX_SENTENCE_CHARS, RATES, createReadAloud, pickVoice, splitSentences, voicesFor, wordAt, wordRanges } from '../public/read-aloud.mjs';
+import { MAX_SENTENCE_CHARS, RATES, createReadAloud, detectLanguage, pickVoice, readingLanguageKey, splitSentences, usableLangTag, voiceLanguages, voicesFor, wordAt, wordRanges } from '../public/read-aloud.mjs';
 import { domPoint, isPageNumberText, normalizeBandText, spokenWithMap } from '../public/read-aloud-sources.mjs';
 
 // Read aloud: segmentation, voice choice and the playback controller, against a fake speech engine
@@ -597,4 +597,100 @@ test('after pause or stop no late boundary or timer moves the highlight', async 
   player.stop(); await settle();
   speech.boundary(0, 12);
   assert.equal(source.log.filter((e) => e === 'word:brave').length, 0);
+});
+
+
+// ---- language of a text ------------------------------------------------------------------
+
+const SAMPLES = {
+  en: 'The history of the library is closely tied to the development of writing, and it has been shaped by the needs of the people who used it. In the earliest period, the collections were small and they were kept by priests, but over time the idea that knowledge could be shared with the public became more important than it was before. This is why many of the great libraries were built by rulers who wanted to be remembered for what they had gathered.',
+  tr: 'Kütüphanelerin tarihi, yazının gelişimiyle yakından ilgilidir ve onu kullanan insanların ihtiyaçlarıyla şekillenmiştir. İlk dönemlerde koleksiyonlar küçüktü ve rahipler tarafından korunuyordu, ancak zamanla bilginin halkla paylaşılabileceği fikri daha önemli hale geldi. Bu nedenle büyük kütüphanelerin çoğu, topladıklarıyla anılmak isteyen hükümdarlar tarafından yaptırılmıştır ve bir kısmı bugün de ziyaret edilebilir.',
+  de: 'Die Geschichte der Bibliothek ist eng mit der Entwicklung der Schrift verbunden und wurde von den Bedürfnissen der Menschen geprägt, die sie nutzten. In der frühesten Zeit waren die Sammlungen klein und wurden von Priestern verwahrt, aber mit der Zeit wurde die Idee, dass Wissen mit der Öffentlichkeit geteilt werden kann, wichtiger als sie es vorher war. Deshalb wurden viele der großen Bibliotheken von Herrschern gebaut, die für das in Erinnerung bleiben wollten, was sie gesammelt hatten.',
+  fr: 'L\'histoire de la bibliothèque est étroitement liée au développement de l\'écriture et elle a été façonnée par les besoins des personnes qui l\'utilisaient. Dans les premiers temps, les collections étaient petites et elles étaient gardées par des prêtres, mais avec le temps, l\'idée que le savoir pouvait être partagé avec le public est devenue plus importante qu\'elle ne l\'était avant. C\'est pourquoi la plupart des grandes bibliothèques ont été construites par des souverains qui voulaient que l\'on se souvienne de ce qu\'ils avaient rassemblé.',
+  es: 'La historia de la biblioteca está estrechamente ligada al desarrollo de la escritura y ha sido moldeada por las necesidades de las personas que la usaban. En los primeros tiempos, las colecciones eran pequeñas y eran guardadas por sacerdotes, pero con el tiempo la idea de que el conocimiento podía ser compartido con el público se volvió más importante que antes. Por eso, muchas de las grandes bibliotecas fueron construidas por gobernantes que querían ser recordados por lo que habían reunido.',
+};
+
+test('the language of a longer text is told from its common words', () => {
+  for (const [code, text] of Object.entries(SAMPLES)) assert.equal(detectLanguage(text), code, code);
+});
+
+test('English capital I and Turkish capital İ do not confuse the word lists', () => {
+  assert.equal(detectLanguage('It is what it is. ' + SAMPLES.en), 'en');
+  assert.equal(detectLanguage('İçin bu bir deneme ve ' + SAMPLES.tr), 'tr');
+});
+
+test('Russian and Arabic are told by script', () => {
+  assert.equal(detectLanguage('Это длинный русский текст о библиотеке и о том, как она менялась со временем, в разных странах и в разные века, для читателей. '.repeat(2)), 'ru');
+  assert.equal(detectLanguage('هذا نص عربي طويل عن المكتبة وكيف تغيرت عبر الزمن في بلدان مختلفة وفي قرون مختلفة من أجل القراء الذين يحبون الكتب. '.repeat(2)), 'ar');
+});
+
+test('a short, empty or wordless text is not guessed', () => {
+  assert.equal(detectLanguage(''), '');
+  assert.equal(detectLanguage(null), '');
+  assert.equal(detectLanguage('Chapter 1'), '');
+  assert.equal(detectLanguage('12 34 56 78 90 '.repeat(40)), '');
+  // a reference list of names and numbers has no common words to go by
+  assert.equal(detectLanguage('Smith J, Kowalski A, Nakamura T, Okafor B, Petrov I, Lindqvist M. 2019; 12(4): 233-241. '.repeat(6)), '');
+});
+
+test('the languages of the installed voices, once each, in the order seen', () => {
+  const voices = [{ lang: 'tr-TR' }, { lang: 'en_US' }, { lang: 'en-GB' }, { lang: 'de-DE' }, { lang: '' }, {}];
+  assert.deepEqual(voiceLanguages(voices), ['tr', 'en', 'de']);
+  assert.deepEqual(voiceLanguages(null), []);
+  assert.deepEqual(voicesFor(voices, 'en').length, 2);
+});
+
+// ---- more of the same: the other languages, the thresholds, language tags ---------------
+
+SAMPLES.it = 'La storia della biblioteca è strettamente legata allo sviluppo della scrittura e non è stata plasmata solo dai bisogni delle persone che la usavano. Nei primi tempi le raccolte erano piccole e venivano custodite dai sacerdoti, ma con il passare del tempo l\'idea che la conoscenza potesse essere condivisa con il pubblico è diventata più importante di quanto fosse prima. Per questo molte delle grandi biblioteche sono state costruite da sovrani che volevano essere ricordati per ciò che avevano raccolto.';
+SAMPLES.pt = 'A história da biblioteca está ligada ao desenvolvimento da escrita e foi moldada pelas necessidades das pessoas que a usavam. Nos primeiros tempos, as coleções eram pequenas e eram guardadas por sacerdotes, mas com o passar do tempo a ideia de que o conhecimento podia ser partilhado com o público tornou-se mais importante do que era antes. Por isso, muitas das grandes bibliotecas foram construídas por governantes que queriam ser lembrados pelo que tinham reunido.';
+
+test('Italian and Portuguese are told from the other Romance languages', () => {
+  assert.equal(detectLanguage(SAMPLES.it), 'it');
+  assert.equal(detectLanguage(SAMPLES.pt), 'pt');
+});
+
+// n words in all, `hits` of them common words of the given list, the rest a word that is nobody's common word
+const mixture = (hits, total, ...lists) => {
+  const words = [];
+  lists.forEach(([list, count]) => { for (let i = 0; i < count; i += 1) words.push(list[i % list.length]); });
+  while (words.length < total) words.push('library');
+  return words.slice(0, total).join(' ');
+};
+const EN_WORDS = ['the', 'which', 'would', 'there', 'these', 'those', 'than', 'such', 'when'];
+const DE_WORDS = ['nicht', 'eine', 'mit', 'auch', 'dem', 'über'];
+
+test('the thresholds: 40 words, a tenth of them common words, 1.4 times the runner-up', () => {
+  assert.equal(detectLanguage(Array(39).fill('which').join(' ')), '', '39 words are too few');
+  assert.equal(detectLanguage(Array(40).fill('which').join(' ')), 'en', '40 words are enough');
+  assert.equal(detectLanguage(mixture(4, 40, [EN_WORDS, 4])), 'en', 'exactly a tenth is enough');
+  assert.equal(detectLanguage(mixture(3, 40, [EN_WORDS, 3])), '', 'under a tenth is not');
+  assert.equal(detectLanguage(mixture(0, 40, [EN_WORDS, 20], [DE_WORDS, 20])), '', 'two languages in equal share: not guessed');
+  assert.equal(detectLanguage(mixture(0, 40, [EN_WORDS, 7], [DE_WORDS, 6])), '', 'a lead of less than 1.4 times is not enough');
+  assert.equal(detectLanguage(mixture(0, 40, [EN_WORDS, 9], [DE_WORDS, 6])), 'en', 'a lead of more than 1.4 times is');
+});
+
+test('a Russian or Arabic text is told by script, from 120 letters on, without the 40-word minimum', () => {
+  const short = 'Библиотека читальный зал каталог учебник журнал словарь энциклопедия справочник';
+  const longer = 'Электронная библиотека университета предоставляет студентам доступ к учебникам журналам словарям энциклопедиям справочникам и другим изданиям';
+  assert.ok(short.match(/\p{L}/gu).length < 120);
+  assert.equal(detectLanguage(short), '');
+  assert.ok(longer.match(/\p{L}/gu).length >= 120 && longer.split(' ').length < 40);
+  assert.equal(detectLanguage(longer), 'ru');
+});
+
+test('language tags: "und", "zxx" and the like are no language', () => {
+  assert.equal(usableLangTag('en-GB'), 'en');
+  assert.equal(usableLangTag('TR'), 'tr');
+  assert.equal(usableLangTag('fil'), 'fil');
+  for (const tag of ['und', 'zxx', 'mul', 'mis', 'qaa', 'qtz', '', null, undefined, 'x', 'english', '123']) assert.equal(usableLangTag(tag), '', String(tag));
+});
+
+test('the variants of one work do not share a reading language', () => {
+  const english = { id: 'work-a', asset_id: 'asset-en', language: 'en' };
+  const turkish = { ...english, asset_id: 'asset-tr', language: 'tr' };
+  assert.notEqual(readingLanguageKey(english), readingLanguageKey(turkish));
+  assert.equal(readingLanguageKey(english), readingLanguageKey({ ...english }));
+  assert.notEqual(readingLanguageKey({ id: 'local:1', source: 'local' }), readingLanguageKey({ id: 'local:2', source: 'local' }));
+  assert.equal(readingLanguageKey(null), '');
 });
