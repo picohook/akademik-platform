@@ -497,9 +497,11 @@ export function createReadAloud({
     restartCurrent();
   }
 
-  function setVoice(voiceURI) {
+  // `restart: false` leaves the sentence being read alone and uses the new voice from the next sentence on
+  // (an engine cannot change voice in the middle of a sentence, so restarting would re-read it from its first word).
+  function setVoice(voiceURI, { restart = true } = {}) {
     set({ voiceURI: String(voiceURI || '') });
-    restartCurrent();
+    if (restart) restartCurrent();
   }
 
   // Minutes from now; the sentence being read is finished first. 0 or null clears it.

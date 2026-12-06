@@ -83,7 +83,9 @@
 // index.html, read-aloud.mjs, read-aloud-sources.mjs): a cached v63 shell would pair the new script with the old panel.
 // v65: sticky note move/resize, keyboard handles and geometry persistence (app.js, styles.css,
 // i18n.mjs). A cached v64 shell would pair the old card markup with the new geometry code.
-const CACHE = 'akademik-shell-v65';
+// v67: read-aloud player draws its buttons as SVG icons and a voice change no longer restarts the sentence
+// (app.js, index.html, read-aloud.mjs, styles.css): a cached v65 shell would pair the new script with glyph buttons.
+const CACHE = 'akademik-shell-v67';
 const SHELL = [
   '/',
   '/styles.css',

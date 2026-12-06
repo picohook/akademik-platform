@@ -1470,7 +1470,7 @@ function raMedia(status) {
 
 function raRender(s) {
   const active = s.status === 'playing' || s.status === 'loading';
-  raPlay.textContent = active ? '⏸' : '▶';
+  raPlay.dataset.state = active ? 'pause' : 'play';
   raPlay.setAttribute('aria-label', raWord(active ? 'pause' : 'play'));
   raPlay.title = raWord(active ? 'pause' : 'play');
   $('raPrev').disabled = s.status === 'idle';
@@ -1568,7 +1568,8 @@ if (raMarkup) {
       raSetRemoteConsent(chosen.voiceURI, true);
     }
     raSavePrefs({ voices: { ...(raPrefs().voices || {}), [lang]: raVoice.value } });
-    readAloud?.setVoice(raVoice.value);
+    // the sentence being read is not started over: the chosen voice takes over from the next sentence
+    readAloud?.setVoice(raVoice.value, { restart: false });
     raUpdateConsent();
   });
   raConsent.addEventListener('change', () => {

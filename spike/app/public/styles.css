@@ -882,8 +882,14 @@ body.ra-open .reader:not(.epub-mode) .page-area { padding-bottom: 72px; }
    keeps its size and the strip covers the bottom margin */
 .ra-player[hidden] { display: none; }
 .ra-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ra-play { background: var(--accent); color: #fff; border-color: var(--accent); width: 40px; height: 40px; border-radius: 50%; }
-.ra-row .icon-btn { min-width: 36px; min-height: 36px; }
+.ra-play { background: var(--accent); color: #fff; border-color: var(--accent); width: 48px; height: 48px; border-radius: 50%; }
+.ra-row .icon-btn { min-width: 44px; min-height: 44px; }
+/* drawn icons, not text symbols: iPadOS and iOS turn the play/pause characters into colour emoji of uneven size */
+.ra-icon { display: block; width: 22px; height: 22px; fill: currentColor; pointer-events: none; }
+.ra-play .ra-icon { width: 26px; height: 26px; }
+.ra-icon.ra-ic-stroke { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+.ra-play[data-state="play"] .ra-ic-pause, .ra-play[data-state="pause"] .ra-ic-play { display: none; }
+.ra-btn:disabled { opacity: .38; }
 .ra-more { position: relative; margin: 0; display: block; }
 .ra-more > summary { list-style: none; cursor: pointer; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; min-height: 36px; display: inline-flex; align-items: center; }
 .ra-more > summary::-webkit-details-marker { display: none; }

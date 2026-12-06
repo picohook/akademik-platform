@@ -539,9 +539,9 @@
       </div>
       <div class="ra-player" id="raPlayer" role="region" hidden>
         <div class="ra-row">
-          <button class="icon-btn" id="raPrev" type="button">⏮</button>
-          <button class="icon-btn ra-play" id="raPlay" type="button">▶</button>
-          <button class="icon-btn" id="raNext" type="button">⏭</button>
+          <button class="icon-btn ra-btn" id="raPrev" type="button"><svg class="ra-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="2.4" height="14" rx=".8"/><path d="M19 5.8v12.4a.5.5 0 0 1-.78.4L9.6 12.4a.5.5 0 0 1 0-.8l8.62-6.2a.5.5 0 0 1 .78.4z"/></svg></button>
+          <button class="icon-btn ra-btn ra-play" id="raPlay" type="button" data-state="play"><svg class="ra-icon ra-ic-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6a.6.6 0 0 0 .92.5l10.6-6.8a.6.6 0 0 0 0-1L8.92 4.7a.6.6 0 0 0-.92.5z"/></svg><svg class="ra-icon ra-ic-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="5" width="4" height="14" rx="1"/><rect x="13.5" y="5" width="4" height="14" rx="1"/></svg></button>
+          <button class="icon-btn ra-btn" id="raNext" type="button"><svg class="ra-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="16.6" y="5" width="2.4" height="14" rx=".8"/><path d="M5 5.8v12.4a.5.5 0 0 0 .78.4l8.62-6.2a.5.5 0 0 0 0-.8L5.78 5.4A.5.5 0 0 0 5 5.8z"/></svg></button>
           <span class="ra-status" id="raStatus" aria-live="polite"></span>
           <label class="ra-field"><span id="raRateLabel"></span><select id="raRate"></select></label>
           <details class="ra-more">
@@ -555,7 +555,7 @@
               <p class="ra-hint" id="raHint"></p>
             </div>
           </details>
-          <button class="icon-btn" id="raClose" type="button">✕</button>
+          <button class="icon-btn ra-btn" id="raClose" type="button"><svg class="ra-icon ra-ic-stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button>
         </div>
       </div>
     </div>
