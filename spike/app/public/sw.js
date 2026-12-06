@@ -85,7 +85,10 @@
 // i18n.mjs). A cached v64 shell would pair the old card markup with the new geometry code.
 // v66: compact sticky notes: no page label on the card and a much smaller minimum size (app.js, styles.css).
 // A cached v65 shell would keep the old 160x140 minimum and the label.
-const CACHE = 'akademik-shell-v66';
+// v67: Belgelerim toolbar/row/continue-card polish, a one-line phone reader toolbar and a wider reader side rail so
+// English labels such as "Bookmarks" stay on one line (shell.css, styles.css, documents-page.mjs, i18n.mjs): a cached
+// v66 shell would pair the new page script with the old rules.
+const CACHE = 'akademik-shell-v67';
 const SHELL = [
   '/',
   '/styles.css',

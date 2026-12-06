@@ -68,6 +68,12 @@ try {
   same(await page.locator('#hlNote').inputValue(), 'Kullanıcı notu — draft', 'note draft is preserved');
   same(await page.locator('#pageInput').inputValue(), pageBefore, 'PDF position is preserved');
   same(await page.locator('#textLayer').innerText(), textBefore, 'PDF document text is not translated');
+  // The side-rail labels ("Bookmarks" is the longest) stay on one line and inside the rail, with some room for wider fonts.
+  const rail = await page.evaluate(() => [...document.querySelectorAll('.rail-btn span')].map((span) => {
+    const box = span.getBoundingClientRect(); const lineHeight = parseFloat(getComputedStyle(span).lineHeight) || 11;
+    return { text: span.textContent, lines: Math.round(box.height / lineHeight), room: Math.round(span.parentElement.getBoundingClientRect().width - 4 - box.width) };
+  }));
+  check(rail.length === 4 && rail.every((label) => label.lines === 1 && label.room >= 8), 'English rail labels fit on one line with room to spare: ' + JSON.stringify(rail));
   const visibleControls = await page.locator(controls.join(',')).allTextContents();
   check(!visibleControls.some(text => turkishControlText.test(text)), 'visible reader controls are English after toggle: ' + JSON.stringify(visibleControls));
   const aria = await page.locator('#closeReader').getAttribute('aria-label');
