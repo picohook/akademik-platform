@@ -156,6 +156,13 @@ const state = {
   activeBookmarkId: null,
   activeAnnotationId: null,
   bookmarkJump: false,
+  stickyPlacement: false,
+  stickyHidden: false,
+  stickyDraft: null,
+  stickyEditing: null,
+  stickyLastDeleted: null,
+  stickyUndoTimer: null,
+  stickyReturnFocus: null,
   epubFrameObserver: null,
   offlineMode: false,
   offlineLibrary: false,
@@ -248,6 +255,20 @@ const noteCount = $('noteCount');
 const notesList = $('notesList');
 const notesEmpty = $('notesEmpty');
 const notesPanel = $('notesPanel');
+const stickyLayer = $('stickyLayer');
+const stickyAddBtn = $('stickyAddBtn');
+const stickyToggleBtn = $('stickyToggleBtn');
+const stickyEditorBackdrop = $('stickyEditorBackdrop');
+const stickyText = $('stickyText');
+const stickyColors = $('stickyColors');
+const stickyPinned = $('stickyPinned');
+const stickyTranslucent = $('stickyTranslucent');
+const stickyMeta = $('stickyMeta');
+const stickyError = $('stickyError');
+const stickyDelete = $('stickyDelete');
+const stickySave = $('stickySave');
+const stickyUndoBar = $('stickyUndoBar');
+const stickyUndoBtn = $('stickyUndoBtn');
 const noteFilter = $('noteFilter');
 const noteColorFilter = $('noteColorFilter');
 const exportMd = $('exportMd');
@@ -285,6 +306,7 @@ const hlColors = $('hlColors');
 const hlNote = $('hlNote');
 const hlComposer = $('hlComposer');
 const hlAddNote = $('hlAddNote');
+const hlSticky = $('hlSticky');
 const hlColorToggle = $('hlColorToggle');
 const hlExpandQuote = $('hlExpandQuote');
 // Note drafts live for the session, keyed by the passage, so coming back to the same selection finds the text.
@@ -2142,6 +2164,9 @@ function refreshReaderLanguage() {
   if (!hlNote.value.trim()) {
     try { renderNotes(); } catch { /* note list is optional */ }
   }
+  renderStickyNotes();
+  updateStickyToggle();
+  if (!stickyEditorBackdrop.hidden) stickyEditorLabels();
   updateTranslationLanguageState();
   syncPanelA11y();
   syncReaderPanelToggle();
@@ -3464,6 +3489,7 @@ async function renderPage() {
   updatePageUi();
   updateZoomLabel();
   renderHighlights();
+  renderStickyNotes();
   if (!tocPanel.hidden && !tocView.hidden) renderToc();
   if (!pagesView.hidden) updateThumbActive();
   saveProgress();
@@ -3542,7 +3568,7 @@ function clearPending(container = highlightsEl) {
 }
 
 function setHighlightColor(color) {
-  state.highlightColor = ['yellow', 'green', 'blue', 'pink'].includes(color) ? color : 'yellow';
+  state.highlightColor = ['yellow', 'green', 'blue', 'pink', 'lavender', 'cream'].includes(color) ? color : 'yellow';
   hlBar.dataset.color = state.highlightColor;
   hlColors.querySelectorAll('.hl-color').forEach((button) => {
     button.classList.toggle('active', button.dataset.color === state.highlightColor);
@@ -3564,8 +3590,8 @@ function renderPending(rects, container = highlightsEl, scale = state.viewport?.
   });
 }
 
-const COLOR_ORDER = ['yellow', 'green', 'blue', 'pink'];
-const COLOR_LABELS = { yellow: 'Sarı', green: 'Yeşil', blue: 'Mavi', pink: 'Pembe', bookmark: t('Yer imi') };
+const COLOR_ORDER = ['yellow', 'green', 'blue', 'pink', 'lavender', 'cream'];
+const COLOR_LABELS = { yellow: 'Sarı', green: 'Yeşil', blue: 'Mavi', pink: 'Pembe', lavender: 'Lila', cream: 'Krem', bookmark: t('Yer imi') };
 
 function annotationOwnerId() {
   if (state.user?.id) return state.user.id;
@@ -3587,10 +3613,356 @@ async function updateAnnotation(id, changes, expected = state.annotations.find(i
   const ownerId = annotationOwnerId();
   const edited = await editLocalAnnotation(id, changes, ownerId, expected);
   state.annotations = await listLocalAnnotations(edited.asset_id, ownerId);
-  renderNotes(); renderHighlights();
+  renderNotes(); renderHighlights(); renderStickyNotes();
   if (navigator.onLine) syncReaderAnnotations(edited.asset_id, ownerId).catch(() => {});
   return edited;
 }
+
+// ---- sticky notes -------------------------------------------------------------------------
+const STICKY_DEFAULT = { w: 0.28, h: 0.22 };
+const STICKY_MIN = 0.14;
+const STICKY_COLORS = ['yellow', 'green', 'blue', 'pink', 'lavender', 'cream'];
+const isSticky = (annotation) => Boolean(annotation?.anchor?.sticky && STICKY_COLORS.includes(annotation.color));
+const stickyTone = (annotation) => STICKY_COLORS.includes(annotation?.color) ? annotation.color : 'yellow';
+function stickyStorageKey() {
+  try { return `stickyNotesHidden:${annotationOwnerId() || storageUserKey()}`; } catch { return 'stickyNotesHidden'; }
+}
+function stickyClamp(value, min, max) { return Math.min(max, Math.max(min, Number(value) || 0)); }
+function normalizeSticky(sticky = {}) {
+  const w = stickyClamp(sticky.w || STICKY_DEFAULT.w, 0.16, 0.48);
+  const h = stickyClamp(sticky.h || STICKY_DEFAULT.h, 0.14, 0.42);
+  return { v: 1, w, h,
+    x: stickyClamp(sticky.x || 0, 0, 1 - w),
+    y: stickyClamp(sticky.y || 0, 0, 1 - h),
+    pinned: Boolean(sticky.pinned), translucent: Boolean(sticky.translucent) };
+}
+function stickyVisible() {
+  return !state.stickyHidden;
+}
+function updateStickyToggle() {
+  if (!stickyToggleBtn) return;
+  stickyToggleBtn.textContent = t(stickyVisible() ? 'Notları gizle' : 'Notları göster');
+  stickyToggleBtn.setAttribute('aria-pressed', String(!stickyVisible()));
+  stickyToggleBtn.title = t(stickyVisible() ? 'Yapışkan notları gizle' : 'Yapışkan notları göster');
+}
+function setStickyHidden(hidden, { persist = true } = {}) {
+  state.stickyHidden = Boolean(hidden);
+  if (persist) { try { localStorage.setItem(stickyStorageKey(), state.stickyHidden ? '1' : '0'); } catch { /* storage disabled */ } }
+  if (stickyLayer) stickyLayer.hidden = state.stickyHidden;
+  updateStickyToggle();
+  renderStickyNotes();
+}
+function loadStickyHidden() {
+  try { return localStorage.getItem(stickyStorageKey()) === '1'; } catch { return false; }
+}
+function resetStickyReaderState() {
+  state.stickyPlacement = false;
+  state.stickyDraft = null;
+  state.stickyEditing = null;
+  state.stickyLastDeleted = null;
+  state.stickyReturnFocus = null;
+  clearTimeout(state.stickyUndoTimer);
+  stickyEditorBackdrop.hidden = true;
+  stickyUndoBar.hidden = true;
+  document.body.classList.remove('sticky-editor-open');
+  stickyAddBtn?.setAttribute('aria-pressed', 'false');
+  pageArea.classList.remove('sticky-placing');
+  state.stickyHidden = loadStickyHidden();
+  if (stickyLayer) stickyLayer.hidden = state.stickyHidden;
+  updateStickyToggle();
+}
+function stickyAreaRect(annotation) {
+  const area = pageArea?.getBoundingClientRect();
+  if (!area) return null;
+  if (state.epubMode) {
+    const frame = epubView.querySelector('iframe');
+    if (!frame) return null;
+    const rect = frame.getBoundingClientRect();
+    return { left: rect.left - area.left + pageArea.scrollLeft, top: rect.top - area.top + pageArea.scrollTop,
+      width: rect.width, height: rect.height };
+  }
+  const wrap = Number(annotation?.anchor?.page) === Number(state.secondPage) && state.secondPage ? pageWrap2 : pageWrap;
+  if (!wrap || wrap.hidden) return null;
+  const rect = wrap.getBoundingClientRect();
+  if (rect.width < 1 || rect.height < 1) return null;
+  return { left: rect.left - area.left + pageArea.scrollLeft, top: rect.top - area.top + pageArea.scrollTop,
+    width: rect.width, height: rect.height };
+}
+function stickyCard(annotation) {
+  const sticky = normalizeSticky(annotation.anchor?.sticky);
+  const area = stickyAreaRect(annotation);
+  if (!area) return null;
+  const card = document.createElement('article');
+  card.className = `sticky-note ${stickyTone(annotation)}${sticky.translucent ? ' translucent' : ''}`;
+  card.dataset.annotationId = annotation.id;
+  card.style.left = `${area.left + sticky.x * area.width}px`;
+  card.style.top = `${area.top + sticky.y * area.height}px`;
+  card.style.width = `${Math.max(120, sticky.w * area.width)}px`;
+  card.style.height = `${Math.max(92, sticky.h * area.height)}px`;
+  card.tabIndex = 0;
+  card.setAttribute('role', 'button');
+  const title = annotation.note ? String(annotation.note).slice(0, 120) : t('Yapışkan not');
+  card.setAttribute('aria-label', `${t('Yapışkan not')}: ${title}`);
+  const grip = document.createElement('div'); grip.className = 'sticky-grip'; grip.setAttribute('aria-hidden', 'true');
+  card.appendChild(grip);
+  if (sticky.pinned) { const pin = document.createElement('span'); pin.className = 'sticky-pin'; pin.setAttribute('aria-hidden', 'true'); pin.textContent = '📌'; card.appendChild(pin); }
+  const body = document.createElement('div'); body.className = 'sticky-body'; body.textContent = annotation.note || t('Not yazmak için tıklayın');
+  card.appendChild(body);
+  const page = document.createElement('span'); page.className = 'sticky-page';
+  page.textContent = annotation.anchor?.type === 'epub'
+    ? epubChapterLabel(annotation.anchor?.href) || t('EPUB')
+    : pdfPageText(annotation.anchor?.page);
+  card.appendChild(page);
+  card.addEventListener('click', (event) => { event.stopPropagation(); openStickyEditor(annotation); });
+  card.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openStickyEditor(annotation); }
+  });
+  return card;
+}
+function epubStickyRange(annotation) {
+  const contents = state.epubEngine?.rendition?.getContents?.() || [];
+  for (const item of contents) {
+    try { const range = item.range?.(annotation.anchor?.cfi); if (range) return range; } catch { /* not in this section */ }
+  }
+  return null;
+}
+function renderStickyNotes() {
+  if (!stickyLayer) return;
+  stickyLayer.replaceChildren();
+  stickyLayer.hidden = state.stickyHidden;
+  updateStickyToggle();
+  if (!state.book || reader.hidden || state.stickyHidden) return;
+  const annotations = state.annotations.filter(isSticky).filter((annotation) => {
+    if (state.epubMode) return annotation.anchor?.type === 'epub' && Boolean(epubStickyRange(annotation));
+    return Number(annotation.anchor?.page) === state.page || (state.secondPage && Number(annotation.anchor?.page) === state.secondPage);
+  });
+  if (state.stickyDraft) annotations.push({ id: 'sticky-draft', anchor: state.stickyDraft.anchor, color: state.stickyDraft.color,
+    note: state.stickyDraft.text || t('Not yazmak için tıklayın'), created_at: state.stickyDraft.createdAt, updated_at: state.stickyDraft.createdAt });
+  for (const annotation of annotations) {
+    const card = stickyCard(annotation);
+    if (card) {
+      if (annotation.id === 'sticky-draft') {
+        card.classList.add('draft');
+        card.addEventListener('click', (event) => { event.stopPropagation(); openStickyEditor({ draft: state.stickyDraft }); });
+      }
+      stickyLayer.appendChild(card);
+    }
+  }
+}
+function beginStickyPlacement() {
+  if (!state.book || !stickyAddBtn) return;
+  state.stickyPlacement = true;
+  stickyAddBtn.setAttribute('aria-pressed', 'true');
+  pageArea.classList.add('sticky-placing');
+  pageArea.focus({ preventScroll: true });
+  toast(t('Not için sayfada bir konuma dokunun veya Enter’a basın'));
+}
+function cancelStickyPlacement() {
+  state.stickyPlacement = false;
+  if (stickyAddBtn) stickyAddBtn.setAttribute('aria-pressed', 'false');
+  pageArea.classList.remove('sticky-placing');
+}
+function stickyAnchorAt(page, x, y, selected = null) {
+  const position = normalizeSticky({ x, y });
+  if (state.epubMode) {
+    const cfi = selected?.cfiRange || selected?.cfi || currentEpubCfi();
+    if (!cfi) return null;
+    return { asset_version_id: state.book.asset_id, type: 'epub', cfi, href: state.epubProgress?.href || null,
+      text_quote: selected?.text || null, sticky: position };
+  }
+  return { asset_version_id: state.book.asset_id, type: 'pdf', page: page || state.page, rects: [],
+    text_quote: selected?.text ? { prefix: '', exact: selected.text, suffix: '' } : null, sticky: position };
+}
+function startStickyDraft(anchor, selectedText = null) {
+  if (!anchor || !state.book) return;
+  state.stickyHidden = false;
+  state.stickyDraft = { anchor, selectedText, color: 'yellow', text: '', createdAt: new Date().toISOString() };
+  state.stickyPlacement = false;
+  stickyAddBtn?.setAttribute('aria-pressed', 'false');
+  pageArea.classList.remove('sticky-placing');
+  renderStickyNotes();
+  openStickyEditor({ draft: state.stickyDraft });
+}
+function placeStickyAtPoint(event) {
+  if (!state.stickyPlacement || !state.book) return;
+  const target = event.target?.closest?.('.page-wrap');
+  if (state.epubMode) {
+    const frame = epubView.querySelector('iframe');
+    if (!frame) return;
+    const rect = frame.getBoundingClientRect();
+    const x = stickyClamp((event.clientX - rect.left) / rect.width, 0, 1);
+    const y = stickyClamp((event.clientY - rect.top) / rect.height, 0, 1);
+    const anchor = stickyAnchorAt(state.page, x, y, state.epubSelection);
+    if (!anchor) { toast(t('Bu bölümde metin konumu bulunamadı')); return; }
+    startStickyDraft(anchor, state.epubSelection?.text || null);
+    return;
+  }
+  const wrap = target || pageWrap;
+  const page = wrap === pageWrap2 ? state.secondPage : state.page;
+  const rect = wrap.getBoundingClientRect();
+  if (rect.width < 1 || rect.height < 1) return;
+  const x = stickyClamp((event.clientX - rect.left) / rect.width, 0, 1);
+  const y = stickyClamp((event.clientY - rect.top) / rect.height, 0, 1);
+  startStickyDraft(stickyAnchorAt(page, x, y, state.pending), state.pending?.text || null);
+}
+function placeStickyAtCenter() {
+  if (!state.book) return;
+  if (state.epubMode) {
+    const anchor = stickyAnchorAt(state.page, 0.36, 0.3, state.epubSelection);
+    if (!anchor) { toast(t('Bu bölümde metin konumu bulunamadı')); return; }
+    startStickyDraft(anchor, state.epubSelection?.text || null);
+    return;
+  }
+  startStickyDraft(stickyAnchorAt(state.page, 0.36, 0.3, state.pending), state.pending?.text || null);
+}
+function stickyEditorLabels() {
+  $('stickyEditorTitle').textContent = t(state.stickyEditing?.draft ? 'Yapışkan not bırak' : 'Yapışkan not');
+  document.querySelector('label[for="stickyText"]').textContent = t('Not metni');
+  document.querySelector('#stickyColors')?.closest('fieldset')?.querySelector('legend')?.replaceChildren(document.createTextNode(t('Renk')));
+  $('stickyPinned').closest('label').lastChild.textContent = ` ${t('Raptiye göster')}`;
+  $('stickyTranslucent').closest('label').lastChild.textContent = ` ${t('Yarı saydam kâğıt')}`;
+  stickyDelete.textContent = t('Sil');
+  $('stickyCancel').textContent = t('Vazgeç');
+  stickySave.textContent = t('Kaydet');
+}
+function openStickyEditor(annotation) {
+  const isDraft = Boolean(annotation?.draft);
+  const current = isDraft ? annotation.draft : annotation;
+  state.stickyEditing = isDraft ? { draft: current, annotation: null } : { draft: null, annotation: current };
+  stickyEditorLabels();
+  stickyText.value = isDraft ? (current.text || '') : (current.note || '');
+  state.stickyEditing.color = isDraft ? current.color : stickyTone(current);
+  state.stickyEditing.pinned = Boolean(annotation?.anchor?.sticky?.pinned ?? current.pinned);
+  state.stickyEditing.translucent = Boolean(annotation?.anchor?.sticky?.translucent ?? current.translucent);
+  stickyPinned.checked = state.stickyEditing.pinned;
+  stickyTranslucent.checked = state.stickyEditing.translucent;
+  stickyColors.querySelectorAll('.sticky-color').forEach((button) => button.setAttribute('aria-checked', String(button.dataset.color === state.stickyEditing.color)));
+  stickyDelete.hidden = isDraft;
+  stickyError.hidden = true;
+  stickyError.textContent = '';
+  const anchor = isDraft ? current.anchor : current.anchor;
+  const where = anchor?.type === 'epub'
+    ? `${t('Bölüm')}: ${epubChapterLabel(anchor.href) || anchor.cfi || '—'}`
+    : `${t('Sayfa')}: ${anchor?.page || '—'}`;
+  const created = current.created_at ? new Date(current.created_at) : null;
+  const updated = current.updated_at ? new Date(current.updated_at) : null;
+  const stamp = (date) => date && !Number.isNaN(date.getTime())
+    ? date.toLocaleString(getLang() === 'en' ? 'en-GB' : 'tr-TR') : '—';
+  const edited = created && updated && updated.getTime() - created.getTime() > 60000;
+  stickyMeta.textContent = `${where} · ${t('Oluşturuldu')}: ${stamp(created)}${edited ? ` · ${t('Düzenlendi')}: ${stamp(updated)}` : ''}`;
+  state.stickyReturnFocus = document.activeElement;
+  stickyEditorBackdrop.hidden = false;
+  document.body.classList.add('sticky-editor-open');
+  stickyText.focus();
+  stickyText.setSelectionRange(stickyText.value.length, stickyText.value.length);
+}
+function closeStickyEditor({ discardDraft = true } = {}) {
+  const annotationId = state.stickyEditing?.annotation?.id;
+  const returnFocus = state.stickyReturnFocus;
+  stickyEditorBackdrop.hidden = true;
+  document.body.classList.remove('sticky-editor-open');
+  if (discardDraft && state.stickyDraft) state.stickyDraft = null;
+  state.stickyEditing = null;
+  state.stickyReturnFocus = null;
+  renderStickyNotes();
+  const card = annotationId ? stickyLayer?.querySelector(`[data-annotation-id="${CSS.escape(String(annotationId))}"]`) : null;
+  (card || (returnFocus?.isConnected ? returnFocus : stickyAddBtn))?.focus?.({ preventScroll: true });
+}
+async function saveStickyEditor() {
+  const editing = state.stickyEditing;
+  if (!editing) return;
+  const note = stickyText.value.trim();
+  if (!note) { stickyError.hidden = false; stickyError.textContent = t('Not metni gerekli'); stickyText.focus(); return; }
+  const sticky = normalizeSticky({ ...(editing.draft?.anchor || editing.annotation?.anchor)?.sticky, pinned: stickyPinned.checked, translucent: stickyTranslucent.checked });
+  stickySave.disabled = true;
+  stickyError.hidden = true;
+  try {
+    if (editing.draft) {
+      const annotation = await saveLocalReaderAnnotation({
+        assetId: state.book.asset_id,
+        anchor: { ...editing.draft.anchor, sticky },
+        color: editing.color, selectedText: editing.draft.selectedText, note,
+      });
+      state.activeAnnotationId = annotation.id;
+      state.stickyDraft = null;
+    } else {
+      const annotation = editing.annotation;
+      const anchor = { ...(annotation.anchor || {}), sticky };
+      if (state.localDocument?.id) {
+        const saved = await saveLocalDocumentNote({ id: annotation.id, ownerId: localOwnerId(), docId: state.localDocument.id,
+          anchor, color: editing.color, note, selectedText: annotation.selected_text });
+        state.annotations = state.annotations.map((item) => item.id === saved.id ? saved : item);
+        renderNotes(); renderHighlights();
+      } else {
+        await updateAnnotation(annotation.id, { note, color: editing.color, sticky });
+      }
+      state.activeAnnotationId = annotation.id;
+    }
+    closeStickyEditor({ discardDraft: false });
+    setStickyHidden(false, { persist: true });
+    renderStickyNotes();
+  } catch (error) {
+    console.error(error);
+    stickyError.hidden = false;
+    stickyError.textContent = t('Not kaydedilemedi; metniniz korunuyor');
+  } finally { stickySave.disabled = false; }
+}
+function rememberDeletedSticky(annotation) {
+  state.stickyLastDeleted = { ...annotation };
+  stickyUndoBar.hidden = false;
+  clearTimeout(state.stickyUndoTimer);
+  state.stickyUndoTimer = setTimeout(() => { stickyUndoBar.hidden = true; state.stickyLastDeleted = null; }, 10000);
+}
+async function deleteStickyEditor() {
+  const annotation = state.stickyEditing?.annotation;
+  if (!annotation) return;
+  if (!window.confirm(t('Bu yapışkan not silinsin mi?'))) return;
+  try {
+    const ok = await deleteAnnotation(annotation.id);
+    if (!ok) throw new Error('delete failed');
+    rememberDeletedSticky(annotation);
+    closeStickyEditor({ discardDraft: false });
+    renderStickyNotes();
+  } catch (error) {
+    console.error(error);
+    stickyError.hidden = false;
+    stickyError.textContent = t('Not silinemedi');
+  }
+}
+async function undoStickyDelete() {
+  const annotation = state.stickyLastDeleted;
+  if (!annotation || !state.book) return;
+  try {
+    await saveLocalReaderAnnotation({ assetId: annotation.asset_id, anchor: annotation.anchor, color: annotation.color,
+      selectedText: annotation.selected_text, note: annotation.note || t('Yapışkan not') });
+    state.stickyLastDeleted = null;
+    stickyUndoBar.hidden = true;
+    clearTimeout(state.stickyUndoTimer);
+    setStickyHidden(false);
+    renderStickyNotes();
+    toast(t('Yapışkan not geri getirildi'));
+  } catch (error) { console.error(error); toast(t('Not geri getirilemedi')); }
+}
+function wireEpubStickyFrame(frame) {
+  if (!frame) return;
+  let doc = null;
+  try { doc = frame.contentDocument; } catch { return; }
+  if (!doc || doc.__stickyBound) return;
+  doc.__stickyBound = true;
+  doc.addEventListener('click', (event) => {
+    if (!state.stickyPlacement || !state.book) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = frame.getBoundingClientRect();
+    const x = stickyClamp((event.clientX - rect.left) / rect.width, 0, 1);
+    const y = stickyClamp((event.clientY - rect.top) / rect.height, 0, 1);
+    const selected = state.epubSelection || state.epubEngine?.getSelection?.();
+    const anchor = stickyAnchorAt(state.page, x, y, selected);
+    if (!anchor) { toast(t('Bu bölümde metin konumu bulunamadı')); return; }
+    startStickyDraft(anchor, selected?.text || null);
+  });
+}
+
 
 function downloadFile(filename, content, type) {
   const blob = new Blob([content], { type });
@@ -3775,6 +4147,7 @@ function appendAnnotationConflict(annotation, item) {
 // A note, a highlight or a bookmark takes the reader back to where it was made.
 async function goToAnnotation(annotation) {
   if (!annotation) { toast(t('Not bulunamadı.')); return false; }
+  if (isSticky(annotation)) setStickyHidden(false);
   if (annotation.color === 'bookmark') {
     state.activeBookmarkId = annotation.id;
     state.activeAnnotationId = null;
@@ -3805,6 +4178,11 @@ async function goToAnnotation(annotation) {
     await goToPage(Number(annotation.anchor?.page) || 1);
   }
   if (!state.epubMode) renderHighlights();
+  renderStickyNotes();
+  if (isSticky(annotation)) {
+    const card = stickyLayer?.querySelector(`[data-annotation-id="${CSS.escape(String(annotation.id))}"]`);
+    card?.focus?.({ preventScroll: true });
+  }
   return true;
 }
 
@@ -3888,8 +4266,9 @@ function renderNotes() {
     : 'Metin seçip Vurgula ile başlayın.');
   visible.forEach((annotation) => {
     const isBookmark = annotation.color === 'bookmark';
+    const isStickyNote = isSticky(annotation);
     const item = document.createElement('div');
-    item.className = 'note-item';
+    item.className = `note-item${isStickyNote ? ' sticky-note-item' : ''}`;
     item.dataset.annotationId = annotation.id;
     const color = document.createElement('button');
     color.type = 'button';
@@ -3907,8 +4286,8 @@ function renderNotes() {
     page.className = 'note-page';
     const epubAnchor = annotation.anchor?.type === 'epub';
     page.textContent = epubAnchor
-      ? epubBookmarkLabel(annotation, isBookmark)
-      : `${pdfPageText(annotation.anchor?.page)}${isBookmark ? ` · ${t('Yer imi')}` : ''}`;
+      ? `${epubBookmarkLabel(annotation, isBookmark)}${isStickyNote ? ` · ${t('Yapışkan not')}` : ''}`
+      : `${pdfPageText(annotation.anchor?.page)}${isBookmark ? ` · ${t('Yer imi')}` : ''}${isStickyNote ? ` · ${t('Yapışkan not')}` : ''}`;
     item.appendChild(page);
     if (annotation.pending) {
       const status = document.createElement('div');
@@ -3968,8 +4347,9 @@ function renderNotes() {
     remove.textContent = '×';
     remove.addEventListener('click', async (event) => {
       event.stopPropagation();
-      if (!isBookmark && !window.confirm(t('Bu not ve vurgusu silinsin mi?'))) return;
-      await deleteAnnotation(annotation.id);
+      if (!isBookmark && !window.confirm(t(isStickyNote ? 'Bu yapışkan not silinsin mi?' : 'Bu not ve vurgusu silinsin mi?'))) return;
+      const removed = await deleteAnnotation(annotation.id);
+      if (removed && isStickyNote) rememberDeletedSticky(annotation);
     });
     item.appendChild(remove);
     appendAnnotationConflict(annotation, item);
@@ -3982,7 +4362,8 @@ function renderNotes() {
       edit.textContent = '✎';
       edit.addEventListener('click', (event) => {
         event.stopPropagation();
-        startEditNote(annotation, item);
+        if (isStickyNote) openStickyEditor(annotation);
+        else startEditNote(annotation, item);
       });
       item.appendChild(edit);
     }
@@ -3999,6 +4380,7 @@ function renderNotes() {
     (replacement?.querySelector(`.${focusClass || 'note-edit-btn'}`) || noteFilter).focus();
   }
   updateBookmarkUi();
+  renderStickyNotes();
 }
 
 async function saveProgress() {
@@ -4078,6 +4460,7 @@ function updateEpubLocation(progress, announce = true) {
     announceReaderStatus(`${t('Bölüm')}: ${chapter}`);
   }
   if (href) announcedEpubChapter = href;
+  renderStickyNotes();
 }
 
 function labelEpubFrames() {
@@ -4137,6 +4520,7 @@ async function openEpubBook(book, options = {}) {
   state.book = book;
   state.pending = null;
   state.epubSelection = null;
+  resetStickyReaderState();
   hlBar.hidden = true;
   state.activeBookmarkId = null;
   state.bookmarkJump = false;
@@ -4241,8 +4625,12 @@ async function openEpubBook(book, options = {}) {
     frame.setAttribute('title', t('EPUB içeriği'));
     frame.setAttribute('aria-label', t('EPUB içeriği'));
     labelEpubFrames();
+    wireEpubStickyFrame(frame);
     state.epubFrameObserver?.disconnect();
-    state.epubFrameObserver = new MutationObserver(labelEpubFrames);
+    state.epubFrameObserver = new MutationObserver(() => {
+      labelEpubFrames();
+      for (const item of epubView.querySelectorAll('iframe')) wireEpubStickyFrame(item);
+    });
     state.epubFrameObserver.observe(epubView, { childList: true, subtree: true });
     let frameBody = null;
     try { frameBody = frame.contentDocument?.body || null; } catch { /* cross-origin */ }
@@ -4260,7 +4648,7 @@ async function openEpubBook(book, options = {}) {
     applyTypography({ persist: false });
     applyEpubFontSize(storedEpubFontSize(book.id), false, book.id);
     state.annotations
-      .filter((annotation) => annotation.anchor?.type === 'epub' && annotation.anchor?.cfi)
+      .filter((annotation) => annotation.anchor?.type === 'epub' && annotation.anchor?.cfi && !isSticky(annotation))
       .forEach((annotation) => engine.addAnnotation({
         id: annotation.id,
         cfiRange: annotation.anchor.cfi,
@@ -4268,6 +4656,7 @@ async function openEpubBook(book, options = {}) {
       }));
     renderToc();
     renderNotes();
+    renderStickyNotes();
     updateUrl();
     renderReaderVariants(book);
     $('closeReader').focus();
@@ -4296,6 +4685,7 @@ async function openBook(book, options = {}) {
   state.book = book;
   state.pending = null;
   state.epubSelection = null;
+  resetStickyReaderState();
   hlBar.hidden = true;
   state.activeBookmarkId = null;
   state.bookmarkJump = false;
@@ -4507,6 +4897,15 @@ async function closeReader() {
   state.pdf = null;
   state.pdfPageLabels = null;
   state.book = null;
+  state.stickyDraft = null;
+  state.stickyEditing = null;
+  state.stickyLastDeleted = null;
+  state.stickyReturnFocus = null;
+  clearTimeout(state.stickyUndoTimer);
+  stickyEditorBackdrop.hidden = true;
+  stickyUndoBar.hidden = true;
+  document.body.classList.remove('sticky-editor-open');
+  stickyLayer?.replaceChildren();
   state.secondPage = null;
   state.secondViewport = null;
   reader.hidden = true;
@@ -4911,14 +5310,15 @@ async function loadAnnotationsFor(assetId, offline) {
 
 async function saveLocalReaderAnnotation({ assetId, anchor, color, selectedText, note = hlNote.value.trim() || null }) {
   if (!annotationOwnerId()) throw new Error('annotation owner required');
+  const isStickyNote = Boolean(anchor?.sticky);
   if (state.localDocument?.id) {
     const annotation = await saveLocalDocumentNote({
       ownerId: localOwnerId(), docId: state.localDocument.id, anchor, color, note, selectedText,
     });
     state.annotations.push(annotation);
     if (color === 'bookmark' && state.epubMode) state.activeBookmarkId = annotation.id;
-    renderNotes();
-    toast(t(color === 'bookmark' ? 'Yer imi bu cihazda kaydedildi' : 'Vurgu bu cihazda kaydedildi'));
+    renderNotes(); renderStickyNotes();
+    toast(t(isStickyNote ? 'Yapışkan not bu cihazda kaydedildi' : color === 'bookmark' ? 'Yer imi bu cihazda kaydedildi' : 'Vurgu bu cihazda kaydedildi'));
     return annotation;
   }
   const id = `offline-${crypto.randomUUID()}`;
@@ -4953,8 +5353,8 @@ async function saveLocalReaderAnnotation({ assetId, anchor, color, selectedText,
   });
   state.annotations.push(annotation);
   if (color === 'bookmark' && state.epubMode) state.activeBookmarkId = annotation.id;
-  renderNotes();
-  toast(t(color === 'bookmark' ? 'Yer imi cihazda kaydedildi; eşitleme bekliyor' : 'Vurgu çevrimdışı kaydedildi'));
+  renderNotes(); renderStickyNotes();
+  toast(t(isStickyNote ? 'Yapışkan not kaydedildi; eşitleme bekliyor' : color === 'bookmark' ? 'Yer imi cihazda kaydedildi; eşitleme bekliyor' : 'Vurgu çevrimdışı kaydedildi'));
   if (navigator.onLine) syncReaderAnnotations(assetId, annotation.ownerId).catch(() => {});
   return annotation;
 }
@@ -4987,7 +5387,7 @@ async function deleteAnnotation(id, options = {}) {
       if (state.activeBookmarkId === id) state.activeBookmarkId = null;
       state.annotations = state.annotations.filter(item => item.id !== id);
       if (state.epubMode) state.epubEngine?.removeAnnotation(id);
-      renderNotes(); if (!state.epubMode) renderHighlights();
+      renderNotes(); if (!state.epubMode) renderHighlights(); renderStickyNotes();
       if (!options.silent) toast(t('Yerel not kaldırıldı'));
       return true;
     } catch (error) { console.error(error); toast(t('Yerel not kaldırılamadı')); return false; }
@@ -4998,7 +5398,7 @@ async function deleteAnnotation(id, options = {}) {
     if (state.activeBookmarkId === id) state.activeBookmarkId = null;
     state.annotations = await listLocalAnnotations(annotation.asset_id, ownerId);
     if (state.epubMode) state.epubEngine?.removeAnnotation(id);
-    renderNotes(); if (!state.epubMode) renderHighlights();
+    renderNotes(); if (!state.epubMode) renderHighlights(); renderStickyNotes();
     if (navigator.onLine) syncReaderAnnotations(annotation.asset_id, ownerId).catch(() => {});
     if (result?.conflict) { toast(t('Notta çakışma var; iki sürüm de korundu')); return false; }
     if (!options.silent) toast(t(annotation.color === 'bookmark' ? 'Yer imi bu cihazdan kaldırıldı' : 'Not bu cihazdan kaldırıldı'));
@@ -5609,6 +6009,61 @@ function cancelSelection() {
 }
 $('hlCancel').addEventListener('click', cancelSelection);
 hlAddNote.addEventListener('click', () => setNoteComposer(hlComposer.hidden, { focus: true }));
+hlSticky.addEventListener('click', () => {
+  const selected = state.epubMode ? state.epubSelection : state.pending;
+  if (!selected) { toast(t('Önce metin seçin')); return; }
+  let x = 0.36, y = 0.3;
+  if (!state.epubMode && selected.anchor?.rects?.[0] && state.viewport?.width && state.viewport?.height) {
+    x = selected.anchor.rects[0][0] / state.viewport.width;
+    y = selected.anchor.rects[0][1] / state.viewport.height;
+  }
+  const base = state.epubMode
+    ? { asset_version_id: state.book.asset_id, type: 'epub', cfi: selected.cfiRange,
+      href: state.epubProgress?.href || null, text_quote: selected.text || null }
+    : { ...selected.anchor, rects: [] };
+  const text = selected.text || null;
+  cancelSelection();
+  startStickyDraft({ ...base, sticky: normalizeSticky({ x, y }) }, text);
+});
+stickyAddBtn?.addEventListener('click', (event) => {
+  if (event.detail === 0) placeStickyAtCenter();
+  else beginStickyPlacement();
+});
+stickyToggleBtn?.addEventListener('click', () => setStickyHidden(!state.stickyHidden));
+stickySave.addEventListener('click', saveStickyEditor);
+$('stickyCancel').addEventListener('click', () => closeStickyEditor());
+stickyDelete.addEventListener('click', deleteStickyEditor);
+stickyUndoBtn.addEventListener('click', undoStickyDelete);
+stickyColors.addEventListener('click', (event) => {
+  const button = event.target.closest('.sticky-color');
+  if (!button || !state.stickyEditing) return;
+  state.stickyEditing.color = button.dataset.color;
+  stickyColors.querySelectorAll('.sticky-color').forEach((item) => item.setAttribute('aria-checked', String(item === button)));
+});
+stickyText.addEventListener('input', () => {
+  if (!state.stickyDraft) return;
+  state.stickyDraft.text = stickyText.value;
+  renderStickyNotes();
+});
+stickyEditorBackdrop.addEventListener('click', (event) => { if (event.target === stickyEditorBackdrop) closeStickyEditor(); });
+stickyEditorBackdrop.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') { event.preventDefault(); closeStickyEditor(); return; }
+  if (event.key !== 'Tab') return;
+  const focusable = [...stickyEditorBackdrop.querySelectorAll('button:not([disabled]):not([hidden]), textarea, input:not([disabled])')]
+    .filter((item) => item.offsetParent !== null);
+  if (!focusable.length) return;
+  const first = focusable[0], last = focusable[focusable.length - 1];
+  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+});
+pageArea.addEventListener('click', (event) => {
+  if (!state.stickyPlacement || event.target.closest?.('.sticky-note, .sticky-editor, .sticky-editor-backdrop')) return;
+  placeStickyAtPoint(event);
+});
+pageArea.addEventListener('keydown', (event) => {
+  if (!state.stickyPlacement || !['Enter', ' '].includes(event.key)) return;
+  event.preventDefault(); placeStickyAtCenter();
+});
 hlColorToggle.addEventListener('click', () => setPalette(hlColors.hidden));
 hlExpandQuote.addEventListener('click', () => setQuoteExpanded(!$('hlQuote').classList.contains('expanded')));
 // Vazgeç folds the editor away; what was typed stays with the passage for this session.
@@ -5844,6 +6299,7 @@ window.addEventListener('resize', () => {
   window._resizeTimer = setTimeout(() => {
     state.scale = 0;
     renderPage();
+    renderStickyNotes();
   }, 220);
 });
 
