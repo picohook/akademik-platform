@@ -84,7 +84,8 @@
 // v65: sticky note move/resize, keyboard handles and geometry persistence (app.js, styles.css,
 // i18n.mjs). A cached v64 shell would pair the old card markup with the new geometry code.
 // v68: Belgelerim toolbar/row/continue-card polish and a one-line phone reader toolbar (shell.css, styles.css,
-// documents-page.mjs, i18n.mjs): a cached v65 shell would pair the new page script with the old rules.
+// documents-page.mjs, i18n.mjs) and a wider reader side rail so English labels such as "Bookmarks" stay on one line:
+// a cached v65 shell would pair the new page script with the old rules.
 const CACHE = 'akademik-shell-v68';
 const SHELL = [
   '/',
