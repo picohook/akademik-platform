@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MAX_SENTENCE_CHARS, RATES, createReadAloud, pickVoice, splitSentences, voicesFor, wordAt, wordRanges } from '../public/read-aloud.mjs';
+import { MAX_SENTENCE_CHARS, RATES, createReadAloud, detectLanguage, pickVoice, splitSentences, voiceLanguages, voicesFor, wordAt, wordRanges } from '../public/read-aloud.mjs';
 import { domPoint, isPageNumberText, normalizeBandText, spokenWithMap } from '../public/read-aloud-sources.mjs';
 
 // Read aloud: segmentation, voice choice and the playback controller, against a fake speech engine
@@ -597,4 +597,45 @@ test('after pause or stop no late boundary or timer moves the highlight', async 
   player.stop(); await settle();
   speech.boundary(0, 12);
   assert.equal(source.log.filter((e) => e === 'word:brave').length, 0);
+});
+
+
+// ---- language of a text ------------------------------------------------------------------
+
+const SAMPLES = {
+  en: 'The history of the library is closely tied to the development of writing, and it has been shaped by the needs of the people who used it. In the earliest period, the collections were small and they were kept by priests, but over time the idea that knowledge could be shared with the public became more important than it was before. This is why many of the great libraries were built by rulers who wanted to be remembered for what they had gathered.',
+  tr: 'Kütüphanelerin tarihi, yazının gelişimiyle yakından ilgilidir ve onu kullanan insanların ihtiyaçlarıyla şekillenmiştir. İlk dönemlerde koleksiyonlar küçüktü ve rahipler tarafından korunuyordu, ancak zamanla bilginin halkla paylaşılabileceği fikri daha önemli hale geldi. Bu nedenle büyük kütüphanelerin çoğu, topladıklarıyla anılmak isteyen hükümdarlar tarafından yaptırılmıştır ve bir kısmı bugün de ziyaret edilebilir.',
+  de: 'Die Geschichte der Bibliothek ist eng mit der Entwicklung der Schrift verbunden und wurde von den Bedürfnissen der Menschen geprägt, die sie nutzten. In der frühesten Zeit waren die Sammlungen klein und wurden von Priestern verwahrt, aber mit der Zeit wurde die Idee, dass Wissen mit der Öffentlichkeit geteilt werden kann, wichtiger als sie es vorher war. Deshalb wurden viele der großen Bibliotheken von Herrschern gebaut, die für das in Erinnerung bleiben wollten, was sie gesammelt hatten.',
+  fr: 'L\'histoire de la bibliothèque est étroitement liée au développement de l\'écriture et elle a été façonnée par les besoins des personnes qui l\'utilisaient. Dans les premiers temps, les collections étaient petites et elles étaient gardées par des prêtres, mais avec le temps, l\'idée que le savoir pouvait être partagé avec le public est devenue plus importante qu\'elle ne l\'était avant. C\'est pourquoi la plupart des grandes bibliothèques ont été construites par des souverains qui voulaient que l\'on se souvienne de ce qu\'ils avaient rassemblé.',
+  es: 'La historia de la biblioteca está estrechamente ligada al desarrollo de la escritura y ha sido moldeada por las necesidades de las personas que la usaban. En los primeros tiempos, las colecciones eran pequeñas y eran guardadas por sacerdotes, pero con el tiempo la idea de que el conocimiento podía ser compartido con el público se volvió más importante que antes. Por eso, muchas de las grandes bibliotecas fueron construidas por gobernantes que querían ser recordados por lo que habían reunido.',
+};
+
+test('the language of a longer text is told from its common words', () => {
+  for (const [code, text] of Object.entries(SAMPLES)) assert.equal(detectLanguage(text), code, code);
+});
+
+test('English capital I and Turkish capital İ do not confuse the word lists', () => {
+  assert.equal(detectLanguage('It is what it is. ' + SAMPLES.en), 'en');
+  assert.equal(detectLanguage('İçin bu bir deneme ve ' + SAMPLES.tr), 'tr');
+});
+
+test('Russian and Arabic are told by script', () => {
+  assert.equal(detectLanguage('Это длинный русский текст о библиотеке и о том, как она менялась со временем, в разных странах и в разные века, для читателей. '.repeat(2)), 'ru');
+  assert.equal(detectLanguage('هذا نص عربي طويل عن المكتبة وكيف تغيرت عبر الزمن في بلدان مختلفة وفي قرون مختلفة من أجل القراء الذين يحبون الكتب. '.repeat(2)), 'ar');
+});
+
+test('a short, empty or wordless text is not guessed', () => {
+  assert.equal(detectLanguage(''), '');
+  assert.equal(detectLanguage(null), '');
+  assert.equal(detectLanguage('Chapter 1'), '');
+  assert.equal(detectLanguage('12 34 56 78 90 '.repeat(40)), '');
+  // a reference list of names and numbers has no common words to go by
+  assert.equal(detectLanguage('Smith J, Kowalski A, Nakamura T, Okafor B, Petrov I, Lindqvist M. 2019; 12(4): 233-241. '.repeat(6)), '');
+});
+
+test('the languages of the installed voices, once each, in the order seen', () => {
+  const voices = [{ lang: 'tr-TR' }, { lang: 'en_US' }, { lang: 'en-GB' }, { lang: 'de-DE' }, { lang: '' }, {}];
+  assert.deepEqual(voiceLanguages(voices), ['tr', 'en', 'de']);
+  assert.deepEqual(voiceLanguages(null), []);
+  assert.deepEqual(voicesFor(voices, 'en').length, 2);
 });

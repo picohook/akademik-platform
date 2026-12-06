@@ -157,7 +157,7 @@ export function domPoint(map, offset, isEnd) {
 // skipChrome(): leave out page numbers and running headers/footers. getBandTexts(page): the text items in the top
 // and bottom tenth of a page (used to find what repeats from page to page without drawing those pages).
 const BAND = 0.1;
-export function createPdfSource({ lang, getPage, getNumPages, getLayers, showPage, step = () => 1, getSelectionText = () => '', reveal = () => {}, skipChrome = () => false, getBandTexts = async () => [], highlighter = createHighlighter(globalThis, globalThis.document) }) {
+export function createPdfSource({ lang, onText = () => {}, getPage, getNumPages, getLayers, showPage, step = () => 1, getSelectionText = () => '', reveal = () => {}, skipChrome = () => false, getBandTexts = async () => [], highlighter = createHighlighter(globalThis, globalThis.document) }) {
   const bands = new Map();
   async function bandSet(page) {
     if (!bands.has(page)) {
@@ -194,6 +194,7 @@ export function createPdfSource({ lang, getPage, getNumPages, getLayers, showPag
       return skipChrome() ? withoutFurniture(layer, own, repeated) : own;
     });
     const { text, map } = textFromSpans(spans);
+    try { onText(text); } catch { /* language detection is best effort */ }
     const sentences = splitSentences(text, lang());
     if (!sentences.length) return null;
     const doc = map[0]?.el.ownerDocument;
@@ -310,7 +311,7 @@ function locate(nodes, offset, preferEnd) {
 
 // engine: the EpubEngine. guard(fn): runs fn marked as "our own navigation" so the reader does not
 // mistake it for the user turning the page.
-export function createEpubSource({ getEngine, lang, guard = (fn) => fn(), skipChrome = () => false }) {
+export function createEpubSource({ getEngine, lang, onText = () => {}, guard = (fn) => fn(), skipChrome = () => false }) {
   const highlightStyle = { fill: '#ffc400', 'fill-opacity': '0.38' };
 
   function contentsFor(engine, sectionIndex) {
@@ -337,6 +338,7 @@ export function createEpubSource({ getEngine, lang, guard = (fn) => fn(), skipCh
     if (!doc?.body) return null;
     const { text, nodes } = chapterText(doc, skipChrome());
     const docLang = (doc.documentElement.getAttribute('lang') || doc.documentElement.getAttribute('xml:lang') || '').toLowerCase().split('-')[0];
+    try { onText(text, docLang); } catch { /* language detection is best effort */ }
     const sentences = splitSentences(text, docLang || lang());
     if (!sentences.length) return null;
     const section = engine.book.spine.spineItems[contents.sectionIndex];

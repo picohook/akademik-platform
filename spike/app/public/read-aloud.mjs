@@ -121,6 +121,52 @@ export function voicesFor(voices, lang) {
   return (voices || []).filter((voice) => baseLang(voice.lang) === want);
 }
 
+// The base languages the installed voices speak, in the order first seen: ['tr', 'en', ...].
+export function voiceLanguages(voices) {
+  const seen = [];
+  for (const voice of voices || []) {
+    const code = baseLang(voice.lang);
+    if (/^[a-z]{2,3}$/.test(code) && !seen.includes(code)) seen.push(code);
+  }
+  return seen;
+}
+
+// ---- language of a text ------------------------------------------------------------------
+// A document the reader brought along has no language label we can trust, so the language is read
+// from the words themselves: how large a share of the words are very common words of each language.
+// Returns a base code ('tr', 'en', ...) or '' when the text is too short or too mixed to be sure.
+// Russian and Arabic are told by their script.
+const STOPWORDS = {
+  en: 'the and of to in is that it was for with as on are this by be at or from have not which but an they their has were been will can would there we you his her its these those than then also into more other such when what who',
+  tr: 've bir bu için ile de da olarak çok daha gibi ancak kadar ne olan olduğu var her sonra ise ya ama şu hem değil ki mi mı mu mü üzere göre çünkü bunun ben biz sen onun onlar olarak veya fakat ayrıca bütün arasında üzerine yani',
+  de: 'der die das und ist nicht ein eine zu mit den von sich auf für dem auch als wird werden im es dass sie wir ich oder bei nach aus um wie nur noch einer einem einen über wenn kann aber sind war hat',
+  fr: 'le la les des du et est un une que qui dans pour pas sur au avec ce il elle se son sont ne plus par nous vous mais ou cette ses leur être avoir fait comme aux ont été',
+  es: 'el los las del y que en un una es por con para se su al lo como más pero sus este esta son ha fue o sin sobre entre también cuando todo muy ya está hay',
+  it: 'il lo gli di del della e che un una è per con non si da sono come più ma anche ha al nel alla dei delle degli questo questa suo loro essere stato fra tra',
+  pt: 'os as do da dos das em um uma para com não é por mais mas como foi ao são na no seu sua também já ser tem à pelo pela entre quando muito',
+};
+const STOPWORD_SETS = Object.fromEntries(Object.entries(STOPWORDS).map(([code, list]) => [code, new Set(list.split(' '))]));
+const MIN_WORDS = 40;
+const MIN_SHARE = 0.1;
+const MARGIN = 1.4;
+
+export function detectLanguage(input) {
+  const text = String(input ?? '').slice(0, 8000);
+  const letters = text.match(/\p{L}/gu) || [];
+  if (letters.length < 120) return '';
+  const count = (pattern) => letters.filter((ch) => pattern.test(ch)).length;
+  if (count(/[Ѐ-ӿ]/) / letters.length > 0.4) return 'ru';
+  if (count(/[؀-ۿ]/) / letters.length > 0.4) return 'ar';
+  const words = text.replace(/İ/g, 'i').toLowerCase().match(/\p{L}+/gu) || [];
+  if (words.length < MIN_WORDS) return '';
+  const scores = Object.entries(STOPWORD_SETS)
+    .map(([code, set]) => [code, words.filter((word) => set.has(word)).length / words.length])
+    .sort((a, b) => b[1] - a[1]);
+  const [best, second] = scores;
+  if (best[1] < MIN_SHARE || best[1] < second[1] * MARGIN) return '';
+  return best[0];
+}
+
 export function isLocalVoice(voice) {
   return voice?.localService === true;
 }

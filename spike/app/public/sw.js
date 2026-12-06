@@ -77,7 +77,9 @@
 // v61: the library stays inside the window on touch screens (library-designs.css).
 // v62: sticky notes (app.js, index.html, styles.css, i18n.mjs): a cached v61 shell would pair the old
 // reader with the new sticky-note layer/editor and its six colours.
-const CACHE = 'akademik-shell-v62';
+// v64: read aloud reads the language of the document itself and offers a reading-language choice (app.js,
+// index.html, read-aloud.mjs, read-aloud-sources.mjs): a cached v63 shell would pair the new script with the old panel.
+const CACHE = 'akademik-shell-v64';
 const SHELL = [
   '/',
   '/styles.css',
