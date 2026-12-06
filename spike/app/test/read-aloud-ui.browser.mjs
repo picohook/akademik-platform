@@ -239,11 +239,15 @@ try {
   // voice choice: a device voice is picked by default, a chosen one is used
   await page.locator('#raMoreLabel').click();
   same(await page.locator('#raVoice option').allInnerTexts(), ['Otomatik (cihaz sesi)', 'Test Natural English (çevrimiçi)', 'Test Plain English'], 'only voices of the book language are offered, with online voices marked');
-  await page.evaluate(() => { window.__speechMs = 500; });
-  await page.waitForFunction(() => { const n = window.__spoken.length; return n > 0; });
+  // Make the sentence under test long enough that it cannot end by itself during the check: the length
+  // is read when a sentence starts, so step back one sentence and wait for that new, long one to begin.
+  await page.evaluate(() => { window.__speechMs = 3000; });
+  const startedAt = await page.evaluate(() => window.__spoken.length);
+  await page.locator('#raPrev').click();
+  await page.waitForFunction((n) => window.__spoken.length > n, startedAt);
   const beforeVoice = await page.evaluate(() => window.__spoken.map((item) => item.text));
   await page.selectOption('#raVoice', 'en-plain');
-  await page.waitForTimeout(150);
+  await page.waitForTimeout(400);
   same(await page.evaluate(() => window.__spoken.length), beforeVoice.length, 'choosing a voice does not start the sentence being read over');
   await page.waitForFunction((n) => window.__spoken.length > n, beforeVoice.length);
   same(await page.evaluate(() => window.__spoken.at(-1).voice), 'en-plain', 'the chosen voice is used from the next sentence');
@@ -255,7 +259,7 @@ try {
   page.on('dialog', async (dialog) => { dialogs.push(dialog.message()); await dialog.accept(); });
   const beforeNatural = await page.evaluate(() => window.__spoken.map((item) => item.text));
   await page.selectOption('#raVoice', 'en-natural');
-  await page.waitForTimeout(150);
+  await page.waitForTimeout(400);
   same(await page.evaluate(() => window.__spoken.length), beforeNatural.length, 'switching to the online voice does not start the sentence over either');
   await page.waitForFunction(() => window.__spoken.at(-1).voice === 'en-natural');
   const afterNatural = await page.evaluate(() => window.__spoken.map((item) => item.text));
