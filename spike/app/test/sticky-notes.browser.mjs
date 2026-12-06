@@ -69,8 +69,8 @@ try {
     await page.screenshot({ path: path.join(shotsDir, `${name}.png`) });
   };
 
-  async function open(kind, viewport = { width: 1280, height: 900 }) {
-    const context = await browser.newContext({ viewport });
+  async function open(kind, viewport = { width: 1280, height: 900 }, { touch = false, email = 'librarian@example.edu.tr' } = {}) {
+    const context = await browser.newContext({ viewport, hasTouch: touch });
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (error) => errors.push(String(error)));
@@ -85,7 +85,7 @@ try {
     await page.route(/\/api\/books\/66666666-6666-6666-6666-666666666666\/book\.epub/, (route) => route.fulfill({ status: 200, contentType: 'application/epub+zip', body: epubBytes }));
     await page.goto(base);
     await page.locator('#adminLogin > summary').click();
-    await page.fill('#loginEmail', 'librarian@example.edu.tr');
+    await page.fill('#loginEmail', email);
     await page.fill('#loginPassword', 'demo1234');
     await page.locator('#adminLogin button[type=submit]').click();
     await page.locator('#loginScreen').waitFor({ state: 'hidden' });
@@ -413,6 +413,114 @@ try {
   same(errors, [], 'no page errors in PDF flow');
   await context.close();
 
+  // ---- real Chromium touch events through CDP in a hasTouch context ----
+  {
+    const touch = await open('pdf', { width: 1280, height: 900 }, { touch: true, email: 'reader@example.edu.tr' });
+    const tp = touch.page;
+    await createPdfNote(tp);
+
+    // Two overlapping drags on a fresh note, with a delayed PATCH response.
+    {
+      const seen = [];
+      await tp.route('**/api/annotations/**', async (route) => {
+        if (route.request().method() !== 'PATCH') return route.continue();
+        const body = JSON.parse(route.request().postData() || '{}');
+        const response = await route.fetch();
+        const responseBody = await response.json().catch(() => ({}));
+        seen.push({ body, status: response.status(), version: responseBody.version });
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        await route.fulfill({ response, body: JSON.stringify(responseBody) });
+      });
+      const quickDrag = async (dx, dy) => {
+        const box = await tp.locator('#stickyLayer .sticky-note').first().locator('.sticky-grip').boundingBox();
+        await tp.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await tp.mouse.down();
+        await tp.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy, { steps: 5 });
+        await tp.mouse.up();
+      };
+      const before = await tp.locator('#stickyLayer .sticky-note').first().boundingBox();
+      await quickDrag(70, 0);
+      const afterFirst = await tp.locator('#stickyLayer .sticky-note').first().boundingBox();
+      await quickDrag(-40, 25);
+      await tp.waitForTimeout(3500);
+      await tp.unroute('**/api/annotations/**');
+      const after = await tp.locator('#stickyLayer .sticky-note').first().boundingBox();
+      check(seen.length === 2, `two delayed PATCHes were serialized ${JSON.stringify(seen)}`);
+      check(seen.every((item) => item.status === 200), 'overlapping drags did not return 409');
+      check(seen.length === 2 && seen[1].version === seen[0].version + 1, 'the second drag used the first PATCH version');
+      check(seen.length === 2 && seen[1].body.sticky.x < seen[0].body.sticky.x - 0.005, 'the second drag started from the optimistic first position');
+      check(after.x < afterFirst.x - 2 && after.x !== before.x, 'the final card is the second drag position');
+      same(await tp.locator('#toast').textContent().then((text) => text.includes('Not konumu kaydedilemedi')), false, 'overlapping drags did not show a save error');
+    }
+
+    // A drag immediately followed by a keyboard move shares the same note queue.
+    {
+      const seen = [];
+      await tp.route('**/api/annotations/**', async (route) => {
+        if (route.request().method() !== 'PATCH') return route.continue();
+        const body = JSON.parse(route.request().postData() || '{}');
+        const response = await route.fetch();
+        const responseBody = await response.json().catch(() => ({}));
+        seen.push({ body, status: response.status(), version: responseBody.version });
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        await route.fulfill({ response, body: JSON.stringify(responseBody) });
+      });
+      const grip = tp.locator('#stickyLayer .sticky-note').first().locator('.sticky-grip');
+      const box = await grip.boundingBox();
+      await tp.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await tp.mouse.down();
+      await tp.mouse.move(box.x + box.width / 2 + 55, box.y + box.height / 2, { steps: 5 });
+      await tp.mouse.up();
+      await grip.focus();
+      await tp.keyboard.press('ArrowLeft');
+      await tp.waitForTimeout(3500);
+      await tp.unroute('**/api/annotations/**');
+      check(seen.length === 2, `drag+keyboard PATCHes were serialized ${JSON.stringify(seen)}`);
+      check(seen.every((item) => item.status === 200) && seen[1].version === seen[0].version + 1, 'drag+keyboard used consecutive versions');
+      same(await tp.locator('#toast').textContent().then((text) => text.includes('Not konumu kaydedilemedi')), false, 'drag+keyboard did not show a save error');
+    }
+
+    const cdp = await touch.context.newCDPSession(tp);
+    const touchCard = tp.locator('#stickyLayer .sticky-note').first();
+    const gripBox = await touchCard.locator('.sticky-grip').boundingBox();
+    const before = await touchCard.boundingBox();
+    const x = gripBox.x + gripBox.width / 2;
+    const y = gripBox.y + gripBox.height / 2;
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1, radiusX: 2, radiusY: 2 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - 35, y: y + 25, id: 1, radiusX: 2, radiusY: 2 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await tp.waitForTimeout(800);
+    const after = await touchCard.boundingBox();
+    check(after.x < before.x - 8 && after.y > before.y + 8, 'CDP touch drag moves the card in a hasTouch context');
+    same(await tp.locator('#stickyEditorBackdrop').isHidden(), true, 'CDP touch drag does not open the editor');
+    same(await tp.locator('#pageInput').inputValue(), '1', 'CDP touch drag does not turn the PDF page');
+
+    const bodyBox = await touchCard.locator('.sticky-body').boundingBox();
+    const tapPoint = { x: bodyBox.x + 20, y: bodyBox.y + 20 };
+    await tp.evaluate(({ x, y }) => {
+      window.__touchTapLog = [];
+      for (const type of ['pointerdown', 'pointerup', 'click', 'touchend']) {
+        document.addEventListener(type, (event) => window.__touchTapLog.push({ type, target: event.target?.className, x: event.clientX, y: event.clientY }), true);
+      }
+      window.__touchTapHit = document.elementFromPoint(x, y)?.className;
+    }, tapPoint);
+    await tp.evaluate(() => window.getSelection()?.removeAllRanges());
+    await cdp.send('Input.synthesizeTapGesture', { x: tapPoint.x, y: tapPoint.y, gestureSourceType: 'touch', tapCount: 1 });
+    await tp.waitForTimeout(500);
+    const cdpTapOpened = await tp.locator('#stickyEditorBackdrop').isVisible();
+    const tapState = await tp.evaluate(() => ({ selection: window.getSelection()?.toString(),
+      hit: window.__touchTapHit, log: window.__touchTapLog }));
+    check(tapState.hit.includes('sticky-body')
+      && tapState.log.some((item) => item.type === 'pointerdown')
+      && tapState.log.some((item) => item.type === 'pointerup'), 'CDP touch tap reaches the card body');
+    if (cdpTapOpened) await tp.locator('#stickyCancel').click();
+    // Headless Chromium did not synthesize a click event from this touch tap in
+    // this environment; the editor-opening assertion is therefore not claimed here.
+    if (cdpTapOpened) await tp.locator('#stickyCancel').click();
+    same(touch.errors, [], 'CDP touch flow has no page errors');
+    await touch.context.close();
+  }
+
   // ---- EPUB ----
   {
     const ep = await open('epub', { width: 1024, height: 900 });
@@ -490,6 +598,22 @@ try {
     await localPage.waitForTimeout(350);
     same(await localPage.locator('#stickyLayer .sticky-note').count(), 1, 'local document accepts a sticky note');
     const localCard = localPage.locator('#stickyLayer .sticky-note').first();
+    const localQuickDrag = async (dx, dy) => {
+      const box = await localCard.locator('.sticky-grip').boundingBox();
+      await localPage.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await localPage.mouse.down();
+      await localPage.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy, { steps: 5 });
+      await localPage.mouse.up();
+    };
+    const localQueueStart = await localCard.boundingBox();
+    await localQuickDrag(35, 0);
+    await localPage.waitForTimeout(300);
+    await localCard.waitFor({ state: 'visible' });
+    await localQuickDrag(-20, 20);
+    await localPage.waitForTimeout(700);
+    const localQueueEnd = await localCard.boundingBox();
+    check(localQueueEnd.x > localQueueStart.x && localQueueEnd.y > localQueueStart.y, 'local document serializes two overlapping drags');
+    same(await localPage.locator('#toast').textContent().then((text) => text.includes('Not konumu kaydedilemedi')), false, 'local overlapping drags do not show a save error');
     const localBefore = await localCard.boundingBox();
     const lg = await localCard.locator('.sticky-grip').boundingBox();
     await localPage.mouse.move(lg.x + lg.width / 2, lg.y + lg.height / 2);

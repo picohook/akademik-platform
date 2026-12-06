@@ -3626,6 +3626,8 @@ const STICKY_RENDER_MIN_W = 160;
 const STICKY_RENDER_MIN_H = 140;
 const STICKY_MAX_W = 0.68;
 const STICKY_MAX_H = 0.62;
+const stickyGeometryQueues = new Map();
+let stickyPointerDepth = 0;
 const STICKY_COLORS = ['yellow', 'green', 'blue', 'pink', 'lavender', 'cream'];
 const isSticky = (annotation) => Boolean(annotation?.anchor?.sticky && STICKY_COLORS.includes(annotation.color));
 const stickyTone = (annotation) => STICKY_COLORS.includes(annotation?.color) ? annotation.color : 'yellow';
@@ -3768,6 +3770,7 @@ function epubStickyRange(annotation) {
 }
 function renderStickyNotes() {
   if (!stickyLayer) return;
+  if (stickyPointerDepth > 0) return;
   const focused = document.activeElement;
   const focusedCard = focused?.closest?.('.sticky-note');
   const focusedId = focusedCard?.dataset.annotationId;
@@ -3808,7 +3811,7 @@ function applyStickyCardGeometry(card, area, sticky) {
   card.style.width = `${Math.max(STICKY_RENDER_MIN_W, sticky.w * area.width)}px`;
   card.style.height = `${Math.max(STICKY_RENDER_MIN_H, sticky.h * area.height)}px`;
 }
-async function persistStickyGeometry(annotation, geometry, focusSelector = null, { render = true } = {}) {
+async function persistStickyGeometry(annotation, geometry, focusSelector = null, { render = true, previousSticky = null } = {}) {
   const sticky = normalizeSticky({ ...(annotation.anchor?.sticky || {}), ...geometry });
   try {
     let saved;
@@ -3818,10 +3821,10 @@ async function persistStickyGeometry(annotation, geometry, focusSelector = null,
         selectedText: annotation.selected_text });
       state.annotations = state.annotations.map((item) => item.id === saved.id ? saved : item);
     } else if (render) {
-      saved = await updateAnnotation(annotation.id, { sticky }, annotation);
+      saved = await updateAnnotation(annotation.id, { sticky });
     } else {
       const ownerId = annotationOwnerId();
-      saved = await editLocalAnnotation(annotation.id, { sticky }, ownerId, annotation);
+      saved = await editLocalAnnotation(annotation.id, { sticky }, ownerId);
       state.annotations = await listLocalAnnotations(saved.asset_id, ownerId);
       if (navigator.onLine) syncReaderAnnotations(saved.asset_id, ownerId).catch(() => {});
     }
@@ -3844,25 +3847,39 @@ async function persistStickyGeometry(annotation, geometry, focusSelector = null,
     return saved;
   } catch (error) {
     console.error(error);
+    if (previousSticky && annotation.anchor) annotation.anchor = { ...annotation.anchor, sticky: normalizeSticky(previousSticky) };
     renderStickyNotes();
     toast(t('Not konumu kaydedilemedi'));
     return null;
   }
 }
+function enqueueStickyGeometrySave(annotation, geometry, { focusSelector = null, render = false, previousSticky = null } = {}) {
+  const id = String(annotation.id);
+  const previous = stickyGeometryQueues.get(id) || Promise.resolve();
+  const task = previous.catch(() => {}).then(() => persistStickyGeometry(annotation, geometry, focusSelector, { render, previousSticky }));
+  stickyGeometryQueues.set(id, task);
+  task.finally(() => {
+    if (stickyGeometryQueues.get(id) === task) stickyGeometryQueues.delete(id);
+  }).catch(() => {});
+  return task;
+}
 function bindStickyGeometry(card, annotation, grip, resize) {
   let dirty = false;
-  let saveChain = Promise.resolve();
+  let keyboardOrigin = null;
   const area = stickyAreaRect(annotation);
   if (!area) return;
   const start = (event, mode) => {
     if (event.button !== undefined && event.button !== 0) return;
-    const initial = normalizeSticky(annotation.anchor?.sticky);
+    const live = state.annotations.find((item) => String(item.id) === String(annotation.id)) || annotation;
+    const initial = normalizeSticky(live.anchor?.sticky);
     const origin = { x: event.clientX, y: event.clientY };
     let moved = false;
+    let finished = false;
     const target = mode === 'resize' ? resize : grip;
     try { target.setPointerCapture?.(event.pointerId); } catch { /* optional */ }
     card.classList.add(mode === 'resize' ? 'resizing' : 'dragging');
-    state.activeAnnotationId = annotation.id;
+    stickyPointerDepth += 1;
+    state.activeAnnotationId = live.id;
     event.preventDefault();
     event.stopPropagation();
     const move = (moveEvent) => {
@@ -3878,24 +3895,35 @@ function bindStickyGeometry(card, annotation, grip, resize) {
       applyStickyCardGeometry(card, area, next);
     };
     const finish = async (endEvent) => {
+      if (finished) return;
+      finished = true;
       target.removeEventListener('pointermove', move);
       target.removeEventListener('pointerup', finish);
       target.removeEventListener('pointercancel', cancel);
       card.classList.remove('dragging', 'resizing');
       try { target.releasePointerCapture?.(event.pointerId); } catch { /* optional */ }
-      if (!moved) return;
-      const dx = endEvent.clientX - origin.x;
-      const dy = endEvent.clientY - origin.y;
-      const geometry = mode === 'resize'
-        ? { w: initial.w + dx / area.width, h: initial.h + dy / area.height }
-        : { x: initial.x + dx / area.width, y: initial.y + dy / area.height };
-      await persistStickyGeometry(annotation, normalizeSticky({ ...initial, ...geometry }), mode === 'resize' ? '.sticky-resize' : '.sticky-grip');
+      if (moved) {
+        const dx = endEvent.clientX - origin.x;
+        const dy = endEvent.clientY - origin.y;
+        const geometry = normalizeSticky(mode === 'resize'
+          ? { ...initial, w: initial.w + dx / area.width, h: initial.h + dy / area.height }
+          : { ...initial, x: initial.x + dx / area.width, y: initial.y + dy / area.height });
+        live.anchor = { ...(live.anchor || {}), sticky: geometry };
+        applyStickyCardGeometry(card, area, geometry);
+        await enqueueStickyGeometrySave(live, geometry,
+          { focusSelector: mode === 'resize' ? '.sticky-resize' : '.sticky-grip', previousSticky: initial });
+      }
+      stickyPointerDepth = Math.max(0, stickyPointerDepth - 1);
+      if (stickyPointerDepth === 0) renderStickyNotes();
     };
     const cancel = () => {
+      if (finished) return;
+      finished = true;
       target.removeEventListener('pointermove', move);
       target.removeEventListener('pointerup', finish);
       target.removeEventListener('pointercancel', cancel);
       card.classList.remove('dragging', 'resizing');
+      stickyPointerDepth = Math.max(0, stickyPointerDepth - 1);
       renderStickyNotes();
     };
     target.addEventListener('pointermove', move);
@@ -3912,7 +3940,9 @@ function bindStickyGeometry(card, annotation, grip, resize) {
     if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
     event.preventDefault();
     event.stopPropagation();
-    const current = normalizeSticky(annotation.anchor?.sticky);
+    const live = state.annotations.find((item) => String(item.id) === String(annotation.id)) || annotation;
+    const current = normalizeSticky(live.anchor?.sticky);
+    if (!keyboardOrigin) keyboardOrigin = current;
     const step = event.shiftKey ? 0.05 : 0.01;
     const next = mode === 'resize'
       ? normalizeSticky({ ...current,
@@ -3921,18 +3951,20 @@ function bindStickyGeometry(card, annotation, grip, resize) {
       : normalizeSticky({ ...current,
         x: current.x + (event.key === 'ArrowRight' ? step : event.key === 'ArrowLeft' ? -step : 0),
         y: current.y + (event.key === 'ArrowDown' ? step : event.key === 'ArrowUp' ? -step : 0) });
-    annotation.anchor = { ...(annotation.anchor || {}), sticky: next };
+    live.anchor = { ...(live.anchor || {}), sticky: next };
     applyStickyCardGeometry(card, area, next);
     dirty = true;
-    state.activeAnnotationId = annotation.id;
+    state.activeAnnotationId = live.id;
   };
   const commit = async (mode) => {
     if (!dirty) return;
     dirty = false;
-    const geometry = { ...annotation.anchor.sticky };
-    saveChain = saveChain.catch(() => {}).then(() =>
-      persistStickyGeometry(annotation, geometry, mode === 'resize' ? '.sticky-resize' : '.sticky-grip', { render: false }));
-    await saveChain;
+    const live = state.annotations.find((item) => String(item.id) === String(annotation.id)) || annotation;
+    const geometry = { ...live.anchor.sticky };
+    const previous = keyboardOrigin;
+    keyboardOrigin = null;
+    await enqueueStickyGeometrySave(live, geometry,
+      { focusSelector: mode === 'resize' ? '.sticky-resize' : '.sticky-grip', previousSticky: previous });
   };
   for (const [role, mode] of [[grip, 'move'], [resize, 'resize']]) {
     role.addEventListener('keydown', (event) => keyboardMove(event, mode), true);
