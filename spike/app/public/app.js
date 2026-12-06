@@ -3620,7 +3620,12 @@ async function updateAnnotation(id, changes, expected = state.annotations.find(i
 
 // ---- sticky notes -------------------------------------------------------------------------
 const STICKY_DEFAULT = { w: 0.28, h: 0.22 };
-const STICKY_MIN = 0.14;
+const STICKY_MIN_W = 0.16;
+const STICKY_MIN_H = 0.14;
+const STICKY_RENDER_MIN_W = 160;
+const STICKY_RENDER_MIN_H = 140;
+const STICKY_MAX_W = 0.68;
+const STICKY_MAX_H = 0.62;
 const STICKY_COLORS = ['yellow', 'green', 'blue', 'pink', 'lavender', 'cream'];
 const isSticky = (annotation) => Boolean(annotation?.anchor?.sticky && STICKY_COLORS.includes(annotation.color));
 const stickyTone = (annotation) => STICKY_COLORS.includes(annotation?.color) ? annotation.color : 'yellow';
@@ -3629,8 +3634,8 @@ function stickyStorageKey() {
 }
 function stickyClamp(value, min, max) { return Math.min(max, Math.max(min, Number(value) || 0)); }
 function normalizeSticky(sticky = {}) {
-  const w = stickyClamp(sticky.w || STICKY_DEFAULT.w, 0.16, 0.48);
-  const h = stickyClamp(sticky.h || STICKY_DEFAULT.h, 0.14, 0.42);
+  const w = stickyClamp(sticky.w || STICKY_DEFAULT.w, STICKY_MIN_W, STICKY_MAX_W);
+  const h = stickyClamp(sticky.h || STICKY_DEFAULT.h, STICKY_MIN_H, STICKY_MAX_H);
   return { v: 1, w, h,
     x: stickyClamp(sticky.x || 0, 0, 1 - w),
     y: stickyClamp(sticky.y || 0, 0, 1 - h),
@@ -3693,17 +3698,29 @@ function stickyCard(annotation) {
   const area = stickyAreaRect(annotation);
   if (!area) return null;
   const card = document.createElement('article');
-  card.className = `sticky-note ${stickyTone(annotation)}${sticky.translucent ? ' translucent' : ''}`;
+  card.className = `sticky-note ${stickyTone(annotation)}${sticky.translucent ? ' translucent' : ''}${String(annotation.id) === String(state.activeAnnotationId) ? ' active' : ''}`;
   card.dataset.annotationId = annotation.id;
-  card.style.left = `${area.left + sticky.x * area.width}px`;
-  card.style.top = `${area.top + sticky.y * area.height}px`;
-  card.style.width = `${Math.max(120, sticky.w * area.width)}px`;
-  card.style.height = `${Math.max(92, sticky.h * area.height)}px`;
+  const maxWidth = Math.max(STICKY_RENDER_MIN_W, Math.min(area.width, pageArea.clientWidth - 16));
+  const width = Math.min(Math.max(STICKY_RENDER_MIN_W, sticky.w * area.width), maxWidth);
+  const height = Math.min(Math.max(STICKY_RENDER_MIN_H, sticky.h * area.height), Math.max(STICKY_RENDER_MIN_H, pageArea.clientHeight - 16));
+  card.style.width = `${width}px`;
+  card.style.height = `${height}px`;
+  const rawLeft = area.left + sticky.x * area.width;
+  const rawTop = area.top + sticky.y * area.height;
+  const visibleLeft = pageArea.scrollLeft + 8;
+  const visibleTop = pageArea.scrollTop + 8;
+  card.style.left = `${Math.min(Math.max(rawLeft, visibleLeft), pageArea.scrollLeft + pageArea.clientWidth - width - 8)}px`;
+  card.style.top = `${Math.min(Math.max(rawTop, visibleTop), pageArea.scrollTop + pageArea.clientHeight - height - 8)}px`;
   card.tabIndex = 0;
-  card.setAttribute('role', 'button');
+  card.setAttribute('role', 'group');
   const title = annotation.note ? String(annotation.note).slice(0, 120) : t('Yapışkan not');
   card.setAttribute('aria-label', `${t('Yapışkan not')}: ${title}`);
-  const grip = document.createElement('div'); grip.className = 'sticky-grip'; grip.setAttribute('aria-hidden', 'true');
+  const grip = document.createElement('button');
+  grip.type = 'button';
+  grip.className = 'sticky-grip';
+  grip.setAttribute('aria-label', t('Notu taşı. Ok tuşlarıyla taşıyın; Shift daha büyük adım.'));
+  grip.title = t('Notu taşı');
+  grip.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown ArrowLeft ArrowRight');
   card.appendChild(grip);
   if (sticky.pinned) { const pin = document.createElement('span'); pin.className = 'sticky-pin'; pin.setAttribute('aria-hidden', 'true'); pin.textContent = '📌'; card.appendChild(pin); }
   const body = document.createElement('div'); body.className = 'sticky-body'; body.textContent = annotation.note || t('Not yazmak için tıklayın');
@@ -3713,9 +3730,32 @@ function stickyCard(annotation) {
     ? epubChapterLabel(annotation.anchor?.href) || t('EPUB')
     : pdfPageText(annotation.anchor?.page);
   card.appendChild(page);
-  card.addEventListener('click', (event) => { event.stopPropagation(); openStickyEditor(annotation); });
+  const resize = document.createElement('button');
+  resize.type = 'button';
+  resize.className = 'sticky-resize';
+  resize.setAttribute('aria-label', t('Notu boyutlandır. Ok tuşlarıyla boyutlandırın; Shift daha büyük adım.'));
+  resize.title = t('Notu boyutlandır');
+  resize.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown ArrowLeft ArrowRight');
+  card.appendChild(resize);
+  bindStickyGeometry(card, annotation, grip, resize);
+  card.addEventListener('focusin', () => { state.activeAnnotationId = annotation.id; card.classList.add('active'); });
+  card.addEventListener('click', (event) => {
+    if (event.target.closest('.sticky-grip, .sticky-resize')) return;
+    if (window.getSelection()?.toString().trim()) return;
+    event.stopPropagation();
+    state.activeAnnotationId = annotation.id;
+    openStickyEditor(annotation);
+  });
   card.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openStickyEditor(annotation); }
+    if (event.target !== card) {
+      if (event.target.closest('.sticky-grip, .sticky-resize')
+        && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
+    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); state.activeAnnotationId = annotation.id; openStickyEditor(annotation); }
   });
   return card;
 }
@@ -3728,6 +3768,11 @@ function epubStickyRange(annotation) {
 }
 function renderStickyNotes() {
   if (!stickyLayer) return;
+  const focused = document.activeElement;
+  const focusedCard = focused?.closest?.('.sticky-note');
+  const focusedId = focusedCard?.dataset.annotationId;
+  const focusedHandle = focused?.classList?.contains('sticky-grip') ? '.sticky-grip'
+    : focused?.classList?.contains('sticky-resize') ? '.sticky-resize' : null;
   stickyLayer.replaceChildren();
   stickyLayer.hidden = state.stickyHidden;
   updateStickyToggle();
@@ -3747,6 +3792,152 @@ function renderStickyNotes() {
       }
       stickyLayer.appendChild(card);
     }
+  }
+  if (focusedId && focusedHandle) {
+    stickyCardById(focusedId)?.querySelector(focusedHandle)?.focus?.({ preventScroll: true });
+  } else if (focusedId && focusedCard) {
+    stickyCardById(focusedId)?.focus?.({ preventScroll: true });
+  }
+}
+function stickyCardById(id) {
+  return stickyLayer?.querySelector(`[data-annotation-id="${CSS.escape(String(id))}"]`) || null;
+}
+function applyStickyCardGeometry(card, area, sticky) {
+  card.style.left = `${area.left + sticky.x * area.width}px`;
+  card.style.top = `${area.top + sticky.y * area.height}px`;
+  card.style.width = `${Math.max(STICKY_RENDER_MIN_W, sticky.w * area.width)}px`;
+  card.style.height = `${Math.max(STICKY_RENDER_MIN_H, sticky.h * area.height)}px`;
+}
+async function persistStickyGeometry(annotation, geometry, focusSelector = null, { render = true } = {}) {
+  const sticky = normalizeSticky({ ...(annotation.anchor?.sticky || {}), ...geometry });
+  try {
+    let saved;
+    if (state.localDocument?.id) {
+      saved = await saveLocalDocumentNote({ id: annotation.id, ownerId: localOwnerId(), docId: state.localDocument.id,
+        anchor: { ...(annotation.anchor || {}), sticky }, color: annotation.color, note: annotation.note,
+        selectedText: annotation.selected_text });
+      state.annotations = state.annotations.map((item) => item.id === saved.id ? saved : item);
+    } else if (render) {
+      saved = await updateAnnotation(annotation.id, { sticky }, annotation);
+    } else {
+      const ownerId = annotationOwnerId();
+      saved = await editLocalAnnotation(annotation.id, { sticky }, ownerId, annotation);
+      state.annotations = await listLocalAnnotations(saved.asset_id, ownerId);
+      if (navigator.onLine) syncReaderAnnotations(saved.asset_id, ownerId).catch(() => {});
+    }
+    state.activeAnnotationId = saved?.id || annotation.id;
+    if (saved && annotation) Object.assign(annotation, saved);
+    if (saved && !state.localDocument?.id) {
+      const ownerId = annotationOwnerId();
+      if (navigator.onLine) await syncReaderAnnotations(saved.asset_id, ownerId).catch(() => {});
+      const fresh = (await listLocalAnnotations(saved.asset_id, ownerId)).find((item) => String(item.id) === String(saved.id));
+      if (fresh) Object.assign(annotation, fresh);
+    }
+    if (render) renderStickyNotes();
+    if (focusSelector) {
+      const focusHandle = () => {
+        const card = stickyCardById(annotation.id) || stickyLayer?.querySelector('.sticky-note');
+        card?.querySelector(focusSelector)?.focus?.({ preventScroll: true });
+      };
+      requestAnimationFrame(() => requestAnimationFrame(focusHandle));
+    }
+    return saved;
+  } catch (error) {
+    console.error(error);
+    renderStickyNotes();
+    toast(t('Not konumu kaydedilemedi'));
+    return null;
+  }
+}
+function bindStickyGeometry(card, annotation, grip, resize) {
+  let dirty = false;
+  let saveChain = Promise.resolve();
+  const area = stickyAreaRect(annotation);
+  if (!area) return;
+  const start = (event, mode) => {
+    if (event.button !== undefined && event.button !== 0) return;
+    const initial = normalizeSticky(annotation.anchor?.sticky);
+    const origin = { x: event.clientX, y: event.clientY };
+    let moved = false;
+    const target = mode === 'resize' ? resize : grip;
+    try { target.setPointerCapture?.(event.pointerId); } catch { /* optional */ }
+    card.classList.add(mode === 'resize' ? 'resizing' : 'dragging');
+    state.activeAnnotationId = annotation.id;
+    event.preventDefault();
+    event.stopPropagation();
+    const move = (moveEvent) => {
+      const dx = moveEvent.clientX - origin.x;
+      const dy = moveEvent.clientY - origin.y;
+      if (Math.abs(dx) + Math.abs(dy) > 2) moved = true;
+      let next;
+      if (mode === 'resize') {
+        next = normalizeSticky({ ...initial, w: initial.w + dx / area.width, h: initial.h + dy / area.height });
+      } else {
+        next = normalizeSticky({ ...initial, x: initial.x + dx / area.width, y: initial.y + dy / area.height });
+      }
+      applyStickyCardGeometry(card, area, next);
+    };
+    const finish = async (endEvent) => {
+      target.removeEventListener('pointermove', move);
+      target.removeEventListener('pointerup', finish);
+      target.removeEventListener('pointercancel', cancel);
+      card.classList.remove('dragging', 'resizing');
+      try { target.releasePointerCapture?.(event.pointerId); } catch { /* optional */ }
+      if (!moved) return;
+      const dx = endEvent.clientX - origin.x;
+      const dy = endEvent.clientY - origin.y;
+      const geometry = mode === 'resize'
+        ? { w: initial.w + dx / area.width, h: initial.h + dy / area.height }
+        : { x: initial.x + dx / area.width, y: initial.y + dy / area.height };
+      await persistStickyGeometry(annotation, normalizeSticky({ ...initial, ...geometry }), mode === 'resize' ? '.sticky-resize' : '.sticky-grip');
+    };
+    const cancel = () => {
+      target.removeEventListener('pointermove', move);
+      target.removeEventListener('pointerup', finish);
+      target.removeEventListener('pointercancel', cancel);
+      card.classList.remove('dragging', 'resizing');
+      renderStickyNotes();
+    };
+    target.addEventListener('pointermove', move);
+    target.addEventListener('pointerup', finish);
+    target.addEventListener('pointercancel', cancel);
+  };
+  grip.addEventListener('pointerdown', (event) => start(event, 'move'));
+  resize.addEventListener('pointerdown', (event) => start(event, 'resize'));
+  grip.addEventListener('click', (event) => event.stopPropagation());
+  resize.addEventListener('click', (event) => event.stopPropagation());
+  card.addEventListener('touchstart', (event) => event.stopPropagation(), { passive: true });
+
+  const keyboardMove = (event, mode) => {
+    if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const current = normalizeSticky(annotation.anchor?.sticky);
+    const step = event.shiftKey ? 0.05 : 0.01;
+    const next = mode === 'resize'
+      ? normalizeSticky({ ...current,
+        w: current.w + (event.key === 'ArrowRight' ? step : event.key === 'ArrowLeft' ? -step : 0),
+        h: current.h + (event.key === 'ArrowDown' ? step : event.key === 'ArrowUp' ? -step : 0) })
+      : normalizeSticky({ ...current,
+        x: current.x + (event.key === 'ArrowRight' ? step : event.key === 'ArrowLeft' ? -step : 0),
+        y: current.y + (event.key === 'ArrowDown' ? step : event.key === 'ArrowUp' ? -step : 0) });
+    annotation.anchor = { ...(annotation.anchor || {}), sticky: next };
+    applyStickyCardGeometry(card, area, next);
+    dirty = true;
+    state.activeAnnotationId = annotation.id;
+  };
+  const commit = async (mode) => {
+    if (!dirty) return;
+    dirty = false;
+    const geometry = { ...annotation.anchor.sticky };
+    saveChain = saveChain.catch(() => {}).then(() =>
+      persistStickyGeometry(annotation, geometry, mode === 'resize' ? '.sticky-resize' : '.sticky-grip', { render: false }));
+    await saveChain;
+  };
+  for (const [role, mode] of [[grip, 'move'], [resize, 'resize']]) {
+    role.addEventListener('keydown', (event) => keyboardMove(event, mode), true);
+    role.addEventListener('keyup', (event) => { if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) commit(mode); }, true);
+    role.addEventListener('blur', () => commit(mode));
   }
 }
 function beginStickyPlacement() {
@@ -3827,7 +4018,8 @@ function stickyEditorLabels() {
 }
 function openStickyEditor(annotation) {
   const isDraft = Boolean(annotation?.draft);
-  const current = isDraft ? annotation.draft : annotation;
+  const current = isDraft ? annotation.draft
+    : (state.annotations.find((item) => String(item.id) === String(annotation?.id)) || annotation);
   state.stickyEditing = isDraft ? { draft: current, annotation: null } : { draft: null, annotation: current };
   stickyEditorLabels();
   stickyText.value = isDraft ? (current.text || '') : (current.note || '');
@@ -5422,7 +5614,7 @@ function changePage(delta) {
 
 let readerSwipe = null;
 pageArea.addEventListener('touchstart', (event) => {
-  if (reader.hidden || event.touches.length !== 1 || event.target.closest('button, input, select, a, textarea')) {
+  if (reader.hidden || event.touches.length !== 1 || event.target.closest('button, input, select, a, textarea, .sticky-note')) {
     readerSwipe = null;
     return;
   }
@@ -5533,6 +5725,7 @@ document.addEventListener('keydown', (event) => {
     return;
   }
   if (reader.hidden) return;
+  if (document.activeElement?.closest?.('.sticky-note')) return;
 
   if (event.shiftKey || (event.key.length === 1 && !singleKeyShortcutsEnabled())) return;
 

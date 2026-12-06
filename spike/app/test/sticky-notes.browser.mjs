@@ -112,13 +112,14 @@ try {
   const stickySyncChecks = (page) => page.evaluate(async () => {
     const o = await import('/offline.mjs');
     const owner = (await (await fetch('/api/me')).json()).id;
-    const assetId = '55555555-5555-5555-5555-555555555555';
+    const assetId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
     const anchor = { type: 'pdf', page: 999, rects: [], sticky: { v: 1, x: 0.2, y: 0.2, w: 0.28, h: 0.22, pinned: false, translucent: false } };
     const created = await (await fetch('/api/annotations/v1', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
       operationId: crypto.randomUUID(), assetId, anchor, color: 'yellow', note: 'sync base',
     }) })).json();
     await o.saveLocalAnnotation({ ...created, server_id: created.id, ownerId: owner, pending: false });
-    await o.editLocalAnnotation(created.id, { note: 'queued', sticky: { ...anchor.sticky, pinned: true } }, owner);
+    const geometry = { ...anchor.sticky, x: 0.42, y: 0.33, w: 0.31, h: 0.24, translucent: true };
+    await o.editLocalAnnotation(created.id, { note: 'queued', sticky: geometry }, owner);
 
     let start;
     let release;
@@ -133,27 +134,33 @@ try {
       return response;
     });
     await started;
-    await o.editLocalAnnotation(created.id, { note: 'next update', sticky: { ...anchor.sticky, translucent: true } }, owner);
+    await o.editLocalAnnotation(created.id, { note: 'next update', sticky: { ...geometry, translucent: false } }, owner);
     release();
     await flush;
 
-    const conflictRow = { ...created, anchor, note: 'conflict local', pending: true, ownerId: owner,
+    const conflictRow = { ...created, anchor: { ...anchor, sticky: geometry }, note: 'conflict local', pending: true, ownerId: owner,
       conflict: { kind: 'server', current: { ...created, version: created.version + 1, note: 'server current' }, desiredType: 'update' } };
     await o.saveLocalAnnotation(conflictRow);
     await o.queueAnnotationOp({ opId: crypto.randomUUID(), type: 'update', localId: created.id, serverId: created.id,
       assetId, baseVersion: created.version, ownerId: owner, protocol: 1, changes: { note: 'conflict local' }, createdAt: new Date().toISOString() });
     await o.resolveAnnotationConflict(created.id, 'local', owner);
-    const localOps = (await o.listAnnotationOps()).filter((op) => op.ownerId === owner && op.localId === created.id);
+    const localOps = (await o.listAnnotationOps()).filter((op) => op.ownerId === owner && op.assetId === assetId && op.localId === created.id);
 
     await o.saveLocalAnnotation({ ...conflictRow, conflict: { ...conflictRow.conflict, desiredType: 'update' } });
     await o.queueAnnotationOp({ opId: crypto.randomUUID(), type: 'update', localId: created.id, serverId: created.id,
       assetId, baseVersion: created.version, ownerId: owner, protocol: 1, changes: { note: 'conflict copy' }, createdAt: new Date().toISOString() });
     await o.resolveAnnotationConflict(created.id, 'copy', owner);
-    const copyOps = (await o.listAnnotationOps()).filter((op) => op.ownerId === owner && op.localId !== created.id);
+    const copyOps = (await o.listAnnotationOps()).filter((op) => op.ownerId === owner && op.assetId === assetId && op.localId !== created.id);
+    const last = patchBodies[patchBodies.length - 1]?.sticky;
+    const conflictSticky = localOps[0]?.changes?.sticky;
+    const copySticky = copyOps.map((op) => op.changes?.sticky).find(Boolean);
     return {
-      ackSticky: patchBodies.length >= 2 && Boolean(patchBodies[patchBodies.length - 1]?.sticky),
-      conflictSticky: Boolean(localOps[0]?.changes?.sticky),
-      copySticky: copyOps.some((op) => Boolean(op.changes?.sticky)),
+      ackSticky: patchBodies.length >= 2 && Boolean(last),
+      ackGeometry: last?.x === geometry.x && last?.y === geometry.y && last?.w === geometry.w,
+      conflictSticky: Boolean(conflictSticky),
+      conflictGeometry: conflictSticky?.x === geometry.x && conflictSticky?.w === geometry.w,
+      copySticky: Boolean(copySticky),
+      copyGeometry: copySticky?.x === geometry.x && copySticky?.w === geometry.w,
     };
   });
 
@@ -169,16 +176,181 @@ try {
   check(await cards.first().locator('.sticky-pin').count() === 1, 'the pin is rendered');
   const noteId = await cards.first().getAttribute('data-annotation-id');
   check(Boolean(noteId), 'the card carries its annotation id');
+  await shoot(page, 'sticky-pdf-desktop');
+  await page.setViewportSize({ width: 1112, height: 834 });
+  await page.waitForTimeout(400);
+  await shoot(page, 'sticky-pdf-1112x834');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(400);
+  await shoot(page, 'sticky-pdf-narrow');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.waitForTimeout(400);
+  const readStickyGeometry = () => page.evaluate(async () => {
+    const asset = new URL(location.href).searchParams.get('asset');
+    const owner = (await (await fetch('/api/me')).json()).id;
+    const rows = await (await fetch(`/api/annotations/v1?assetId=${encodeURIComponent(asset)}&ownerId=${encodeURIComponent(owner)}`)).json();
+    const sticky = rows.find((row) => row.anchor?.sticky)?.anchor?.sticky;
+    return sticky ? { x: sticky.x, y: sticky.y, w: sticky.w, h: sticky.h } : null;
+  });
+  const pageAreaBox = await page.locator('#pageArea').boundingBox();
+  const centerOf = async (locator) => {
+    const box = await locator.boundingBox();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2, box };
+  };
+  const dragBy = async (locator, dx, dy) => {
+    const from = await centerOf(locator);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + dx, from.y + dy, { steps: 5 });
+    await page.mouse.up();
+    await page.waitForTimeout(700);
+  };
+
+  // mouse move from the top grip
+  let before = await cards.first().boundingBox();
+  await dragBy(cards.first().locator('.sticky-grip'), 90, 60);
+  let after = await page.locator('#stickyLayer .sticky-note').first().boundingBox();
+  check(after.x > before.x + 20 && after.y > before.y + 20, 'mouse drag moves the card from its top grip');
+  same(await page.locator('#stickyEditorBackdrop').isHidden(), true, 'drag does not open the editor');
+  same(await page.locator('#pageInput').inputValue(), '1', 'drag does not turn the PDF page');
+
+  // bottom-right resize
+  before = await page.locator('#stickyLayer .sticky-note').first().boundingBox();
+  await dragBy(page.locator('#stickyLayer .sticky-note').first().locator('.sticky-resize'), 70, 45);
+  const resizeState = { count: await page.locator('#stickyLayer .sticky-note').count(), page: await page.locator('#pageInput').inputValue(),
+    hidden: await page.locator('#stickyLayer').isHidden(), editor: await page.locator('#stickyEditorBackdrop').isVisible(),
+    toast: await page.locator('#toast').textContent() };
+  check(resizeState.count === 1, `resize keeps one card ${JSON.stringify(resizeState)}`);
+  after = await page.locator('#stickyLayer .sticky-note').first().boundingBox();
+  check(after.width > before.width + 20 && after.height > before.height + 10, 'corner resize grows the card');
+  same(await page.locator('#stickyEditorBackdrop').isHidden(), true, 'resize does not open the editor');
+
+  // keyboard move and resize
+  before = await page.locator('#stickyLayer .sticky-note').first().boundingBox();
+  await page.locator('#stickyLayer .sticky-note').first().locator('.sticky-grip').focus();
+  await page.waitForFunction(() => document.activeElement?.classList.contains('sticky-grip'));
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForTimeout(700);
+  check(await page.evaluate(() => document.activeElement?.classList.contains('sticky-grip')), 'keyboard focus stays on the move handle');
+  after = await page.locator('#stickyLayer .sticky-note').first().boundingBox();
+  check(after.x < before.x - 1, 'keyboard arrow moves the card');
+  before = after;
+  await page.locator('#stickyLayer .sticky-note').first().locator('.sticky-resize').focus();
+  await page.waitForFunction(() => document.activeElement?.classList.contains('sticky-resize'));
+  await page.keyboard.press('Shift+ArrowUp');
+  await page.keyboard.press('Shift+ArrowUp');
+  await page.keyboard.press('Shift+ArrowUp');
+  await page.keyboard.press('Shift+ArrowUp');
+  await page.waitForTimeout(1000);
+  check(await page.evaluate(() => document.activeElement?.classList.contains('sticky-resize')), 'keyboard focus stays on the resize handle');
+  after = await page.locator('#stickyLayer .sticky-note').first().boundingBox();
+  check(after.height < before.height - 1, 'keyboard arrow resizes the card');
+  same(await page.locator('#pageInput').inputValue(), '1', 'keyboard geometry does not turn the page');
+  const labelState = await page.evaluate(() => ({ count: document.querySelectorAll('#stickyLayer .sticky-note').length,
+    hidden: document.querySelector('#stickyLayer')?.hidden, html: document.querySelector('#stickyLayer')?.innerHTML?.slice(0, 120) }));
+  check(labelState.count === 1 && !labelState.hidden, `card remains after keyboard resize ${JSON.stringify(labelState)}`);
+  const gripLabel = await page.locator('#stickyLayer .sticky-note').first().locator('.sticky-grip').getAttribute('aria-label');
+  const resizeLabel = await page.locator('#stickyLayer .sticky-note').first().locator('.sticky-resize').getAttribute('aria-label');
+  check(gripLabel && resizeLabel && gripLabel.length > 8 && resizeLabel.length > 8, 'move and resize handles have accessible names');
+  const gripBox = await page.locator('#stickyLayer .sticky-note').first().locator('.sticky-grip').boundingBox();
+  const resizeBox = await page.locator('#stickyLayer .sticky-note').first().locator('.sticky-resize').boundingBox();
+  check(gripBox.height >= 18 && resizeBox.width >= 24 && resizeBox.height >= 24, 'touch handles are large enough');
+
+  // synthetic touch pointers exercise the same pointer path as a tablet
+  let touchPointer = 41;
+  const touchDrag = async (locator, dx, dy) => {
+    const pointerId = touchPointer;
+    touchPointer += 1;
+    const box = await locator.boundingBox();
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await locator.dispatchEvent('pointerdown', { pointerId, pointerType: 'touch', isPrimary: true, button: 0, buttons: 1, clientX: x, clientY: y });
+    const touchDown = await locator.evaluate((el) => ({ dragging: el.closest('.sticky-note')?.classList.contains('dragging') || el.closest('.sticky-note')?.classList.contains('resizing'), type: el.className }));
+    check(touchDown.dragging, 'touch pointer down starts dragging');
+    await locator.dispatchEvent('pointermove', { pointerId, pointerType: 'touch', isPrimary: true, button: 0, buttons: 1, clientX: x + dx, clientY: y + dy });
+    await locator.dispatchEvent('pointerup', { pointerId, pointerType: 'touch', isPrimary: true, button: 0, buttons: 0, clientX: x + dx, clientY: y + dy });
+    await page.waitForTimeout(700);
+  };
+  before = await page.locator('#stickyLayer .sticky-note').first().boundingBox();
+  await touchDrag(page.locator('#stickyLayer .sticky-note').first().locator('.sticky-grip'), -45, 35);
+  after = await page.locator('#stickyLayer .sticky-note').first().boundingBox();
+  check(after.x < before.x - 10 && after.y > before.y + 10, 'touch drag moves the card from the grip');
+  same(await page.locator('#stickyEditorBackdrop').isHidden(), true, 'touch drag does not open the editor');
+  same(await page.locator('#pageInput').inputValue(), '1', 'touch drag does not turn the page');
+  before = await page.locator('#stickyLayer .sticky-note').first().boundingBox();
+  await touchDrag(page.locator('#stickyLayer .sticky-note').first().locator('.sticky-resize'), 35, 25);
+  after = await page.locator('#stickyLayer .sticky-note').first().boundingBox();
+  check(after.width > before.width + 10 && after.height > before.height + 8, 'touch resize grows the card');
+  same(await page.locator('#stickyEditorBackdrop').isHidden(), true, 'touch resize does not open the editor');
+  await dragBy(page.locator('#stickyLayer .sticky-note').first().locator('.sticky-resize'), 3000, 3000);
+  const oversized = await page.locator('#stickyLayer .sticky-note').first().boundingBox();
+  check(oversized.width <= pageAreaBox.width && oversized.height <= pageAreaBox.height
+    && oversized.x + oversized.width <= pageAreaBox.x + pageAreaBox.width + 1
+    && oversized.y + oversized.height <= pageAreaBox.y + pageAreaBox.height + 1, 'oversized resize is clamped to a usable maximum');
+  await dragBy(page.locator('#stickyLayer .sticky-note').first().locator('.sticky-resize'), -3000, -3000);
+  const smallest = await page.locator('#stickyLayer .sticky-note').first().boundingBox();
+  check(smallest.width >= 160 && smallest.height >= 140
+    && smallest.x >= pageAreaBox.x - 1 && smallest.y >= pageAreaBox.y - 1,
+  'tiny resize is clamped to a usable minimum');
+
+  // a large drag keeps the whole card inside the visible page area
+  await dragBy(page.locator('#stickyLayer .sticky-note').first().locator('.sticky-grip'), 3000, 3000);
+  const clamped = await page.locator('#stickyLayer .sticky-note').first().boundingBox();
+  check(clamped.x >= pageAreaBox.x - 1 && clamped.y >= pageAreaBox.y - 1
+    && clamped.x + clamped.width <= pageAreaBox.x + pageAreaBox.width + 1
+    && clamped.y + clamped.height <= pageAreaBox.y + pageAreaBox.height + 1, 'oversized drag is clamped to the visible page area');
+
+  // geometry persists after closing and reopening the book
+  const storedBeforeClose = await readStickyGeometry();
+  await page.locator('#closeReader').click();
+  await page.locator('#reader').waitFor({ state: 'hidden' });
+  await page.locator('.card', { hasText: 'Demo PDF' }).first().locator('button', { hasText: 'Oku' }).first().click();
+  await page.locator('#textLayer span').first().waitFor();
+  await page.waitForTimeout(600);
+  const storedAfterOpen = await readStickyGeometry();
+  check(storedBeforeClose && storedAfterOpen
+    && Math.abs(storedBeforeClose.x - storedAfterOpen.x) < 0.001
+    && Math.abs(storedBeforeClose.y - storedAfterOpen.y) < 0.001
+    && Math.abs(storedBeforeClose.w - storedAfterOpen.w) < 0.001
+    && Math.abs(storedBeforeClose.h - storedAfterOpen.h) < 0.001,
+  'moved/resized geometry persists after reopen');
+  same(await page.locator('#stickyLayer .sticky-note').count(), 1, 'the moved note is visible after reopen');
+
+  // tablet landscape and portrait screenshots
+  const storedBeforeResize = await readStickyGeometry();
+  await page.setViewportSize({ width: 1112, height: 834 });
+  await page.waitForTimeout(500);
+
+  const landscape = await page.locator('#stickyLayer .sticky-note').first().boundingBox();
+  check(landscape.width > 0 && landscape.height > 0, 'card remains visible at 1112x834');
+  await page.setViewportSize({ width: 834, height: 1112 });
+  await page.waitForTimeout(500);
+
+  const portrait = await page.locator('#stickyLayer .sticky-note').first().boundingBox();
+  check(portrait.width > 0 && portrait.height > 0, 'card remains visible at 834x1112');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.waitForTimeout(300);
+  const storedAfterResize = await readStickyGeometry();
+  check(storedBeforeResize && storedAfterResize
+    && Math.abs(storedBeforeResize.x - storedAfterResize.x) < 0.001
+    && Math.abs(storedBeforeResize.y - storedAfterResize.y) < 0.001
+    && Math.abs(storedBeforeResize.w - storedAfterResize.w) < 0.001
+    && Math.abs(storedBeforeResize.h - storedAfterResize.h) < 0.001,
+  'responsive clamping does not overwrite the stored geometry');
+
   await page.locator('#stickyAddBtn').focus();
   await page.keyboard.press('Enter');
   await page.locator('#stickyEditorBackdrop').waitFor({ state: 'visible' });
   check(await page.evaluate(() => document.activeElement?.id === 'stickyText'), 'keyboard activation opens the note editor');
   await page.locator('#stickyCancel').click();
   const sync = await stickySyncChecks(page);
-  check(sync.ackSticky, 'acknowledged sticky update keeps its sticky position in the next queue entry ' + JSON.stringify({ ops: sync.ackOps, local: sync.localAfter }));
+  check(sync.ackSticky, 'acknowledged sticky update keeps its sticky data in the next queue entry');
+  check(sync.ackGeometry, 'acknowledged sticky update keeps x/y/w geometry');
   check(sync.conflictSticky, 'resolving a conflict with the local version keeps sticky data in the queued update');
+  check(sync.conflictGeometry, 'resolving a conflict with the local version keeps geometry');
   check(sync.copySticky, 'resolving a conflict by copying keeps sticky data in the queued update');
-  await shoot(page, 'sticky-pdf-desktop');
+  check(sync.copyGeometry, 'resolving a conflict by copying keeps geometry');
+
 
   // language changes repaint the reader without losing the visible note
   await page.locator('#readerLangBtn').click();
@@ -197,14 +369,17 @@ try {
   cards = page.locator('#stickyLayer .sticky-note');
   check((await cards.first().innerText()).includes('Edited sticky note text'), 'the edit is visible on the card');
   check((await cards.first().getAttribute('class')).includes('green'), 'the edited colour is visible');
+  await page.waitForTimeout(700);
 
   // hide/show: list remains and a list click brings the card back
   await page.locator('#stickyToggleBtn').click();
   same(await page.locator('#stickyLayer').isHidden(), true, 'hide hides the card layer');
   await page.locator('#toggleNotes').click();
-  check(await page.locator('#notesList .note-item').count() > 0, 'the notes list remains usable while cards are hidden');
+  await page.waitForTimeout(250);
+  const noteSnapshot = await page.locator('#notesList .note-item').allInnerTexts();
+  check(await page.locator('#notesList .note-item').count() > 0, `the notes list remains usable while cards are hidden ${JSON.stringify(noteSnapshot)}`);
   await page.locator('#notesList .note-item').first().click();
-  same(await page.locator('#stickyLayer').isHidden(), false, 'opening a note from the list shows the cards');
+  same(await page.locator('#stickyLayer').isHidden(), false, `opening a note from the list shows the cards ${JSON.stringify(noteSnapshot)}`);
   if (await page.locator('#notesPanel').isVisible()) await page.locator('#closeNotes').click();
   await page.locator('#stickyToggleBtn').click();
   same(await page.locator('#stickyLayer').isHidden(), true, 'cards can be hidden again');
@@ -226,7 +401,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(300);
   check(await page.locator('#stickyLayer .sticky-note').count() === 2, 'both cards remain after the narrow resize');
-  await shoot(page, 'sticky-pdf-narrow');
+
 
   // reopen persistence
   await page.locator('#closeReader').click();
@@ -250,6 +425,35 @@ try {
     await epPage.waitForTimeout(300);
     same(await epPage.locator('#stickyLayer .sticky-note').count(), 1, 'EPUB sticky note card is visible');
     check((await epPage.locator('#stickyLayer .sticky-note').innerText()).includes('EPUB-bound'), 'EPUB note text is visible');
+    const epCfiBefore = await epPage.evaluate(async () => {
+      const asset = new URL(location.href).searchParams.get('asset');
+      const owner = (await (await fetch('/api/me')).json()).id;
+      const rows = await (await fetch(`/api/annotations/v1?assetId=${encodeURIComponent(asset)}&ownerId=${encodeURIComponent(owner)}`)).json();
+      return rows.find((row) => row.anchor?.sticky)?.anchor?.cfi || null;
+    });
+    const epCard = epPage.locator('#stickyLayer .sticky-note').first();
+    const epBefore = await epCard.boundingBox();
+    const eg = await epCard.locator('.sticky-grip').boundingBox();
+    await epPage.mouse.move(eg.x + eg.width / 2, eg.y + eg.height / 2);
+    await epPage.mouse.down();
+    await epPage.mouse.move(eg.x + eg.width / 2 + 55, eg.y + eg.height / 2 - 30, { steps: 5 });
+    await epPage.mouse.up();
+    await epPage.waitForTimeout(700);
+    await epPage.locator('#stickyLayer .sticky-note').first().waitFor({ state: 'visible' });
+    const epAfter = await epCard.boundingBox();
+    const epState = { count: await epPage.locator('#stickyLayer .sticky-note').count(), hidden: await epPage.locator('#stickyLayer').isHidden(),
+      editor: await epPage.locator('#stickyEditorBackdrop').isVisible(), toast: await epPage.locator('#toast').textContent() };
+    check(epAfter && epBefore && epAfter.x > epBefore.x + 10 && epAfter.y < epBefore.y - 5,
+      `EPUB card moves without changing its text binding ${JSON.stringify({ epBefore, epAfter, epState })}`);
+    same(await epPage.locator('#stickyEditorBackdrop').isHidden(), true, 'EPUB move does not open the editor');
+    check((await epCard.innerText()).includes('EPUB-bound'), 'EPUB card still has its note text after moving');
+    const epCfiAfter = await epPage.evaluate(async () => {
+      const asset = new URL(location.href).searchParams.get('asset');
+      const owner = (await (await fetch('/api/me')).json()).id;
+      const rows = await (await fetch(`/api/annotations/v1?assetId=${encodeURIComponent(asset)}&ownerId=${encodeURIComponent(owner)}`)).json();
+      return rows.find((row) => row.anchor?.sticky)?.anchor?.cfi || null;
+    });
+    check(Boolean(epCfiBefore) && epCfiAfter === epCfiBefore, 'moving an EPUB card leaves its CFI binding unchanged');
     await epPage.locator('#epubSize').evaluate((el) => { el.value = '150'; el.dispatchEvent(new Event('change', { bubbles: true })); });
     await epPage.waitForTimeout(300);
     same(await epPage.locator('#stickyLayer .sticky-note').count(), 1, 'the EPUB card survives a font-size change');
@@ -285,12 +489,30 @@ try {
     await localPage.locator('#stickySave').click();
     await localPage.waitForTimeout(350);
     same(await localPage.locator('#stickyLayer .sticky-note').count(), 1, 'local document accepts a sticky note');
+    const localCard = localPage.locator('#stickyLayer .sticky-note').first();
+    const localBefore = await localCard.boundingBox();
+    const lg = await localCard.locator('.sticky-grip').boundingBox();
+    await localPage.mouse.move(lg.x + lg.width / 2, lg.y + lg.height / 2);
+    await localPage.mouse.down();
+    await localPage.mouse.move(lg.x + lg.width / 2 + 50, lg.y + lg.height / 2 + 35, { steps: 5 });
+    await localPage.mouse.up();
+    await localPage.waitForTimeout(500);
+    const lr = await localCard.locator('.sticky-resize').boundingBox();
+    await localPage.mouse.move(lr.x + lr.width / 2, lr.y + lr.height / 2);
+    await localPage.mouse.down();
+    await localPage.mouse.move(lr.x + lr.width / 2 + 40, lr.y + lr.height / 2 + 25, { steps: 5 });
+    await localPage.mouse.up();
+    await localPage.waitForTimeout(500);
+    const localMoved = await localCard.boundingBox();
+    check(localMoved.x > localBefore.x + 10 && localMoved.width > localBefore.width + 8, 'local document card can move and resize');
     await localPage.locator('#closeReader').click();
     await localPage.locator('#reader').waitFor({ state: 'hidden' });
     await localPage.locator('#localDocsList tr', { hasText: 'sample.pdf' }).locator('button', { hasText: 'Aç' }).first().click();
     await localPage.locator('#textLayer span').first().waitFor({ timeout: 30000 });
     await localPage.waitForTimeout(400);
-    same(await localPage.locator('#stickyLayer .sticky-note').count(), 1, 'local sticky note survives close and reopen');
+    const localReopened = await localPage.locator('#stickyLayer .sticky-note').first().boundingBox();
+    check(Math.abs(localReopened.x - localMoved.x) < 3 && Math.abs(localReopened.width - localMoved.width) < 3,
+      'local document geometry persists across reopen');
     await localPage.locator('#stickyLayer .sticky-note').first().click();
     await localPage.locator('#stickyEditorBackdrop').waitFor({ state: 'visible' });
     await localPage.fill('#stickyText', 'Edited local-only sticky note.');
