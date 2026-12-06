@@ -289,9 +289,18 @@ try {
     && oversized.y + oversized.height <= pageAreaBox.y + pageAreaBox.height + 1, 'oversized resize is clamped to a usable maximum');
   await dragBy(page.locator('#stickyLayer .sticky-note').first().locator('.sticky-resize'), -3000, -3000);
   const smallest = await page.locator('#stickyLayer .sticky-note').first().boundingBox();
-  check(smallest.width >= 160 && smallest.height >= 140
+  check(smallest.width >= 95 && smallest.width <= 130 && smallest.height >= 55 && smallest.height <= 90
     && smallest.x >= pageAreaBox.x - 1 && smallest.y >= pageAreaBox.y - 1,
-  'tiny resize is clamped to a usable minimum');
+  'tiny resize shrinks to a compact minimum (about 96 x 56) and no further');
+  same(await page.locator('#stickyLayer .sticky-note .sticky-page').count(), 0, 'the card has no page/chapter label under the text');
+  check(await page.locator('#stickyLayer .sticky-note .sticky-body').first().evaluate((el) => el.getBoundingClientRect().height >= 20),
+    'the smallest card still shows its text area');
+  await page.locator('#stickyLayer .sticky-note').first().locator('.sticky-resize').focus();
+  for (let i = 0; i < 12; i++) await page.keyboard.press('ArrowLeft');
+  await page.locator('#stickyLayer .sticky-note').first().locator('.sticky-grip').waitFor({ state: 'visible' });
+  await page.waitForTimeout(1500);
+  const keyboardSmallest = await page.locator('#stickyLayer .sticky-note').first().boundingBox();
+  check(keyboardSmallest.width >= 95 && keyboardSmallest.height >= 55, 'keyboard shrinking stops at the same minimum');
 
   // a large drag keeps the whole card inside the visible page area
   await dragBy(page.locator('#stickyLayer .sticky-note').first().locator('.sticky-grip'), 3000, 3000);
