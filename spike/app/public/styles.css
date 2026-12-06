@@ -822,6 +822,10 @@ a.app-external-embed:focus-visible { outline: 3px solid currentColor; outline-of
   .reader-actions { flex: 1; min-width: 0; overflow-x: auto; }
   .reader-menu-panel { position: fixed; right: 12px; top: 64px; }
   .reader-actions .icon-btn, .reader-actions .ghost-btn { min-width: 32px; }
+  /* one line per label: the buttons wrap onto a second row instead of being squeezed into two-line slivers or hidden off-screen */
+  .reader-actions { flex-wrap: wrap; overflow: visible; justify-content: flex-end; }
+  .reader-actions > .ghost-btn, .reader-actions > .icon-btn, .reader-actions .reader-menu summary { flex: 0 0 auto; white-space: nowrap; }
+  .reader-menu-panel { top: 112px; }
   .reader-control-group .zoom { display: none; }
 }
 
