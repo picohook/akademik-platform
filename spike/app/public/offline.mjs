@@ -386,7 +386,6 @@ export function syncAnnotationOperations(ownerId, request = globalThis.fetch) {
       })();
     }, 4000);
     let sent = 0;
-    let failedStatus = null;
     try {
       const attempted = new Set();
       for (let count = 0; count < 100 && !controller.signal.aborted; count++) {
@@ -422,14 +421,13 @@ export function syncAnnotationOperations(ownerId, request = globalThis.fetch) {
           await markConflict(op, { reason: 'operation_expired' }); continue;
         }
         if (!response.ok && !(response.status === 404 && body?.error === 'annotation_not_found' && op.request.type === 'delete')) {
-          if (response.status >= 500) failedStatus = response.status;
-          if (response.status >= 500 || [401, 403, 429].includes(response.status)) break;
+          if ([401, 403, 429].includes(response.status)) break;
           continue;
         }
         if (op.request.type !== 'delete' && (!body?.id || !versioned(body))) break;
         await acknowledge(op, body); sent++;
       }
-      return { sent, pending: (await listAnnotationOps()).some(op => op.ownerId === ownerId), failedStatus };
+      return { sent, pending: (await listAnnotationOps()).some(op => op.ownerId === ownerId) };
     } finally { clearInterval(timer); await renewal; await lease(ownerId, token, true); }
   };
   const work = globalThis.navigator?.locks?.request

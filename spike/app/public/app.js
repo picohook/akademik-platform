@@ -3854,11 +3854,25 @@ function applyStickyCardGeometry(card, area, sticky) {
   card.style.width = `${Math.max(STICKY_RENDER_MIN_W, sticky.w * area.width)}px`;
   card.style.height = `${Math.max(STICKY_RENDER_MIN_H, sticky.h * area.height)}px`;
 }
+function sameStickyGeometry(a, b, tolerance = 0.001) {
+  if (!a || !b) return false;
+  return ['x', 'y', 'w', 'h'].every((key) => Math.abs(Number(a[key]) - Number(b[key])) <= tolerance);
+}
+async function readServerStickyGeometry(assetId, ownerId, serverId) {
+  try {
+    const response = await fetch(`/api/annotations/v1?assetId=${encodeURIComponent(assetId)}&ownerId=${encodeURIComponent(ownerId)}`);
+    if (!response.ok) return undefined;
+    const rows = await response.json();
+    const row = rows.find((item) => String(item.id) === String(serverId));
+    return row ? row.anchor?.sticky || null : undefined;
+  } catch {
+    return undefined;
+  }
+}
 async function persistStickyGeometry(annotation, geometry, focusSelector = null, { render = true, previousSticky = null } = {}) {
   const sticky = normalizeSticky({ ...(annotation.anchor?.sticky || {}), ...geometry });
   try {
     let saved;
-    let syncResult = null;
     if (state.localDocument?.id) {
       saved = await saveLocalDocumentNote({ id: annotation.id, ownerId: localOwnerId(), docId: state.localDocument.id,
         anchor: { ...(annotation.anchor || {}), sticky }, color: annotation.color, note: annotation.note,
@@ -3875,10 +3889,20 @@ async function persistStickyGeometry(annotation, geometry, focusSelector = null,
     if (saved && annotation) Object.assign(annotation, saved);
     if (saved && !state.localDocument?.id) {
       const ownerId = annotationOwnerId();
-      if (navigator.onLine) syncResult = await syncReaderAnnotations(saved.asset_id, ownerId).catch(() => null);
-      if (syncResult?.failedStatus) throw Object.assign(new Error('geometry sync failed'), { status: syncResult.failedStatus });
+      if (navigator.onLine) {
+        await syncReaderAnnotations(saved.asset_id, ownerId).catch(() => {});
+        const localAfterSync = (await listLocalAnnotations(saved.asset_id, ownerId)).find((item) => String(item.id) === String(saved.id));
+        if (localAfterSync?.pending) await syncReaderAnnotations(saved.asset_id, ownerId).catch(() => {});
+      }
       const fresh = (await listLocalAnnotations(saved.asset_id, ownerId)).find((item) => String(item.id) === String(saved.id));
       if (fresh) Object.assign(annotation, fresh);
+      const serverId = saved.server_id || (String(saved.id).startsWith('offline-') ? null : saved.id);
+      if (navigator.onLine && serverId) {
+        const serverSticky = await readServerStickyGeometry(saved.asset_id, ownerId, serverId);
+        if (serverSticky !== undefined && !sameStickyGeometry(serverSticky, sticky)) {
+          throw new Error('geometry was not confirmed by the server');
+        }
+      }
     }
     if (saved) rememberStickyGeometry(annotation.id, saved.anchor?.sticky || sticky);
     if (render) renderStickyNotes();
@@ -3892,10 +3916,11 @@ async function persistStickyGeometry(annotation, geometry, focusSelector = null,
     return saved;
   } catch (error) {
     console.error(error);
-    if (previousSticky && annotation.anchor) {
-      annotation.anchor = { ...annotation.anchor, sticky: normalizeSticky(previousSticky) };
+    const rollback = confirmedStickyGeometry(annotation.id) || previousSticky;
+    if (rollback && annotation.anchor) {
+      annotation.anchor = { ...annotation.anchor, sticky: normalizeSticky(rollback) };
       if (!state.localDocument?.id) {
-        try { await editLocalAnnotation(annotation.id, { sticky: previousSticky }, annotationOwnerId()); } catch { /* retain the last good local geometry */ }
+        try { await editLocalAnnotation(annotation.id, { sticky: rollback }, annotationOwnerId()); } catch { /* retain the last good local geometry */ }
       }
     }
     renderStickyNotes();

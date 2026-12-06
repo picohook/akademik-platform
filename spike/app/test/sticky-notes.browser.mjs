@@ -530,6 +530,16 @@ try {
       await tp.waitForTimeout(900);
       const after = await card.boundingBox();
       const localAfter = await readLocal();
+      const queueAfter = await tp.evaluate(async (id) => {
+        const o = await import('/offline.mjs');
+        const ops = await o.listAnnotationOps();
+        const op = ops.find((item) => item.localId === id && item.type === 'update');
+        return op ? { changes: op.changes?.sticky || null, request: op.request?.payload?.sticky || null } : null;
+      }, noteId);
+      check(queueAfter?.changes && localAfter && Math.abs(queueAfter.changes.x - localAfter.x) < 0.001,
+        'failed geometry rollback updates the queued changes');
+      check(queueAfter?.request && localAfter && Math.abs(queueAfter.request.x - localAfter.x) > 0.001,
+        'the frozen failed request still carries the rejected geometry (known queue limitation)');
       check(after && card && await card.count() === 1, 'card remains after a failed geometry save');
       check(localBefore && localAfter
         && Math.abs(localAfter.x - localBefore.x) < 0.001
@@ -608,6 +618,43 @@ try {
       const after = await readLocal();
       check(before && after && after.x > before.x + 0.005, 'after a failed first and successful second drag, the second geometry wins');
       await tp.unroute('**/api/annotations/**');
+    }
+
+    // A permanently failing op at the head must not block a later note's op.
+    {
+      const queueResult = await tp.evaluate(async () => {
+        const o = await import('/offline.mjs');
+        const ownerId = 'queue-isolation-test-owner';
+        const assetId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+        const failedId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+        const goodId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+        const row = (id, note) => ({ id, asset_id: assetId, ownerId, version: 1, server_id: id, pending: false,
+          anchor: { type: 'pdf', page: 1, rects: [], sticky: { v: 1, x: 0.2, y: 0.2, w: 0.28, h: 0.22, pinned: false, translucent: false } },
+          color: 'yellow', note, tags: [], selected_text: null });
+        await o.saveLocalAnnotation(row(failedId, 'failing queue head'));
+        await o.saveLocalAnnotation(row(goodId, 'later good note'));
+        for (const [id, text, createdAt] of [[failedId, 'failing queue head', '2026-12-06T00:00:00.000Z'], [goodId, 'later good note', '2026-12-06T00:00:01.000Z']]) {
+          await o.queueAnnotationOp({ opId: crypto.randomUUID(), type: 'update', localId: id, serverId: id, assetId,
+            baseVersion: 1, ownerId, protocol: 1, changes: { sticky: { v: 1, x: 0.3, y: 0.3, w: 0.3, h: 0.2, pinned: false, translucent: false } },
+            createdAt });
+        }
+        const goodBodies = [];
+        const result = await o.syncAnnotationOperations(ownerId, async (url, options = {}) => {
+          if (options.method === 'PATCH') {
+            const body = JSON.parse(options.body || '{}');
+            if (url.includes(failedId)) return new Response(JSON.stringify({ error: 'test_500' }), { status: 500, headers: { 'content-type': 'application/json' } });
+            goodBodies.push(body);
+            return new Response(JSON.stringify({ id: goodId, version: 2, asset_id: assetId, anchor: body.sticky }), { status: 200, headers: { 'content-type': 'application/json' } });
+          }
+          return new Response(JSON.stringify([]), { status: 200, headers: { 'content-type': 'application/json' } });
+        });
+        const ops = (await o.listAnnotationOps()).filter((op) => op.ownerId === ownerId);
+        return { sent: result.sent, remaining: ops.map((op) => op.localId), goodBodies: goodBodies.length };
+      });
+      check(queueResult.sent === 1 && queueResult.goodBodies === 1, 'a 500 op at the queue head does not block the next note');
+      check(queueResult.remaining.includes('cccccccc-cccc-4ccc-8ccc-cccccccccccc')
+        && !queueResult.remaining.includes('dddddddd-dddd-4ddd-8ddd-dddddddddddd'),
+      'the failing op remains only in its own queue entry');
     }
 
     const cdp = await touch.context.newCDPSession(tp);
@@ -707,6 +754,39 @@ try {
       return rows.find((row) => row.anchor?.sticky)?.anchor?.cfi || null;
     });
     check(Boolean(epCfiBefore) && epCfiAfter === epCfiBefore, 'moving an EPUB card leaves its CFI binding unchanged');
+    const epNoteId = await epCard.getAttribute('data-annotation-id');
+    const readEpLocal = () => epPage.evaluate(async (id) => {
+      const o = await import('/offline.mjs');
+      const asset = new URL(location.href).searchParams.get('asset');
+      const owner = (await (await fetch('/api/me')).json()).id;
+      const row = (await o.listLocalAnnotations(asset, owner)).find((item) => item.id === id);
+      return row?.anchor?.sticky || null;
+    }, epNoteId);
+    let epPatchCount = 0;
+    await epPage.route('**/api/annotations/**', async (route) => {
+      if (route.request().method() !== 'PATCH') return route.continue();
+      epPatchCount += 1;
+      if (epPatchCount === 1) await route.continue();
+      else await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'test_500' }) });
+    });
+    const epDrag = async (dx) => {
+      const box = await epPage.locator('#stickyLayer .sticky-note').first().locator('.sticky-grip').boundingBox();
+      await epPage.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await epPage.mouse.down();
+      await epPage.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2, { steps: 5 });
+      await epPage.mouse.up();
+      await epPage.waitForTimeout(900);
+    };
+    await epDrag(30);
+    const afterFirstSuccess = await readEpLocal();
+    await epDrag(35);
+    const afterSecondFailure = await readEpLocal();
+    check(afterFirstSuccess && afterSecondFailure
+      && Math.abs(afterSecondFailure.x - afterFirstSuccess.x) < 0.001
+      && Math.abs(afterSecondFailure.y - afterFirstSuccess.y) < 0.001,
+    'when the first drag succeeds and the second fails, rollback returns to the first geometry');
+    check((await epPage.locator('#toast').textContent()).includes('Not konumu kaydedilemedi'), 'the failing second drag shows the geometry error');
+    await epPage.unroute('**/api/annotations/**');
     await epPage.locator('#epubSize').evaluate((el) => { el.value = '150'; el.dispatchEvent(new Event('change', { bubbles: true })); });
     await epPage.waitForTimeout(300);
     same(await epPage.locator('#stickyLayer .sticky-note').count(), 1, 'the EPUB card survives a font-size change');
