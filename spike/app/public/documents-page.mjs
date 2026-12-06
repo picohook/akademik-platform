@@ -58,6 +58,8 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
     continueDoc: null,
     expanded: new Set(),
     repickFolderId: null,
+    // Keys of the rows ticked for a bulk delete (own documents only; see deletable()).
+    selected: new Set(),
   };
 
   const enabled = () => (typeof isEnabled === 'function' ? isEnabled() === true : true);
@@ -258,6 +260,7 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
       continueStrip(),
       openFromDevice(),
       toolbar(list.length),
+      bulkBar(list),
       list.length ? viewFor(list) : emptyState(),
       backupSection(),
       hiddenInputs());
@@ -331,27 +334,84 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
 
   function viewFor(list) {
     if (state.layout === 'grid') {
-      return el('div', { class: 'docs-grid-view', id: 'localDocsList' }, list.map((row) => el('button', {
-        class: 'docs-cover', type: 'button', onclick: () => openRow(row).catch(() => {}),
-      },
-      el('span', { class: 'docs-cover-art' }, el('span', { text: String(row.format || '').toUpperCase() })),
-      el('strong', { text: row.title }),
-      el('small', { text: `${statusLabel(row.status)} · ${formatBytes(row.size)}` }))));
+      return el('div', { class: 'docs-grid-view', id: 'localDocsList' }, list.map((row) => el('div', { class: 'docs-cover-wrap' },
+        deletable(row) ? rowCheckbox(row) : null,
+        el('button', {
+          class: 'docs-cover', type: 'button', title: row.title, onclick: () => openRow(row).catch(() => {}),
+        },
+        el('span', { class: 'docs-cover-art' }, el('span', { text: String(row.format || '').toUpperCase() })),
+        el('strong', { text: row.title }),
+        el('small', { text: `${statusLabel(row.status)} · ${formatBytes(row.size)}` })))));
     }
     return el('div', { id: 'localDocsList' },
       el('table', { class: 'docs-table' },
         el('thead', null, el('tr', null,
-          el('th', { text: t('Belge') }), el('th', { text: t('Format') }), el('th', { text: t('Klasör') }),
+          el('th', { class: 'docs-check-col', text: '' }), el('th', { text: t('Belge') }), el('th', { text: t('Format') }), el('th', { text: t('Klasör') }),
           el('th', { text: t('Durum') }), el('th', { text: t('Boyut') }), el('th', { text: '' }))),
         el('tbody', null, list.map((row) => el('tr', { dataset: { key: row.key } },
+          el('td', { class: 'docs-check-col' }, deletable(row) ? rowCheckbox(row) : null),
           el('td', { 'data-label': t('Belge') }, el('div', { class: 'docs-title' },
             el('span', { class: 'docs-thumb', 'aria-hidden': 'true', text: String(row.format || '').toUpperCase() }),
-            el('span', null, el('strong', { text: row.title }), el('small', { text: row.relativePath || row.doc?.filename || '' })))),
+            el('span', { title: row.title }, el('strong', { text: row.title }), el('small', { text: row.relativePath || row.doc?.filename || '' })))),
           el('td', { 'data-label': t('Format') }, el('span', { text: String(row.format || '').toUpperCase() })),
           el('td', { 'data-label': t('Klasör') }, el('span', { text: row.folder?.name || t('Bağlantısız') })),
           el('td', { 'data-label': t('Durum') }, el('span', { class: `docs-status ${statusClass(row.status)}`, text: statusLabel(row.status) })),
           el('td', { 'data-label': t('Boyut') }, el('span', { text: formatBytes(row.size) })),
           el('td', null, rowActions(row)))))));
+  }
+
+  // Only the user's own documents can be deleted in bulk: a file of a linked folder stays in that
+  // folder, so for it the existing "remove link" action applies, not a delete.
+  const deletable = (row) => Boolean(row.doc) && (row.kind === 'standalone' || row.kind === 'detached');
+
+  function rowCheckbox(row) {
+    return el('input', {
+      type: 'checkbox', class: 'docs-check', 'data-key': row.key,
+      'aria-label': `${t('Belgeyi seç')}: ${row.title}`,
+      checked: state.selected.has(row.key),
+      onchange: (event) => {
+        if (event.target.checked) state.selected.add(row.key); else state.selected.delete(row.key);
+        render();
+      },
+    });
+  }
+
+  function bulkBar(list) {
+    const own = list.filter(deletable);
+    if (!own.length) return null;
+    const picked = own.filter((row) => state.selected.has(row.key));
+    const hasFolderFiles = list.some((row) => row.kind === 'folder');
+    return el('div', { class: 'docs-bulk', id: 'docBulkBar', role: 'group', 'aria-label': t('Toplu işlem') },
+      el('label', { class: 'docs-bulk-all' },
+        el('input', {
+          type: 'checkbox', id: 'docSelectAll', checked: picked.length === own.length,
+          onchange: (event) => {
+            for (const row of own) { if (event.target.checked) state.selected.add(row.key); else state.selected.delete(row.key); }
+            render();
+          },
+        }),
+        el('span', { text: t('Tümünü seç') })),
+      el('span', { class: 'docs-status', id: 'docSelectedCount', role: 'status', text: `${picked.length} ${t('seçili')}` }),
+      el('button', {
+        class: 'docs-btn danger', id: 'docDeleteSelected', type: 'button', disabled: picked.length === 0,
+        text: t('Seçilenleri sil'), onclick: () => deleteSelected(picked).catch(() => {}),
+      }),
+      hasFolderFiles ? el('small', { class: 'docs-bulk-hint', text: t('Klasördeki dosyalar toplu silinmez; bağlantısını kaldırın.') }) : null);
+  }
+
+  async function deleteSelected(picked) {
+    if (!picked.length) return;
+    if (!window.confirm(`${t('Seçilen belgeler, notları ve okuma konumlarıyla birlikte silinecek. Bu işlem geri alınamaz.')} (${picked.length})`)) return;
+    let failed = 0;
+    for (const row of picked) {
+      try {
+        await deleteLocalDocument(row.doc.id, ownerId());
+        sessionPicked.delete(row.doc.id);
+        state.selected.delete(row.key);
+      } catch (error) { failed += 1; console.error(error); }
+    }
+    await load();
+    toast(failed ? t('Bazı belgeler silinemedi.') : `${picked.length} ${t('belge silindi.')}`);
   }
 
   function statusClass(status) {

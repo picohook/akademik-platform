@@ -138,7 +138,9 @@ export function createNotesPage({ navigate, openAsset, currentUser }) {
     document.body.classList.add('documents-mode');
     document.getElementById('mainContent').hidden = true;
     render();
-    if (!state.loaded) load();
+    // Every visit reads the notes again: a note taken since the last visit (in the reader, in
+    // another tab) must be listed without a reload. The previous list stays on screen meanwhile.
+    load();
   }
 
   function hide() {
