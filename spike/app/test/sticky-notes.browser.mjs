@@ -422,6 +422,7 @@ try {
     // Two overlapping drags on a fresh note, with a delayed PATCH response.
     {
       const seen = [];
+      let firstResponded = false;
       await tp.route('**/api/annotations/**', async (route) => {
         if (route.request().method() !== 'PATCH') return route.continue();
         const body = JSON.parse(route.request().postData() || '{}');
@@ -429,6 +430,7 @@ try {
         const responseBody = await response.json().catch(() => ({}));
         seen.push({ body, status: response.status(), version: responseBody.version });
         await new Promise((resolve) => setTimeout(resolve, 600));
+        firstResponded = true;
         await route.fulfill({ response, body: JSON.stringify(responseBody) });
       });
       const quickDrag = async (dx, dy) => {
@@ -441,10 +443,12 @@ try {
       const before = await tp.locator('#stickyLayer .sticky-note').first().boundingBox();
       await quickDrag(70, 0);
       const afterFirst = await tp.locator('#stickyLayer .sticky-note').first().boundingBox();
+      const secondBeforeFirstResponse = !firstResponded;
       await quickDrag(-40, 25);
       await tp.waitForTimeout(3500);
       await tp.unroute('**/api/annotations/**');
       const after = await tp.locator('#stickyLayer .sticky-note').first().boundingBox();
+      check(secondBeforeFirstResponse, 'the second pointerdown happens before the first PATCH response');
       check(seen.length === 2, `two delayed PATCHes were serialized ${JSON.stringify(seen)}`);
       check(seen.every((item) => item.status === 200), 'overlapping drags did not return 409');
       check(seen.length === 2 && seen[1].version === seen[0].version + 1, 'the second drag used the first PATCH version');
@@ -478,6 +482,132 @@ try {
       check(seen.length === 2, `drag+keyboard PATCHes were serialized ${JSON.stringify(seen)}`);
       check(seen.every((item) => item.status === 200) && seen[1].version === seen[0].version + 1, 'drag+keyboard used consecutive versions');
       same(await tp.locator('#toast').textContent().then((text) => text.includes('Not konumu kaydedilemedi')), false, 'drag+keyboard did not show a save error');
+    }
+
+    // A render requested mid-drag is applied after the drag finishes.
+    {
+      const card = tp.locator('#stickyLayer .sticky-note').first();
+      const grip = card.locator('.sticky-grip');
+      const box = await grip.boundingBox();
+      const before = await card.boundingBox();
+      await tp.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await tp.mouse.down();
+      await tp.mouse.move(box.x + box.width / 2 + 35, box.y + box.height / 2 + 20, { steps: 5 });
+      await tp.setViewportSize({ width: 1200, height: 900 });
+      await tp.mouse.up();
+      await tp.waitForTimeout(700);
+      const after = await card.boundingBox();
+      check(after && after.x < before.x + 35 && after.y > before.y + 10, 'pending render is applied after the drag');
+      same(await card.count(), 1, 'card remains after the pending render');
+      await tp.setViewportSize({ width: 1280, height: 900 });
+    }
+
+    // A 500 response rolls back to the last confirmed geometry.
+    {
+      const card = tp.locator('#stickyLayer .sticky-note').first();
+      const before = await card.boundingBox();
+      const noteId = await card.getAttribute('data-annotation-id');
+      const readLocal = () => tp.evaluate(async (id) => {
+        const o = await import('/offline.mjs');
+        const asset = new URL(location.href).searchParams.get('asset');
+        const owner = (await (await fetch('/api/me')).json()).id;
+        const row = (await o.listLocalAnnotations(asset, owner)).find((item) => item.id === id);
+        return row?.anchor?.sticky || null;
+      }, noteId);
+      const localBefore = await readLocal();
+      const seen500 = [];
+      await tp.route('**/api/annotations/**', async (route) => {
+        if (route.request().method() !== 'PATCH') return route.continue();
+        seen500.push(route.request().postData());
+        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'test_500' }) });
+      });
+      const grip = card.locator('.sticky-grip');
+      const box = await grip.boundingBox();
+      await tp.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await tp.mouse.down();
+      await tp.mouse.move(box.x + box.width / 2 + 70, box.y + box.height / 2, { steps: 5 });
+      await tp.mouse.up();
+      await tp.waitForTimeout(900);
+      const after = await card.boundingBox();
+      const localAfter = await readLocal();
+      check(after && card && await card.count() === 1, 'card remains after a failed geometry save');
+      check(localBefore && localAfter
+        && Math.abs(localAfter.x - localBefore.x) < 0.001
+        && Math.abs(localAfter.y - localBefore.y) < 0.001
+        && Math.abs(localAfter.w - localBefore.w) < 0.001,
+      'PATCH 500 restores the last confirmed geometry');
+      check((await tp.locator('#toast').textContent()).includes('Not konumu kaydedilemedi'), 'PATCH 500 shows the geometry save error');
+      same(await card.count(), 1, 'render continues after a failed geometry save');
+      await tp.unroute('**/api/annotations/**');
+    }
+
+    // Two failed drags leave the confirmed geometry, not the optimistic one.
+    {
+      const card = tp.locator('#stickyLayer .sticky-note').first();
+      const noteId = await card.getAttribute('data-annotation-id');
+      const readLocal = () => tp.evaluate(async (id) => {
+        const o = await import('/offline.mjs');
+        const asset = new URL(location.href).searchParams.get('asset');
+        const owner = (await (await fetch('/api/me')).json()).id;
+        const row = (await o.listLocalAnnotations(asset, owner)).find((item) => item.id === id);
+        return row?.anchor?.sticky || null;
+      }, noteId);
+      const before = await readLocal();
+      await tp.route('**/api/annotations/**', async (route) => {
+        if (route.request().method() !== 'PATCH') return route.continue();
+        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'test_500' }) });
+      });
+      for (const dx of [60, 50]) {
+        const box = await card.locator('.sticky-grip').boundingBox();
+        await tp.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await tp.mouse.down();
+        await tp.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2, { steps: 5 });
+        await tp.mouse.up();
+        await tp.waitForTimeout(700);
+      }
+      const after = await readLocal();
+      check(before && after && Math.abs(after.x - before.x) < 0.001 && Math.abs(after.y - before.y) < 0.001,
+        'two failed drags return to the confirmed geometry');
+      await tp.unroute('**/api/annotations/**');
+    }
+
+    // The first drag fails; the second succeeds; the second geometry wins.
+    {
+      const card = tp.locator('#stickyLayer .sticky-note').first();
+      const noteId = await card.getAttribute('data-annotation-id');
+      const readLocal = () => tp.evaluate(async (id) => {
+        const o = await import('/offline.mjs');
+        const asset = new URL(location.href).searchParams.get('asset');
+        const owner = (await (await fetch('/api/me')).json()).id;
+        const row = (await o.listLocalAnnotations(asset, owner)).find((item) => item.id === id);
+        return row?.anchor?.sticky || null;
+      }, noteId);
+      const before = await readLocal();
+      let patchCount = 0;
+      await tp.route('**/api/annotations/**', async (route) => {
+        if (route.request().method() !== 'PATCH') return route.continue();
+        patchCount += 1;
+        if (patchCount === 1) {
+          await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'test_500' }) });
+        } else {
+          await route.continue();
+        }
+      });
+      let box = await card.locator('.sticky-grip').boundingBox();
+      await tp.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await tp.mouse.down();
+      await tp.mouse.move(box.x + box.width / 2 - 45, box.y + box.height / 2, { steps: 5 });
+      await tp.mouse.up();
+      await tp.waitForTimeout(700);
+      box = await card.locator('.sticky-grip').boundingBox();
+      await tp.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await tp.mouse.down();
+      await tp.mouse.move(box.x + box.width / 2 + 65, box.y + box.height / 2, { steps: 5 });
+      await tp.mouse.up();
+      await tp.waitForTimeout(900);
+      const after = await readLocal();
+      check(before && after && after.x > before.x + 0.005, 'after a failed first and successful second drag, the second geometry wins');
+      await tp.unroute('**/api/annotations/**');
     }
 
     const cdp = await touch.context.newCDPSession(tp);
@@ -516,7 +646,22 @@ try {
     if (cdpTapOpened) await tp.locator('#stickyCancel').click();
     // Headless Chromium did not synthesize a click event from this touch tap in
     // this environment; the editor-opening assertion is therefore not claimed here.
-    if (cdpTapOpened) await tp.locator('#stickyCancel').click();
+
+    // Closing the reader during a drag must reset the drag state and pending render.
+    const resetGrip = touchCard.locator('.sticky-grip');
+    const resetBox = await resetGrip.boundingBox();
+    await tp.mouse.move(resetBox.x + resetBox.width / 2, resetBox.y + resetBox.height / 2);
+    await tp.mouse.down();
+    await tp.mouse.move(resetBox.x + resetBox.width / 2 + 60, resetBox.y + resetBox.height / 2, { steps: 5 });
+    await tp.evaluate(() => document.querySelector('#closeReader').click());
+    await tp.mouse.up();
+    await tp.waitForTimeout(400);
+    await tp.locator('#reader').waitFor({ state: 'hidden' });
+    await tp.locator('.card', { hasText: 'Demo PDF' }).first().locator('button', { hasText: 'Oku' }).first().click();
+    await tp.locator('#textLayer span').first().waitFor();
+    await tp.waitForTimeout(700);
+    check(await tp.locator('#stickyLayer .sticky-note').count() > 0, 'closing the reader during a drag does not wedge sticky rendering');
+
     same(touch.errors, [], 'CDP touch flow has no page errors');
     await touch.context.close();
   }

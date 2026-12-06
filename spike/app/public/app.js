@@ -2611,6 +2611,7 @@ async function goToPage(value) {
     return;
   }
   if (target !== state.page) {
+    resetStickyDrags();
     state.pending = null;
     hlBar.hidden = true;
     clearPending(highlightsEl);
@@ -3259,6 +3260,7 @@ async function renderScrollPane(pane) {
 function scrollToPage(pageNumber) {
   const pane = state.scrollPanes[pageNumber - 1];
   if (!pane) return;
+  resetStickyDrags();
   state.page = pageNumber;
   updatePageUi();
   updateUrl();
@@ -3627,7 +3629,9 @@ const STICKY_RENDER_MIN_H = 140;
 const STICKY_MAX_W = 0.68;
 const STICKY_MAX_H = 0.62;
 const stickyGeometryQueues = new Map();
-let stickyPointerDepth = 0;
+const stickyDrags = new Map();
+const stickyConfirmed = new Map();
+let stickyRenderPending = false;
 const STICKY_COLORS = ['yellow', 'green', 'blue', 'pink', 'lavender', 'cream'];
 const isSticky = (annotation) => Boolean(annotation?.anchor?.sticky && STICKY_COLORS.includes(annotation.color));
 const stickyTone = (annotation) => STICKY_COLORS.includes(annotation?.color) ? annotation.color : 'yellow';
@@ -3646,6 +3650,31 @@ function normalizeSticky(sticky = {}) {
 function stickyVisible() {
   return !state.stickyHidden;
 }
+function confirmedStickyGeometry(id) {
+  const sticky = stickyConfirmed.get(String(id));
+  return sticky ? { ...sticky } : null;
+}
+function rememberStickyGeometry(id, sticky) {
+  stickyConfirmed.set(String(id), normalizeSticky(sticky));
+}
+function releaseStickyDrag(entry) {
+  if (!entry || entry.settled) return;
+  entry.settled = true;
+  stickyDrags.delete(entry.id);
+  entry.card?.classList.remove('dragging', 'resizing');
+  if (!stickyDrags.size && stickyRenderPending) {
+    stickyRenderPending = false;
+    renderStickyNotes();
+  }
+}
+function resetStickyDrags() {
+  for (const entry of stickyDrags.values()) {
+    entry.settled = true;
+    entry.card?.classList.remove('dragging', 'resizing');
+  }
+  stickyDrags.clear();
+  stickyRenderPending = false;
+}
 function updateStickyToggle() {
   if (!stickyToggleBtn) return;
   stickyToggleBtn.textContent = t(stickyVisible() ? 'Notları gizle' : 'Notları göster');
@@ -3663,6 +3692,9 @@ function loadStickyHidden() {
   try { return localStorage.getItem(stickyStorageKey()) === '1'; } catch { return false; }
 }
 function resetStickyReaderState() {
+  resetStickyDrags();
+  stickyConfirmed.clear();
+  stickyEpubHref = null;
   state.stickyPlacement = false;
   state.stickyDraft = null;
   state.stickyEditing = null;
@@ -3699,6 +3731,7 @@ function stickyCard(annotation) {
   const sticky = normalizeSticky(annotation.anchor?.sticky);
   const area = stickyAreaRect(annotation);
   if (!area) return null;
+  if (annotation.id !== 'sticky-draft' && !stickyConfirmed.has(String(annotation.id))) rememberStickyGeometry(annotation.id, sticky);
   const card = document.createElement('article');
   card.className = `sticky-note ${stickyTone(annotation)}${sticky.translucent ? ' translucent' : ''}${String(annotation.id) === String(state.activeAnnotationId) ? ' active' : ''}`;
   card.dataset.annotationId = annotation.id;
@@ -3770,7 +3803,17 @@ function epubStickyRange(annotation) {
 }
 function renderStickyNotes() {
   if (!stickyLayer) return;
-  if (stickyPointerDepth > 0) return;
+  for (const [id, entry] of stickyDrags) {
+    if (!entry.card?.isConnected) {
+      entry.settled = true;
+      stickyDrags.delete(id);
+    }
+  }
+  if (stickyDrags.size) {
+    stickyRenderPending = true;
+    return;
+  }
+  stickyRenderPending = false;
   const focused = document.activeElement;
   const focusedCard = focused?.closest?.('.sticky-note');
   const focusedId = focusedCard?.dataset.annotationId;
@@ -3815,6 +3858,7 @@ async function persistStickyGeometry(annotation, geometry, focusSelector = null,
   const sticky = normalizeSticky({ ...(annotation.anchor?.sticky || {}), ...geometry });
   try {
     let saved;
+    let syncResult = null;
     if (state.localDocument?.id) {
       saved = await saveLocalDocumentNote({ id: annotation.id, ownerId: localOwnerId(), docId: state.localDocument.id,
         anchor: { ...(annotation.anchor || {}), sticky }, color: annotation.color, note: annotation.note,
@@ -3826,16 +3870,17 @@ async function persistStickyGeometry(annotation, geometry, focusSelector = null,
       const ownerId = annotationOwnerId();
       saved = await editLocalAnnotation(annotation.id, { sticky }, ownerId);
       state.annotations = await listLocalAnnotations(saved.asset_id, ownerId);
-      if (navigator.onLine) syncReaderAnnotations(saved.asset_id, ownerId).catch(() => {});
     }
     state.activeAnnotationId = saved?.id || annotation.id;
     if (saved && annotation) Object.assign(annotation, saved);
     if (saved && !state.localDocument?.id) {
       const ownerId = annotationOwnerId();
-      if (navigator.onLine) await syncReaderAnnotations(saved.asset_id, ownerId).catch(() => {});
+      if (navigator.onLine) syncResult = await syncReaderAnnotations(saved.asset_id, ownerId).catch(() => null);
+      if (syncResult?.failedStatus) throw Object.assign(new Error('geometry sync failed'), { status: syncResult.failedStatus });
       const fresh = (await listLocalAnnotations(saved.asset_id, ownerId)).find((item) => String(item.id) === String(saved.id));
       if (fresh) Object.assign(annotation, fresh);
     }
+    if (saved) rememberStickyGeometry(annotation.id, saved.anchor?.sticky || sticky);
     if (render) renderStickyNotes();
     if (focusSelector) {
       const focusHandle = () => {
@@ -3847,7 +3892,12 @@ async function persistStickyGeometry(annotation, geometry, focusSelector = null,
     return saved;
   } catch (error) {
     console.error(error);
-    if (previousSticky && annotation.anchor) annotation.anchor = { ...annotation.anchor, sticky: normalizeSticky(previousSticky) };
+    if (previousSticky && annotation.anchor) {
+      annotation.anchor = { ...annotation.anchor, sticky: normalizeSticky(previousSticky) };
+      if (!state.localDocument?.id) {
+        try { await editLocalAnnotation(annotation.id, { sticky: previousSticky }, annotationOwnerId()); } catch { /* retain the last good local geometry */ }
+      }
+    }
     renderStickyNotes();
     toast(t('Not konumu kaydedilemedi'));
     return null;
@@ -3872,13 +3922,15 @@ function bindStickyGeometry(card, annotation, grip, resize) {
     if (event.button !== undefined && event.button !== 0) return;
     const live = state.annotations.find((item) => String(item.id) === String(annotation.id)) || annotation;
     const initial = normalizeSticky(live.anchor?.sticky);
+    const confirmed = confirmedStickyGeometry(live.id) || initial;
     const origin = { x: event.clientX, y: event.clientY };
     let moved = false;
     let finished = false;
     const target = mode === 'resize' ? resize : grip;
+    const entry = { id: String(live.id), card, settled: false };
+    stickyDrags.set(entry.id, entry);
     try { target.setPointerCapture?.(event.pointerId); } catch { /* optional */ }
     card.classList.add(mode === 'resize' ? 'resizing' : 'dragging');
-    stickyPointerDepth += 1;
     state.activeAnnotationId = live.id;
     event.preventDefault();
     event.stopPropagation();
@@ -3895,40 +3947,45 @@ function bindStickyGeometry(card, annotation, grip, resize) {
       applyStickyCardGeometry(card, area, next);
     };
     const finish = async (endEvent) => {
-      if (finished) return;
+      if (finished || entry.settled) return;
       finished = true;
       target.removeEventListener('pointermove', move);
       target.removeEventListener('pointerup', finish);
       target.removeEventListener('pointercancel', cancel);
-      card.classList.remove('dragging', 'resizing');
+      target.removeEventListener('lostpointercapture', lost);
       try { target.releasePointerCapture?.(event.pointerId); } catch { /* optional */ }
-      if (moved) {
-        const dx = endEvent.clientX - origin.x;
-        const dy = endEvent.clientY - origin.y;
-        const geometry = normalizeSticky(mode === 'resize'
-          ? { ...initial, w: initial.w + dx / area.width, h: initial.h + dy / area.height }
-          : { ...initial, x: initial.x + dx / area.width, y: initial.y + dy / area.height });
-        live.anchor = { ...(live.anchor || {}), sticky: geometry };
-        applyStickyCardGeometry(card, area, geometry);
-        await enqueueStickyGeometrySave(live, geometry,
-          { focusSelector: mode === 'resize' ? '.sticky-resize' : '.sticky-grip', previousSticky: initial });
+      try {
+        if (moved) {
+          const dx = endEvent.clientX - origin.x;
+          const dy = endEvent.clientY - origin.y;
+          const geometry = normalizeSticky(mode === 'resize'
+            ? { ...initial, w: initial.w + dx / area.width, h: initial.h + dy / area.height }
+            : { ...initial, x: initial.x + dx / area.width, y: initial.y + dy / area.height });
+          live.anchor = { ...(live.anchor || {}), sticky: geometry };
+          applyStickyCardGeometry(card, area, geometry);
+          await enqueueStickyGeometrySave(live, geometry,
+            { focusSelector: mode === 'resize' ? '.sticky-resize' : '.sticky-grip', previousSticky: confirmed });
+        }
+      } finally {
+        releaseStickyDrag(entry);
+        if (!stickyDrags.size) renderStickyNotes();
       }
-      stickyPointerDepth = Math.max(0, stickyPointerDepth - 1);
-      if (stickyPointerDepth === 0) renderStickyNotes();
     };
     const cancel = () => {
-      if (finished) return;
+      if (finished || entry.settled) return;
       finished = true;
       target.removeEventListener('pointermove', move);
       target.removeEventListener('pointerup', finish);
       target.removeEventListener('pointercancel', cancel);
-      card.classList.remove('dragging', 'resizing');
-      stickyPointerDepth = Math.max(0, stickyPointerDepth - 1);
-      renderStickyNotes();
+      target.removeEventListener('lostpointercapture', lost);
+      releaseStickyDrag(entry);
+      if (!stickyDrags.size) renderStickyNotes();
     };
+    const lost = () => cancel();
     target.addEventListener('pointermove', move);
     target.addEventListener('pointerup', finish);
     target.addEventListener('pointercancel', cancel);
+    target.addEventListener('lostpointercapture', lost);
   };
   grip.addEventListener('pointerdown', (event) => start(event, 'move'));
   resize.addEventListener('pointerdown', (event) => start(event, 'resize'));
@@ -3942,7 +3999,7 @@ function bindStickyGeometry(card, annotation, grip, resize) {
     event.stopPropagation();
     const live = state.annotations.find((item) => String(item.id) === String(annotation.id)) || annotation;
     const current = normalizeSticky(live.anchor?.sticky);
-    if (!keyboardOrigin) keyboardOrigin = current;
+    if (!keyboardOrigin) keyboardOrigin = confirmedStickyGeometry(live.id) || current;
     const step = event.shiftKey ? 0.05 : 0.01;
     const next = mode === 'resize'
       ? normalizeSticky({ ...current,
@@ -4674,8 +4731,13 @@ async function saveProgress() {
 }
 
 let announcedEpubChapter = null;
+let stickyEpubHref = null;
 function updateEpubLocation(progress, announce = true) {
   const href = (progress?.href || '').split('#')[0];
+  if (href && href !== stickyEpubHref) {
+    if (stickyEpubHref !== null) resetStickyDrags();
+    stickyEpubHref = href;
+  }
   const chapter = epubChapterLabel(href);
   pageLabel.textContent = `${chapter ? `${chapter} · ` : ''}${progress?.percent || 0}%`;
   $('footerLocation').textContent = `${progress?.percent || 0}%`;
@@ -5075,6 +5137,8 @@ async function openBook(book, options = {}) {
 }
 
 async function closeReader() {
+  resetStickyDrags();
+  stickyConfirmed.clear();
   resetTranslationPanel({ close: true });
   closeAiPanel();
   $('epubTargetBadge')?.setAttribute('hidden', '');
@@ -5509,13 +5573,14 @@ async function syncOfflineAnnotations() {
 }
 
 async function syncReaderAnnotations(assetId, ownerId = annotationOwnerId()) {
-  if (String(assetId || '').startsWith('local:') || state.localDocument) return;
-  await syncOfflineAnnotations();
+  if (String(assetId || '').startsWith('local:') || state.localDocument) return null;
+  const sync = await syncOfflineAnnotations();
   const items = await listLocalAnnotations(assetId, ownerId);
-  if (state.book?.asset_id !== assetId || annotationOwnerId() !== ownerId) return;
+  if (state.book?.asset_id !== assetId || annotationOwnerId() !== ownerId) return sync;
   state.annotations = items;
   if (!notesList.querySelector('.note-edit')) renderNotes();
   if (!state.epubMode) renderHighlights();
+  return sync;
 }
 
 async function loadAnnotationsFor(assetId, offline) {
@@ -5603,6 +5668,8 @@ async function saveHighlight() {
 }
 
 async function deleteAnnotation(id, options = {}) {
+  resetStickyDrags();
+  stickyConfirmed.delete(String(id));
   const annotation = state.annotations.find(item => item.id === id);
   if (!annotation) return false;
   if (state.localDocument?.id) {
