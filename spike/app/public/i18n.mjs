@@ -928,6 +928,7 @@ const DICT = {
   "belge silindi.": "documents deleted.",
   "1 belge silinemedi.": "1 document could not be deleted.",
   "belge silinemedi.": "documents could not be deleted.",
+  "Seçilen belge zaten silinmişti.": "The selected document was already deleted.",
   "Seçilen belgeler zaten silinmişti.": "The selected documents were already deleted.",
   "Devam et": "Continue",
   "OKUMAYA DEVAM ET": "CONTINUE READING",

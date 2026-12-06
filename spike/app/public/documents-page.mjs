@@ -423,7 +423,7 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
     const parts = [];
     if (deleted) parts.push(countText(deleted, '1 belge silindi.', 'belge silindi.'));
     if (failed) parts.push(countText(failed, '1 belge silinemedi.', 'belge silinemedi.'));
-    toast(parts.length ? parts.join(' ') : t('Seçilen belgeler zaten silinmişti.'));
+    toast(parts.length ? parts.join(' ') : t(picked.length === 1 ? 'Seçilen belge zaten silinmişti.' : 'Seçilen belgeler zaten silinmişti.'));
   }
 
   function statusClass(status) {

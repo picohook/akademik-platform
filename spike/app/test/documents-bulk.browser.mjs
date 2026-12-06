@@ -36,6 +36,7 @@ let serverLog = '';
 for (const stream of [server.stdout, server.stderr]) stream.on('data', (c) => { serverLog += c; });
 let browser, checks = 0;
 const check = (value, label) => { assert.ok(value, label); checks += 1; console.log('ok', label); };
+const same = (actual, expected, label) => { assert.deepEqual(actual, expected, label); checks += 1; console.log('ok', label); };
 
 const go = async (page, route) => {
   await page.evaluate((r) => { history.pushState({}, '', r); dispatchEvent(new PopStateEvent('popstate')); }, route);
@@ -76,16 +77,26 @@ try {
   await go(page, '/notes');
   check((await page.locator('#notesPage').innerText()).includes('alpha'), 'a note taken after the first visit is listed without a reload');
 
-  // The notes API fails: the error is shown and the notes already listed stay (a failed request is not an empty list).
+  // The notes API fails: the error is shown and the notes already listed stay, the catalogue ones included
+  // (a failed request is not an empty list). One catalogue note is served first so there is one to keep.
+  const catalogueNote = { id: 'cat-note-1', asset_id: '99999999-9999-9999-9999-999999999999', note: 'catalogue note text', selected_text: 'catalogue quote', created_at: '2026-12-06T08:00:00Z' };
+  await page.route('**/api/annotations/v1?all=1', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([catalogueNote]) }));
+  await go(page, '/documents');
+  await go(page, '/notes');
+  check((await page.locator('#notesPage').innerText()).includes('catalogue note text'), 'a catalogue note is listed');
+  await page.unroute('**/api/annotations/v1?all=1');
   await page.route('**/api/annotations/v1?all=1', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }));
   await go(page, '/documents');
   await go(page, '/notes');
   check(await page.locator('#notesPage .docs-error').isVisible(), 'a failed notes request shows an error');
-  check((await page.locator('#notesPage').innerText()).includes('alpha'), 'the notes already listed stay when the request fails');
+  const afterError = await page.locator('#notesPage').innerText();
+  check(afterError.includes('catalogue note text'), 'the catalogue note already listed stays when the request fails');
+  check(afterError.includes('alpha'), 'the local note stays too');
   await page.unroute('**/api/annotations/v1?all=1');
   await go(page, '/documents');
   await go(page, '/notes');
   check(await page.locator('#notesPage .docs-error').count() === 0, 'the error is gone after the next successful load');
+  check(!(await page.locator('#notesPage').innerText()).includes('catalogue note text'), 'and the list follows the server again');
 
   await addFile(page, files[1]); await page.locator('#closeReader').click();
   await addFile(page, files[2]); await page.locator('#closeReader').click();
@@ -141,6 +152,44 @@ try {
   check(message.includes('cannot be undone') && message.includes('(1)') && message.includes('The selected document will'), 'the confirmation says it cannot be undone and how many, in the singular for one');
   check(await rowCount(page) === 2, 'only the ticked document was deleted');
   check((await page.locator('#toast').innerText()).trim() === '1 document deleted.', `the English message for one document is singular (got "${(await page.locator('#toast').innerText()).trim()}")`);
+
+  // Documents that are already gone when "delete" is pressed (deleted in another tab, say): one or several.
+  for (const name of ['delta', 'epsilon', 'zeta']) {
+    const file = path.join(temp, `${name}.pdf`);
+    await makePdf(file, `${name} document text`);
+    await addFile(page, file); await page.locator('#closeReader').click();
+  }
+  await go(page, '/documents');
+  check(await rowCount(page) === 5, 'three more documents are listed');
+  const dropBehindTheScenes = (name) => page.evaluate(async (key) => {
+    await new Promise((resolve, reject) => {
+      const open = indexedDB.open('libread-local-documents');
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        const tx = db.transaction('documents', 'readwrite');
+        tx.objectStore('documents').delete(key);
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => reject(tx.error);
+      };
+    });
+  }, name);
+  const rowKey = (name) => page.locator('#localDocsList tbody tr', { hasText: name }).first().getAttribute('data-key');
+  const tick = (name) => page.locator('#localDocsList tbody tr', { hasText: name }).first().locator('.docs-check').check();
+  const deleteAndRead = async () => {
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.locator('#docDeleteSelected').click();
+    await page.waitForTimeout(1200);
+    return (await page.locator('#toast').innerText()).trim();
+  };
+  await tick('delta');
+  await dropBehindTheScenes((await rowKey('delta')).slice(2));
+  same(await deleteAndRead(), 'The selected document was already deleted.', 'one document that was already gone: singular message');
+  await tick('epsilon'); await tick('zeta');
+  await dropBehindTheScenes((await rowKey('epsilon')).slice(2));
+  await dropBehindTheScenes((await rowKey('zeta')).slice(2));
+  same(await deleteAndRead(), 'The selected documents were already deleted.', 'several documents that were already gone: plural message');
+  check(await rowCount(page) === 2, 'the list follows the stored documents again');
 
   // One delete fails (the database refuses it): the other goes, and the message counts both.
   await page.locator('#docSelectAll').check();
