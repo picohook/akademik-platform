@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MAX_SENTENCE_CHARS, RATES, createReadAloud, detectLanguage, pickVoice, splitSentences, voiceLanguages, voicesFor, wordAt, wordRanges } from '../public/read-aloud.mjs';
+import { MAX_SENTENCE_CHARS, RATES, createReadAloud, detectLanguage, pickVoice, readingLanguageKey, splitSentences, usableLangTag, voiceLanguages, voicesFor, wordAt, wordRanges } from '../public/read-aloud.mjs';
 import { domPoint, isPageNumberText, normalizeBandText, spokenWithMap } from '../public/read-aloud-sources.mjs';
 
 // Read aloud: segmentation, voice choice and the playback controller, against a fake speech engine
@@ -638,4 +638,59 @@ test('the languages of the installed voices, once each, in the order seen', () =
   assert.deepEqual(voiceLanguages(voices), ['tr', 'en', 'de']);
   assert.deepEqual(voiceLanguages(null), []);
   assert.deepEqual(voicesFor(voices, 'en').length, 2);
+});
+
+// ---- more of the same: the other languages, the thresholds, language tags ---------------
+
+SAMPLES.it = 'La storia della biblioteca è strettamente legata allo sviluppo della scrittura e non è stata plasmata solo dai bisogni delle persone che la usavano. Nei primi tempi le raccolte erano piccole e venivano custodite dai sacerdoti, ma con il passare del tempo l\'idea che la conoscenza potesse essere condivisa con il pubblico è diventata più importante di quanto fosse prima. Per questo molte delle grandi biblioteche sono state costruite da sovrani che volevano essere ricordati per ciò che avevano raccolto.';
+SAMPLES.pt = 'A história da biblioteca está ligada ao desenvolvimento da escrita e foi moldada pelas necessidades das pessoas que a usavam. Nos primeiros tempos, as coleções eram pequenas e eram guardadas por sacerdotes, mas com o passar do tempo a ideia de que o conhecimento podia ser partilhado com o público tornou-se mais importante do que era antes. Por isso, muitas das grandes bibliotecas foram construídas por governantes que queriam ser lembrados pelo que tinham reunido.';
+
+test('Italian and Portuguese are told from the other Romance languages', () => {
+  assert.equal(detectLanguage(SAMPLES.it), 'it');
+  assert.equal(detectLanguage(SAMPLES.pt), 'pt');
+});
+
+// n words in all, `hits` of them common words of the given list, the rest a word that is nobody's common word
+const mixture = (hits, total, ...lists) => {
+  const words = [];
+  lists.forEach(([list, count]) => { for (let i = 0; i < count; i += 1) words.push(list[i % list.length]); });
+  while (words.length < total) words.push('library');
+  return words.slice(0, total).join(' ');
+};
+const EN_WORDS = ['the', 'which', 'would', 'there', 'these', 'those', 'than', 'such', 'when'];
+const DE_WORDS = ['nicht', 'eine', 'mit', 'auch', 'dem', 'über'];
+
+test('the thresholds: 40 words, a tenth of them common words, 1.4 times the runner-up', () => {
+  assert.equal(detectLanguage(Array(39).fill('which').join(' ')), '', '39 words are too few');
+  assert.equal(detectLanguage(Array(40).fill('which').join(' ')), 'en', '40 words are enough');
+  assert.equal(detectLanguage(mixture(4, 40, [EN_WORDS, 4])), 'en', 'exactly a tenth is enough');
+  assert.equal(detectLanguage(mixture(3, 40, [EN_WORDS, 3])), '', 'under a tenth is not');
+  assert.equal(detectLanguage(mixture(0, 40, [EN_WORDS, 20], [DE_WORDS, 20])), '', 'two languages in equal share: not guessed');
+  assert.equal(detectLanguage(mixture(0, 40, [EN_WORDS, 7], [DE_WORDS, 6])), '', 'a lead of less than 1.4 times is not enough');
+  assert.equal(detectLanguage(mixture(0, 40, [EN_WORDS, 9], [DE_WORDS, 6])), 'en', 'a lead of more than 1.4 times is');
+});
+
+test('a Russian or Arabic text is told by script, from 120 letters on, without the 40-word minimum', () => {
+  const short = 'Библиотека читальный зал каталог учебник журнал словарь энциклопедия справочник';
+  const longer = 'Электронная библиотека университета предоставляет студентам доступ к учебникам журналам словарям энциклопедиям справочникам и другим изданиям';
+  assert.ok(short.match(/\p{L}/gu).length < 120);
+  assert.equal(detectLanguage(short), '');
+  assert.ok(longer.match(/\p{L}/gu).length >= 120 && longer.split(' ').length < 40);
+  assert.equal(detectLanguage(longer), 'ru');
+});
+
+test('language tags: "und", "zxx" and the like are no language', () => {
+  assert.equal(usableLangTag('en-GB'), 'en');
+  assert.equal(usableLangTag('TR'), 'tr');
+  assert.equal(usableLangTag('fil'), 'fil');
+  for (const tag of ['und', 'zxx', 'mul', 'mis', 'qaa', 'qtz', '', null, undefined, 'x', 'english', '123']) assert.equal(usableLangTag(tag), '', String(tag));
+});
+
+test('the variants of one work do not share a reading language', () => {
+  const english = { id: 'work-a', asset_id: 'asset-en', language: 'en' };
+  const turkish = { ...english, asset_id: 'asset-tr', language: 'tr' };
+  assert.notEqual(readingLanguageKey(english), readingLanguageKey(turkish));
+  assert.equal(readingLanguageKey(english), readingLanguageKey({ ...english }));
+  assert.notEqual(readingLanguageKey({ id: 'local:1', source: 'local' }), readingLanguageKey({ id: 'local:2', source: 'local' }));
+  assert.equal(readingLanguageKey(null), '');
 });

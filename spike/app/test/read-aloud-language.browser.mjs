@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import JSZip from 'jszip';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 
 // "Sesli oku" on the reader's OWN documents: the language is read from the text, the voice list
@@ -47,11 +48,37 @@ async function makePdf(lines, file) {
   return target;
 }
 
+const TURKISH_FULL = [
+  'Kütüphanelerin tarihi, yazının gelişimiyle yakından ilgilidir ve onu kullanan insanların ihtiyaçlarıyla şekillenmiştir.',
+  'İlk dönemlerde koleksiyonlar küçüktü ve rahipler tarafından korunuyordu, ancak zamanla bilginin halkla paylaşılabileceği fikri daha önemli hale geldi.',
+  'Bu nedenle büyük kütüphanelerin çoğu, topladıklarıyla anılmak isteyen hükümdarlar tarafından yaptırılmıştır ve bir kısmı bugün de ziyaret edilebilir.',
+  'Bu bir deneme metnidir, ama her cümle bir şeyi anlatır.',
+];
+const GERMAN = [
+  'Die Geschichte der Bibliothek ist eng mit der Entwicklung der Schrift verbunden und wurde von den Bedürfnissen der Menschen geprägt, die sie nutzten.',
+  'In der frühesten Zeit waren die Sammlungen klein und wurden von Priestern verwahrt, aber mit der Zeit wurde die Idee, dass Wissen mit der Öffentlichkeit geteilt werden kann, wichtiger als sie es vorher war.',
+  'Deshalb wurden viele der großen Bibliotheken von Herrschern gebaut, die für das in Erinnerung bleiben wollten, was sie gesammelt hatten.',
+];
+// A one-chapter EPUB whose chapter carries `lang` (or none) as its own language label.
+async function makeEpub(file, lang, sentences) {
+  const attr = lang ? ` lang="${lang}"` : '';
+  const zip = new JSZip();
+  zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
+  zip.file('META-INF/container.xml', '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
+  zip.file('OEBPS/content.opf', `<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">ra-lang-${lang || 'none'}</dc:identifier><dc:title>Language test ${lang || 'none'}</dc:title><dc:language>${lang && lang !== 'und' ? lang : 'en'}</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>`);
+  zip.file('OEBPS/nav.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="c1.xhtml">One</a></li></ol></nav></body></html>');
+  zip.file('OEBPS/c1.xhtml', `<html xmlns="http://www.w3.org/1999/xhtml"${attr}><head><title>One</title></head><body><p>${sentences.join('</p><p>')}</p></body></html>`);
+  const target = path.join(tmp, file);
+  await writeFile(target, await zip.generateAsync({ type: 'nodebuffer' }));
+  return target;
+}
+
 const FAKE_SPEECH = () => {
   const voices = [
     { name: 'Voice Turkce', lang: 'tr-TR', voiceURI: 'tr-1', localService: true, default: true },
     { name: 'Voice English One', lang: 'en-US', voiceURI: 'en-1', localService: true },
     { name: 'Voice English Two', lang: 'en-GB', voiceURI: 'en-2', localService: true },
+    { name: 'Voice English Online', lang: 'en-US', voiceURI: 'en-remote', localService: false },
     { name: 'Voice Deutsch', lang: 'de-DE', voiceURI: 'de-1', localService: true },
   ];
   window.__spoken = [];
@@ -63,7 +90,7 @@ const FAKE_SPEECH = () => {
       window.__spoken.push({ text: u.text, lang: u.lang, voice: u.voice ? u.voice.voiceURI : null });
       current = u;
       setTimeout(() => { if (current === u) u.onstart?.({}); }, 5);
-      setTimeout(() => { if (current === u) { current = null; u.onend?.({}); } }, 400);
+      setTimeout(() => { if (current === u) { current = null; u.onend?.({}); } }, window.__speechMs || 400);
     },
     cancel() { if (current) { const u = current; current = null; u.onerror?.({ error: 'canceled' }); } },
     addEventListener() {}, removeEventListener() {},
@@ -105,25 +132,38 @@ async function openOwnDocument(page, file) {
   await page.waitForTimeout(300);
   await page.locator('#localDocsMode').selectOption('persist');
   await page.locator('#localDocsOpen').click();
-  try { await page.locator('#textLayer span').first().waitFor({ timeout: 20000 }); } catch (error) {
+  // an EPUB reports its first location a moment after it is drawn; reading that starts before it would be paused by it
+  const isEpub = file.endsWith('.epub');
+  const ready = isEpub ? page.locator('#epubView iframe').first() : page.locator('#textLayer span').first();
+  try { await ready.waitFor({ timeout: 20000 }); } catch (error) {
     console.error('reader visible:', await page.locator('#reader').isVisible(), '| error:', await page.locator('#localDocsError').textContent().catch(() => ''), '| url:', page.url());
     await page.screenshot({ path: path.join(tmp, 'open-failed.png') });
     throw error;
   }
+  if (isEpub) await page.waitForTimeout(3500);
 }
 const voiceOptions = (page) => page.locator('#raVoice option').evaluateAll((nodes) => nodes.filter((n) => n.value).map((n) => n.value));
 const langOptions = (page) => page.locator('#raLang option').evaluateAll((nodes) => nodes.map((n) => n.value));
 const spoken = (page) => page.evaluate(() => window.__spoken);
 const waitSpoken = (page, count) => page.waitForFunction((n) => window.__spoken.length >= n, count, { timeout: 15000 });
 
+// The dev server limits logins per address, so the first session signs in and the others reuse its cookie.
+let authState = null;
 async function session(lang, file, run) {
-  const context = await browser.newContext();
+  const context = await browser.newContext(authState ? { storageState: authState } : {});
   const page = await context.newPage();
   await page.addInitScript(FAKE_SPEECH);
   await page.addInitScript((value) => { try { localStorage.setItem('akademikLang', value); } catch { /* noop */ } }, lang);
   const errors = [];
   page.on('pageerror', (error) => errors.push(String(error)));
-  await login(page, lang);
+  if (authState) {
+    await page.goto(`${base}/?lang=${lang}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => document.querySelector('#loginScreen')?.hidden === true, { timeout: 30000 });
+    await page.waitForTimeout(600);
+  } else {
+    await login(page, lang);
+    authState = await context.storageState();
+  }
   await openOwnDocument(page, file);
   await run(page);
   same(errors, [], 'no page errors');
@@ -143,7 +183,7 @@ try {
     const first = (await spoken(page))[0];
     check(first.lang.toLowerCase().startsWith('en'), `English document is spoken in English, not Turkish (got "${first.lang}")`);
     check(['en-1', 'en-2'].includes(first.voice), `an English voice was used (got ${first.voice})`);
-    same(await voiceOptions(page), ['en-1', 'en-2'], 'the voice list shows both English voices, and no Turkish one');
+    same(await voiceOptions(page), ['en-1', 'en-2', 'en-remote'], 'the voice list shows the English voices (the online one too, which is never chosen by itself), and no Turkish one');
     same(await langOptions(page), ['', 'tr', 'en', 'de'], 'the language list: Automatic, then every language the device can speak');
     same(await page.locator('#raLang').inputValue(), '', 'language stays on Automatic');
     const autoLabel = await page.locator('#raLang option').first().textContent();
@@ -159,7 +199,18 @@ try {
     const after = (await spoken(page)).slice(before);
     check(after.some((u) => u.lang.toLowerCase().startsWith('de') && u.voice === 'de-1'), 'the next sentence is spoken with the German voice');
     await page.locator('#raLang').selectOption('');
-    same(await voiceOptions(page), ['en-1', 'en-2'], 'back to Automatic: English again');
+    same(await voiceOptions(page), ['en-1', 'en-2', 'en-remote'], 'back to Automatic: English again');
+    same(await page.locator('#raVoice').inputValue(), '', 'the voice stays on Automatic');
+    // an online voice is still only used after the reader agreed: declining keeps Automatic, and nothing was spoken with it
+    page.once('dialog', (dialog) => dialog.dismiss());
+    await page.locator('#raVoice').selectOption('en-remote');
+    same(await page.locator('#raVoice').inputValue(), '', 'declining the online voice keeps Automatic');
+    await page.locator('#raLang').selectOption('de');
+    await page.locator('#raLang').selectOption('');
+    same(await page.locator('#raVoice').inputValue(), '', 'changing the language never selects the online voice');
+    const mark = (await spoken(page)).length;
+    await waitSpoken(page, mark + 1);
+    check((await spoken(page)).every((u) => u.voice !== 'en-remote'), 'no sentence was spoken with the online voice');
   });
 
   // Negative control: a Turkish document of the reader's own is still read in Turkish, English interface.
@@ -170,6 +221,38 @@ try {
     check(first.lang.toLowerCase().startsWith('tr') && first.voice === 'tr-1', `Turkish document keeps its Turkish voice (got ${first.lang}/${first.voice})`);
     same(await voiceOptions(page), ['tr-1'], 'only the Turkish voice is listed');
     check((await page.locator('#raLang option').first().textContent()).includes('Automatic'), 'Automatic is labelled in English');
+  });
+
+  // EPUB: the language label of a chapter is only a fallback. The reader rewrites that label to its own language
+  // ('tr' for a document of the reader's own, see labelEpubFrames), so the text has to decide, and the reader's pick
+  // wins over both. Each EPUB below carries a different label in its file; what reaches the speech is judged.
+  const labelledEn = await makeEpub('wrong-label.epub', 'en', TURKISH_FULL);
+  await session('en', labelledEn, async (page) => {
+    await page.locator('#raBtn').click();
+    await waitSpoken(page, 1);
+    const first = (await spoken(page))[0];
+    check(first.lang.toLowerCase().startsWith('tr') && first.voice === 'tr-1', `a Turkish EPUB whose file says "en" is read in Turkish (got ${first.lang}/${first.voice})`);
+    same(await voiceOptions(page), ['tr-1'], 'its voice list is Turkish');
+  });
+  const undLabel = await makeEpub('und-label.epub', 'und', ENGLISH);
+  await session('tr', undLabel, async (page) => {
+    await page.locator('#raBtn').click();
+    await waitSpoken(page, 1);
+    const first = (await spoken(page))[0];
+    check(first.lang.toLowerCase().startsWith('en') && ['en-1', 'en-2'].includes(first.voice), `an English EPUB whose file says "und" (and which the reader labels Turkish) is read in English (got ${first.lang}/${first.voice})`);
+    check((await voiceOptions(page)).length > 0, 'its voice list is not empty');
+  });
+  const rightLabel = await makeEpub('right-label.epub', 'de', GERMAN);
+  await session('tr', rightLabel, async (page) => {
+    await page.evaluate(() => { window.__speechMs = 3000; });
+    await page.locator('#raBtn').click();
+    await waitSpoken(page, 1);
+    check((await spoken(page))[0].voice === 'de-1', 'a German EPUB is read with the German voice');
+    await page.locator('#raMoreLabel').click();
+    await page.locator('#raLang').selectOption('en');
+    const before = (await spoken(page)).length;
+    await waitSpoken(page, before + 1);
+    check((await spoken(page)).slice(before).some((u) => u.lang.toLowerCase().startsWith('en')), 'the reader\'s pick wins over the text and the chapter label');
   });
 
   console.log(JSON.stringify({ passed: true, checks }, null, 2));

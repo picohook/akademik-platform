@@ -121,6 +121,22 @@ export function voicesFor(voices, lang) {
   return (voices || []).filter((voice) => baseLang(voice.lang) === want);
 }
 
+// A language tag worth acting on: 'en-GB' -> 'en'. Empty for tags that say "no language" (und, zxx, mul, mis,
+// the private-use range) and for anything that is not a 2-3 letter code.
+export function usableLangTag(tag) {
+  const code = String(tag || '').toLowerCase().replace('_', '-').split('-')[0];
+  if (!/^[a-z]{2,3}$/.test(code)) return '';
+  if (['und', 'zxx', 'mul', 'mis'].includes(code) || /^q[a-t][a-z]$/.test(code)) return '';
+  return code;
+}
+
+// What a reading language (detected, or picked by hand) belongs to. The variants of one work share `id`
+// and differ in `asset_id` and `language`, so the key must tell them apart.
+export function readingLanguageKey(book) {
+  if (!book) return '';
+  return [book.asset_id || book.id || '', book.language || '', book.source || ''].join('|');
+}
+
 // The base languages the installed voices speak, in the order first seen: ['tr', 'en', ...].
 export function voiceLanguages(voices) {
   const seen = [];

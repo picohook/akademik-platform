@@ -24,7 +24,7 @@ import {
   deleteLocalDocumentNote, saveLocalDocumentProgress, getLocalDocumentProgress,
   exportLocalData, importLocalData, hashFile,
 } from '/local-documents.mjs';
-import { RATES, createBrowserSpeech, createReadAloud, detectLanguage, isLocalVoice, voiceLanguages, voicesFor } from '/read-aloud.mjs';
+import { RATES, createBrowserSpeech, createReadAloud, detectLanguage, isLocalVoice, readingLanguageKey, usableLangTag, voiceLanguages, voicesFor } from '/read-aloud.mjs';
 import { createEpubSource, createPdfSource } from '/read-aloud-sources.mjs';
 
 // A page whose HTML is older than its scripts heals itself once. The HTML names its build in the script URL
@@ -1298,33 +1298,41 @@ async function raBandTexts(page) {
 }
 // The language the book is read in. A catalogue book carries its own language. A document the reader
 // brought along does not (its "tr" is only a placeholder), so it is read from the text itself; the
-// reader can also pick one by hand. Both are remembered per book, not per reading session.
-let raLangBookId = '';
+// reader can also pick one by hand. Both belong to one book variant, not to the reading session: another
+// variant of the same work (other asset, other language) starts over.
+let raLangKey = '';
 let raDetected = '';
+let raHintLang = '';
 let raLangChoice = '';
 const raBaseLang = (value) => String(value || '').toLowerCase().split(/[-_]/)[0];
 function raBookSync() {
-  const id = String(state.book?.id || '');
-  if (id === raLangBookId) return;
-  raLangBookId = id;
+  const key = readingLanguageKey(state.book);
+  if (key === raLangKey) return;
+  raLangKey = key;
   raDetected = '';
+  raHintLang = '';
   raLangChoice = '';
 }
 const raAutoDetects = () => state.book?.source === 'local' || !state.book?.language;
 function raLang() {
   raBookSync();
   const own = state.book?.source === 'local' ? '' : state.book?.language;
-  return raBaseLang(raLangChoice || raDetected || own || getLang() || 'tr');
+  return raBaseLang(raLangChoice || raDetected || own || raHintLang || getLang() || 'tr');
 }
-// The text of a page or chapter has been read: the first time it is long enough to tell, the language is fixed.
+// The text of a page or chapter has been read. The first time it is long enough to tell, the language is
+// fixed. A chapter's own label (EPUB) is only a fallback until then: it can be wrong, and "und" is dropped.
+// Returns the language this text is to be read in when the reader or the text decided it, else ''.
 function raDetect(text, hint = '') {
   raBookSync();
-  if (raDetected || raLangChoice || !raAutoDetects()) return;
-  const markedLang = /^[a-z]{2,3}$/.test(raBaseLang(hint)) ? raBaseLang(hint) : '';
-  const found = markedLang || detectLanguage(text);
-  if (!found) return;
-  raDetected = found;
-  raApplyLang();
+  if (raLangChoice) return raLangChoice;
+  if (!raAutoDetects()) return '';
+  if (!raDetected) {
+    const found = detectLanguage(text);
+    const label = usableLangTag(hint);
+    if (found) { raDetected = found; raApplyLang(); }
+    else if (label && label !== raHintLang) { raHintLang = label; raApplyLang(); }
+  }
+  return raDetected;
 }
 // The language changed (detected, or picked): the voice list, the remembered voice and the sentence being read follow.
 function raApplyLang() {
@@ -1364,7 +1372,7 @@ async function raLayersFor(page) {
 }
 
 function raSource() {
-  if (state.epubMode) return createEpubSource({ getEngine: () => state.epubEngine, lang: raLang, onText: raDetect, guard: raGuard, skipChrome: raSkipChrome });
+  if (state.epubMode) return createEpubSource({ getEngine: () => state.epubEngine, lang: raLang, onText: raDetect, forcedLang: () => { raBookSync(); return raLangChoice; }, guard: raGuard, skipChrome: raSkipChrome });
   return createPdfSource({
     lang: raLang,
     onText: raDetect,
