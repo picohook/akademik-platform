@@ -1056,7 +1056,7 @@ html[data-edition="institution"][data-design="classic"] .lr-endorsement.lr-insti
 .sticky-note {
   --sticky-bg: #fff3b0;
   position: absolute; z-index: 1; display: flex; flex-direction: column;
-  min-width: 120px; min-height: 92px; max-width: 100%; max-height: 100%;
+  min-width: 96px; min-height: 56px; max-width: 100%; max-height: 100%;
   overflow: hidden; padding: 0; border: 1px solid rgba(60, 50, 20, .16); border-radius: 3px 3px 10px 3px;
   background: var(--sticky-bg); color: #2b2618; text-align: left;
   box-shadow: 0 7px 14px rgba(35, 28, 12, .16), 0 1px 2px rgba(35, 28, 12, .14);
@@ -1070,20 +1070,19 @@ html[data-edition="institution"][data-design="classic"] .lr-endorsement.lr-insti
 .sticky-note.lavender { --sticky-bg: #e9ddff; }
 .sticky-note.cream { --sticky-bg: #f7e8cf; }
 .sticky-note.translucent { background: color-mix(in srgb, var(--sticky-bg) 58%, transparent); }
-.sticky-note.translucent .sticky-body, .sticky-note.translucent .sticky-page { color: #2b2618; }
+.sticky-note.translucent .sticky-body { color: #2b2618; }
 .sticky-note.draft { outline: 2px dashed var(--accent); outline-offset: 2px; }
 .sticky-note:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .sticky-note.active { z-index: 3; }
 .sticky-note.dragging, .sticky-note.resizing { cursor: grabbing; user-select: none; }
-.sticky-grip { display: block; flex: 0 0 20px; width: 100%; min-height: 20px; padding: 0; border: 0; border-bottom: 1px solid rgba(60,50,20,.09); border-radius: 0; background: transparent; cursor: grab; touch-action: none; }
+.sticky-grip { display: block; flex: 0 0 24px; width: 100%; min-height: 24px; padding: 0; border: 0; border-bottom: 1px solid rgba(60,50,20,.09); border-radius: 0; background: transparent; cursor: grab; touch-action: none; }
 .sticky-grip:focus-visible, .sticky-resize:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .sticky-grip:active, .sticky-note.dragging .sticky-grip { cursor: grabbing; }
 .sticky-resize { position: absolute; right: 0; bottom: 0; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 0 0 9px 0; background: transparent; cursor: nwse-resize; touch-action: none; }
 .sticky-resize::before { content: ''; position: absolute; right: 5px; bottom: 5px; width: 11px; height: 11px; border-right: 2px solid #74664e; border-bottom: 2px solid #74664e; border-radius: 0 0 3px 0; pointer-events: none; }
 .sticky-note.resizing .sticky-resize { cursor: grabbing; }
-.sticky-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 7px 32px 3px 11px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.32; }
+.sticky-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 6px 30px 6px 10px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.32; }
 .sticky-body:empty::before { content: attr(data-empty); color: #786c52; }
-.sticky-page { flex: 0 0 auto; padding: 2px 32px 7px 11px; color: #6d604c; font-size: 10.5px; }
 .sticky-pin { position: absolute; right: 7px; top: 4px; font-size: 16px; line-height: 1; pointer-events: none; filter: drop-shadow(0 1px 1px #0003); }
 .sticky-note.translucent .sticky-grip { border-bottom-color: rgba(60,50,20,.18); }
 [data-theme="dark"] .sticky-note { color: #241f16; box-shadow: 0 7px 16px rgba(0,0,0,.34); }

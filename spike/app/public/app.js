@@ -3686,10 +3686,10 @@ async function updateAnnotation(id, changes, expected = state.annotations.find(i
 
 // ---- sticky notes -------------------------------------------------------------------------
 const STICKY_DEFAULT = { w: 0.28, h: 0.22 };
-const STICKY_MIN_W = 0.16;
-const STICKY_MIN_H = 0.14;
-const STICKY_RENDER_MIN_W = 160;
-const STICKY_RENDER_MIN_H = 140;
+const STICKY_MIN_W = 0.06;
+const STICKY_MIN_H = 0.05;
+const STICKY_RENDER_MIN_W = 96;
+const STICKY_RENDER_MIN_H = 56;
 const STICKY_MAX_W = 0.68;
 const STICKY_MAX_H = 0.62;
 const stickyGeometryQueues = new Map();
@@ -3703,9 +3703,17 @@ function stickyStorageKey() {
   try { return `stickyNotesHidden:${annotationOwnerId() || storageUserKey()}`; } catch { return 'stickyNotesHidden'; }
 }
 function stickyClamp(value, min, max) { return Math.min(max, Math.max(min, Number(value) || 0)); }
-function normalizeSticky(sticky = {}) {
-  const w = stickyClamp(sticky.w || STICKY_DEFAULT.w, STICKY_MIN_W, STICKY_MAX_W);
-  const h = stickyClamp(sticky.h || STICKY_DEFAULT.h, STICKY_MIN_H, STICKY_MAX_H);
+// With the page area given, the stored size never drops below what the card can actually draw
+// (STICKY_RENDER_MIN_*), so the saved size and the visible size stay the same.
+function normalizeSticky(sticky = {}, area = null) {
+  // A pixel floor that would not even fit under the maximum (a tiny page area) is ignored here, so the
+  // stored size never snaps to the maximum; the card is still drawn at its pixel minimum.
+  const floorW = area?.width ? STICKY_RENDER_MIN_W / area.width : 0;
+  const floorH = area?.height ? STICKY_RENDER_MIN_H / area.height : 0;
+  const minW = floorW > 0 && floorW <= STICKY_MAX_W ? Math.max(STICKY_MIN_W, floorW) : STICKY_MIN_W;
+  const minH = floorH > 0 && floorH <= STICKY_MAX_H ? Math.max(STICKY_MIN_H, floorH) : STICKY_MIN_H;
+  const w = stickyClamp(sticky.w || STICKY_DEFAULT.w, minW, STICKY_MAX_W);
+  const h = stickyClamp(sticky.h || STICKY_DEFAULT.h, minH, STICKY_MAX_H);
   return { v: 1, w, h,
     x: stickyClamp(sticky.x || 0, 0, 1 - w),
     y: stickyClamp(sticky.y || 0, 0, 1 - h),
@@ -3824,11 +3832,6 @@ function stickyCard(annotation) {
   if (sticky.pinned) { const pin = document.createElement('span'); pin.className = 'sticky-pin'; pin.setAttribute('aria-hidden', 'true'); pin.textContent = '📌'; card.appendChild(pin); }
   const body = document.createElement('div'); body.className = 'sticky-body'; body.textContent = annotation.note || t('Not yazmak için tıklayın');
   card.appendChild(body);
-  const page = document.createElement('span'); page.className = 'sticky-page';
-  page.textContent = annotation.anchor?.type === 'epub'
-    ? epubChapterLabel(annotation.anchor?.href) || t('EPUB')
-    : pdfPageText(annotation.anchor?.page);
-  card.appendChild(page);
   const resize = document.createElement('button');
   resize.type = 'button';
   resize.className = 'sticky-resize';
@@ -4014,7 +4017,7 @@ function bindStickyGeometry(card, annotation, grip, resize) {
       if (Math.abs(dx) + Math.abs(dy) > 2) moved = true;
       let next;
       if (mode === 'resize') {
-        next = normalizeSticky({ ...initial, w: initial.w + dx / area.width, h: initial.h + dy / area.height });
+        next = normalizeSticky({ ...initial, w: initial.w + dx / area.width, h: initial.h + dy / area.height }, area);
       } else {
         next = normalizeSticky({ ...initial, x: initial.x + dx / area.width, y: initial.y + dy / area.height });
       }
@@ -4034,7 +4037,7 @@ function bindStickyGeometry(card, annotation, grip, resize) {
           const dy = endEvent.clientY - origin.y;
           const geometry = normalizeSticky(mode === 'resize'
             ? { ...initial, w: initial.w + dx / area.width, h: initial.h + dy / area.height }
-            : { ...initial, x: initial.x + dx / area.width, y: initial.y + dy / area.height });
+            : { ...initial, x: initial.x + dx / area.width, y: initial.y + dy / area.height }, area);
           live.anchor = { ...(live.anchor || {}), sticky: geometry };
           applyStickyCardGeometry(card, area, geometry);
           await enqueueStickyGeometrySave(live, geometry,
@@ -4078,7 +4081,7 @@ function bindStickyGeometry(card, annotation, grip, resize) {
     const next = mode === 'resize'
       ? normalizeSticky({ ...current,
         w: current.w + (event.key === 'ArrowRight' ? step : event.key === 'ArrowLeft' ? -step : 0),
-        h: current.h + (event.key === 'ArrowDown' ? step : event.key === 'ArrowUp' ? -step : 0) })
+        h: current.h + (event.key === 'ArrowDown' ? step : event.key === 'ArrowUp' ? -step : 0) }, area)
       : normalizeSticky({ ...current,
         x: current.x + (event.key === 'ArrowRight' ? step : event.key === 'ArrowLeft' ? -step : 0),
         y: current.y + (event.key === 'ArrowDown' ? step : event.key === 'ArrowUp' ? -step : 0) });

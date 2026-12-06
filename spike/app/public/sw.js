@@ -83,7 +83,9 @@
 // index.html, read-aloud.mjs, read-aloud-sources.mjs): a cached v63 shell would pair the new script with the old panel.
 // v65: sticky note move/resize, keyboard handles and geometry persistence (app.js, styles.css,
 // i18n.mjs). A cached v64 shell would pair the old card markup with the new geometry code.
-const CACHE = 'akademik-shell-v65';
+// v66: compact sticky notes: no page label on the card and a much smaller minimum size (app.js, styles.css).
+// A cached v65 shell would keep the old 160x140 minimum and the label.
+const CACHE = 'akademik-shell-v66';
 const SHELL = [
   '/',
   '/styles.css',
