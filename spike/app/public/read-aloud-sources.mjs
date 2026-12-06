@@ -337,7 +337,11 @@ export function createEpubSource({ getEngine, lang, onText = () => {}, forcedLan
     const doc = contents?.document;
     if (!doc?.body) return null;
     const { text, nodes } = chapterText(doc, skipChrome());
-    const labelled = usableLangTag(doc.documentElement.getAttribute('lang') || doc.documentElement.getAttribute('xml:lang') || '');
+    // The label the publisher put on the chapter (the reader rewrites `lang` to its own language and keeps the original
+    // in data-publisher-lang), else the language of the whole book from its package file.
+    const root = doc.documentElement;
+    const own = root.hasAttribute('data-publisher-lang') ? root.getAttribute('data-publisher-lang') : (root.getAttribute('lang') || root.getAttribute('xml:lang') || '');
+    const labelled = usableLangTag(own) || usableLangTag(engine.book?.packaging?.metadata?.language);
     // The reader's pick, or what the text itself shows for a document without a trustworthy label, wins over the
     // chapter's own label; "und" and the like are no label at all.
     let decided = '';

@@ -60,12 +60,12 @@ const GERMAN = [
   'Deshalb wurden viele der großen Bibliotheken von Herrschern gebaut, die für das in Erinnerung bleiben wollten, was sie gesammelt hatten.',
 ];
 // A one-chapter EPUB whose chapter carries `lang` (or none) as its own language label.
-async function makeEpub(file, lang, sentences) {
+async function makeEpub(file, lang, sentences, opfLang = lang && lang !== 'und' ? lang : 'en') {
   const attr = lang ? ` lang="${lang}"` : '';
   const zip = new JSZip();
   zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
   zip.file('META-INF/container.xml', '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
-  zip.file('OEBPS/content.opf', `<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">ra-lang-${lang || 'none'}</dc:identifier><dc:title>Language test ${lang || 'none'}</dc:title><dc:language>${lang && lang !== 'und' ? lang : 'en'}</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>`);
+  zip.file('OEBPS/content.opf', `<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">ra-lang-${lang || 'none'}</dc:identifier><dc:title>Language test ${lang || 'none'}</dc:title><dc:language>${opfLang}</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>`);
   zip.file('OEBPS/nav.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="c1.xhtml">One</a></li></ol></nav></body></html>');
   zip.file('OEBPS/c1.xhtml', `<html xmlns="http://www.w3.org/1999/xhtml"${attr}><head><title>One</title></head><body><p>${sentences.join('</p><p>')}</p></body></html>`);
   const target = path.join(tmp, file);
@@ -253,6 +253,32 @@ try {
     const before = (await spoken(page)).length;
     await waitSpoken(page, before + 1);
     check((await spoken(page)).slice(before).some((u) => u.lang.toLowerCase().startsWith('en')), 'the reader\'s pick wins over the text and the chapter label');
+  });
+
+  // A chapter too short for the text to tell: the publisher's own labels are all there is (the reader's rewritten
+  // 'tr'/'en' label is not one of them): the chapter's own label first, then the language of the whole book.
+  const SHORT_DE = ['Das ist ein kurzer Satz.', 'Er hat nur wenige Wörter.'];
+  const shortChapterLabel = await makeEpub('short-chapter-label.epub', 'de', SHORT_DE, 'en');
+  await session('tr', shortChapterLabel, async (page) => {
+    await page.locator('#raBtn').click();
+    await waitSpoken(page, 1);
+    const first = (await spoken(page))[0];
+    check(first.lang.toLowerCase().startsWith('de') && first.voice === 'de-1', `a short chapter whose file says "de" is read in German, not in the reader's Turkish (got ${first.lang}/${first.voice})`);
+    same(await voiceOptions(page), ['de-1'], 'its voice list is German');
+  });
+  const shortBookLabel = await makeEpub('short-book-label.epub', '', SHORT_DE, 'de');
+  await session('tr', shortBookLabel, async (page) => {
+    await page.locator('#raBtn').click();
+    await waitSpoken(page, 1);
+    const first = (await spoken(page))[0];
+    check(first.lang.toLowerCase().startsWith('de') && first.voice === 'de-1', `a short chapter without a label takes the language of the book file (got ${first.lang}/${first.voice})`);
+  });
+  const shortNothing = await makeEpub('short-no-label.epub', '', ['This sentence is short.', 'It has very few words.'], 'und');
+  await session('en', shortNothing, async (page) => {
+    await page.locator('#raBtn').click();
+    await waitSpoken(page, 1);
+    const first = (await spoken(page))[0];
+    check(first.lang.toLowerCase().startsWith('en'), `with no label anywhere the interface language is used (got ${first.lang})`);
   });
 
   console.log(JSON.stringify({ passed: true, checks }, null, 2));

@@ -4538,9 +4538,13 @@ function labelEpubFrames() {
       frame.addEventListener('load', labelEpubFrames);
     }
     try {
-      frame.contentDocument.documentElement.lang = lang;
-      frame.contentDocument.documentElement.setAttribute('lang', lang);
-      frame.contentDocument.documentElement.setAttribute('xml:lang', lang);
+      const root = frame.contentDocument.documentElement;
+      // The publisher's own label is kept aside before it is replaced: read aloud falls back on it when a chapter is too
+      // short to tell its language from the text.
+      if (!root.hasAttribute('data-publisher-lang')) root.setAttribute('data-publisher-lang', root.getAttribute('lang') || root.getAttribute('xml:lang') || '');
+      root.lang = lang;
+      root.setAttribute('lang', lang);
+      root.setAttribute('xml:lang', lang);
     } catch { /* sandboxed frame */ }
   }
 }
