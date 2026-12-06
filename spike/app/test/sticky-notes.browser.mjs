@@ -301,6 +301,12 @@ try {
   await page.waitForTimeout(1500);
   const keyboardSmallest = await page.locator('#stickyLayer .sticky-note').first().boundingBox();
   check(keyboardSmallest.width >= 95 && keyboardSmallest.height >= 55, 'keyboard shrinking stops at the same minimum');
+  const storedSmall = await readStickyGeometry();
+  const wrapBox = await page.locator('#pageWrap').boundingBox();
+  check(storedSmall && Math.abs(storedSmall.w * wrapBox.width - keyboardSmallest.width) <= 3 && storedSmall.w < 0.68,
+    'at the minimum the saved size matches the drawn size (not snapped to the maximum)');
+  check(await page.locator('#stickyLayer .sticky-note .sticky-grip').first().evaluate((el) => el.getBoundingClientRect().height >= 23.5),
+    'the move handle is at least 24 px tall');
 
   // a large drag keeps the whole card inside the visible page area
   await dragBy(page.locator('#stickyLayer .sticky-note').first().locator('.sticky-grip'), 3000, 3000);

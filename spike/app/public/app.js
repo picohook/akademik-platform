@@ -3706,8 +3706,12 @@ function stickyClamp(value, min, max) { return Math.min(max, Math.max(min, Numbe
 // With the page area given, the stored size never drops below what the card can actually draw
 // (STICKY_RENDER_MIN_*), so the saved size and the visible size stay the same.
 function normalizeSticky(sticky = {}, area = null) {
-  const minW = area?.width ? Math.max(STICKY_MIN_W, STICKY_RENDER_MIN_W / area.width) : STICKY_MIN_W;
-  const minH = area?.height ? Math.max(STICKY_MIN_H, STICKY_RENDER_MIN_H / area.height) : STICKY_MIN_H;
+  // A pixel floor that would not even fit under the maximum (a tiny page area) is ignored here, so the
+  // stored size never snaps to the maximum; the card is still drawn at its pixel minimum.
+  const floorW = area?.width ? STICKY_RENDER_MIN_W / area.width : 0;
+  const floorH = area?.height ? STICKY_RENDER_MIN_H / area.height : 0;
+  const minW = floorW > 0 && floorW <= STICKY_MAX_W ? Math.max(STICKY_MIN_W, floorW) : STICKY_MIN_W;
+  const minH = floorH > 0 && floorH <= STICKY_MAX_H ? Math.max(STICKY_MIN_H, floorH) : STICKY_MIN_H;
   const w = stickyClamp(sticky.w || STICKY_DEFAULT.w, minW, STICKY_MAX_W);
   const h = stickyClamp(sticky.h || STICKY_DEFAULT.h, minH, STICKY_MAX_H);
   return { v: 1, w, h,
