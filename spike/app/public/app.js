@@ -24,7 +24,7 @@ import {
   deleteLocalDocumentNote, saveLocalDocumentProgress, getLocalDocumentProgress,
   exportLocalData, importLocalData, hashFile,
 } from '/local-documents.mjs';
-import { RATES, createBrowserSpeech, createReadAloud, isLocalVoice, voicesFor } from '/read-aloud.mjs';
+import { RATES, createBrowserSpeech, createReadAloud, detectLanguage, isLocalVoice, readingLanguageKey, usableLangTag, voiceLanguages, voicesFor } from '/read-aloud.mjs';
 import { createEpubSource, createPdfSource } from '/read-aloud-sources.mjs';
 
 // A page whose HTML is older than its scripts heals itself once. The HTML names its build in the script URL
@@ -1214,7 +1214,7 @@ const RA_WORDS = {
   listen: ['Sesli oku', 'Read aloud'], listenFromHere: ['Dinle', 'Listen'], region: ['Sesli okuma', 'Read aloud'],
   prev: ['Önceki cümle', 'Previous sentence'], next: ['Sonraki cümle', 'Next sentence'],
   play: ['Oynat', 'Play'], pause: ['Duraklat', 'Pause'], close: ['Kapat', 'Close'],
-  speed: ['Hız', 'Speed'], voice: ['Ses', 'Voice'], sleep: ['Uyku zamanlayıcısı', 'Sleep timer'], more: ['Ses ve zamanlayıcı', 'Voice and timer'],
+  speed: ['Hız', 'Speed'], voice: ['Ses', 'Voice'], language: ['Okuma dili', 'Reading language'], languageAuto: ['Otomatik (belgeden)', 'Automatic (from the document)'], sleep: ['Uyku zamanlayıcısı', 'Sleep timer'], more: ['Ses ve zamanlayıcı', 'Voice and timer'],
   skip: ['Üst/alt bilgi, sayfa numarası ve dipnotları atla', 'Skip headers, footers, page numbers and footnotes'],
   auto: ['Otomatik (cihaz sesi)', 'Automatic (device voice)'], off: ['Kapalı', 'Off'], min: ['dk', 'min'],
   reading: ['Okunuyor', 'Reading'], paused: ['Duraklatıldı', 'Paused'], loading: ['Hazırlanıyor…', 'Preparing…'],
@@ -1232,6 +1232,7 @@ const raPlayer = $('raPlayer');
 const raBtn = $('raBtn');
 const raPlay = $('raPlay');
 const raVoice = $('raVoice');
+const raLangSelect = $('raLang');
 const raRate = $('raRate');
 const raSleep = $('raSleep');
 const raConsent = $('raConsent');
@@ -1295,7 +1296,49 @@ async function raBandTexts(page) {
     }).map((item) => item.str);
   } catch { return []; }
 }
-const raLang = () => String(state.book?.language || getLang() || 'tr').toLowerCase().split('-')[0];
+// The language the book is read in. A catalogue book carries its own language. A document the reader
+// brought along does not (its "tr" is only a placeholder), so it is read from the text itself; the
+// reader can also pick one by hand. Both belong to one book variant, not to the reading session: another
+// variant of the same work (other asset, other language) starts over.
+let raLangKey = '';
+let raDetected = '';
+let raHintLang = '';
+let raLangChoice = '';
+const raBaseLang = (value) => String(value || '').toLowerCase().split(/[-_]/)[0];
+function raBookSync() {
+  const key = readingLanguageKey(state.book);
+  if (key === raLangKey) return;
+  raLangKey = key;
+  raDetected = '';
+  raHintLang = '';
+  raLangChoice = '';
+}
+const raAutoDetects = () => state.book?.source === 'local' || !state.book?.language;
+function raLang() {
+  raBookSync();
+  const own = state.book?.source === 'local' ? '' : state.book?.language;
+  return raBaseLang(raLangChoice || raDetected || own || raHintLang || getLang() || 'tr');
+}
+// The text of a page or chapter has been read. The first time it is long enough to tell, the language is
+// fixed. A chapter's own label (EPUB) is only a fallback until then: it can be wrong, and "und" is dropped.
+// Returns the language this text is to be read in when the reader or the text decided it, else ''.
+function raDetect(text, hint = '') {
+  raBookSync();
+  if (raLangChoice) return raLangChoice;
+  if (!raAutoDetects()) return '';
+  if (!raDetected) {
+    const found = detectLanguage(text);
+    const label = usableLangTag(hint);
+    if (found) { raDetected = found; raApplyLang(); }
+    else if (label && label !== raHintLang) { raHintLang = label; raApplyLang(); }
+  }
+  return raDetected;
+}
+// The language changed (detected, or picked): the voice list, the remembered voice and the sentence being read follow.
+function raApplyLang() {
+  raFillVoices();
+  if (readAloud) readAloud.setVoice(raVoice.value);
+}
 
 // Our own page turns (next page of the book) must not look like the reader turning the page.
 async function raGuard(fn) {
@@ -1329,9 +1372,10 @@ async function raLayersFor(page) {
 }
 
 function raSource() {
-  if (state.epubMode) return createEpubSource({ getEngine: () => state.epubEngine, lang: raLang, guard: raGuard, skipChrome: raSkipChrome });
+  if (state.epubMode) return createEpubSource({ getEngine: () => state.epubEngine, lang: raLang, onText: raDetect, forcedLang: () => { raBookSync(); return raLangChoice; }, guard: raGuard, skipChrome: raSkipChrome });
   return createPdfSource({
     lang: raLang,
+    onText: raDetect,
     getPage: () => state.page,
     getNumPages: () => state.numPages,
     getLayers: raLayersFor,
@@ -1358,6 +1402,20 @@ function raFillVoices() {
   const hasLocal = voices.some(isLocalVoice);
   $('raHint').textContent = hasLocal ? '' : raWord(voices.length ? 'noLocalVoice' : 'noVoice');
   raUpdateConsent();
+  raFillLangs();
+}
+
+// The reading-language choice: Automatic, then every language the installed voices can speak (and the current one).
+function raFillLangs() {
+  if (!raLangSelect) return;
+  const current = raLang();
+  const codes = voiceLanguages(raSpeech.getVoices());
+  if (current && !codes.includes(current)) codes.unshift(current);
+  let names = null;
+  try { names = new Intl.DisplayNames([getLang() === 'en' ? 'en' : 'tr'], { type: 'language' }); } catch { names = null; }
+  const nameOf = (code) => { try { return names?.of(code) || code; } catch { return code; } };
+  raLangSelect.replaceChildren(new Option(raWord('languageAuto'), ''), ...codes.map((code) => new Option(nameOf(code), code)));
+  raLangSelect.value = raLangChoice && codes.includes(raLangChoice) ? raLangChoice : '';
 }
 
 function raLabels() {
@@ -1375,6 +1433,7 @@ function raLabels() {
   $('raClose').title = raWord('close');
   $('raRateLabel').textContent = raWord('speed');
   $('raVoiceLabel').textContent = raWord('voice');
+  if ($('raLangLabel')) $('raLangLabel').textContent = raWord('language');
   $('raSleepLabel').textContent = raWord('sleep');
   $('raMoreLabel').textContent = raWord('more');
   $('raSkipLabel').textContent = raWord('skip');
@@ -1489,6 +1548,11 @@ if (raMarkup) {
   $('raNext').addEventListener('click', () => readAloud?.next());
   $('raClose').addEventListener('click', () => { raReset(); raBtn.focus(); });
   raRate.addEventListener('change', () => { const rate = Number(raRate.value); raSavePrefs({ rate }); readAloud?.setRate(rate); });
+  raLangSelect?.addEventListener('change', () => {
+    raBookSync();
+    raLangChoice = raLangSelect.value;
+    raApplyLang();
+  });
   raVoice.addEventListener('change', () => {
     const lang = raLang();
     const chosen = raVoiceFor(raVoice.value);
@@ -4474,9 +4538,13 @@ function labelEpubFrames() {
       frame.addEventListener('load', labelEpubFrames);
     }
     try {
-      frame.contentDocument.documentElement.lang = lang;
-      frame.contentDocument.documentElement.setAttribute('lang', lang);
-      frame.contentDocument.documentElement.setAttribute('xml:lang', lang);
+      const root = frame.contentDocument.documentElement;
+      // The publisher's own label is kept aside before it is replaced: read aloud falls back on it when a chapter is too
+      // short to tell its language from the text.
+      if (!root.hasAttribute('data-publisher-lang')) root.setAttribute('data-publisher-lang', root.getAttribute('lang') || root.getAttribute('xml:lang') || '');
+      root.lang = lang;
+      root.setAttribute('lang', lang);
+      root.setAttribute('xml:lang', lang);
     } catch { /* sandboxed frame */ }
   }
 }

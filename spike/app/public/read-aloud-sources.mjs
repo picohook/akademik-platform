@@ -5,7 +5,7 @@
 // Both sources read the text that is already on the screen (the PDF text layer, which holds the
 // OCR layer for scanned books, and the EPUB document). Nothing is fetched from the server.
 
-import { splitSentences } from './read-aloud.mjs';
+import { splitSentences, usableLangTag } from './read-aloud.mjs';
 
 const ACTIVE_CLASS = 'ra-active';
 const MAX_EMPTY_PAGES = 6;
@@ -157,7 +157,7 @@ export function domPoint(map, offset, isEnd) {
 // skipChrome(): leave out page numbers and running headers/footers. getBandTexts(page): the text items in the top
 // and bottom tenth of a page (used to find what repeats from page to page without drawing those pages).
 const BAND = 0.1;
-export function createPdfSource({ lang, getPage, getNumPages, getLayers, showPage, step = () => 1, getSelectionText = () => '', reveal = () => {}, skipChrome = () => false, getBandTexts = async () => [], highlighter = createHighlighter(globalThis, globalThis.document) }) {
+export function createPdfSource({ lang, onText = () => {}, getPage, getNumPages, getLayers, showPage, step = () => 1, getSelectionText = () => '', reveal = () => {}, skipChrome = () => false, getBandTexts = async () => [], highlighter = createHighlighter(globalThis, globalThis.document) }) {
   const bands = new Map();
   async function bandSet(page) {
     if (!bands.has(page)) {
@@ -194,6 +194,7 @@ export function createPdfSource({ lang, getPage, getNumPages, getLayers, showPag
       return skipChrome() ? withoutFurniture(layer, own, repeated) : own;
     });
     const { text, map } = textFromSpans(spans);
+    try { onText(text); } catch { /* language detection is best effort */ }
     const sentences = splitSentences(text, lang());
     if (!sentences.length) return null;
     const doc = map[0]?.el.ownerDocument;
@@ -310,7 +311,7 @@ function locate(nodes, offset, preferEnd) {
 
 // engine: the EpubEngine. guard(fn): runs fn marked as "our own navigation" so the reader does not
 // mistake it for the user turning the page.
-export function createEpubSource({ getEngine, lang, guard = (fn) => fn(), skipChrome = () => false }) {
+export function createEpubSource({ getEngine, lang, onText = () => {}, forcedLang = () => '', guard = (fn) => fn(), skipChrome = () => false }) {
   const highlightStyle = { fill: '#ffc400', 'fill-opacity': '0.38' };
 
   function contentsFor(engine, sectionIndex) {
@@ -336,7 +337,16 @@ export function createEpubSource({ getEngine, lang, guard = (fn) => fn(), skipCh
     const doc = contents?.document;
     if (!doc?.body) return null;
     const { text, nodes } = chapterText(doc, skipChrome());
-    const docLang = (doc.documentElement.getAttribute('lang') || doc.documentElement.getAttribute('xml:lang') || '').toLowerCase().split('-')[0];
+    // The label the publisher put on the chapter (the reader rewrites `lang` to its own language and keeps the original
+    // in data-publisher-lang), else the language of the whole book from its package file.
+    const root = doc.documentElement;
+    const own = root.hasAttribute('data-publisher-lang') ? root.getAttribute('data-publisher-lang') : (root.getAttribute('lang') || root.getAttribute('xml:lang') || '');
+    const labelled = usableLangTag(own) || usableLangTag(engine.book?.packaging?.metadata?.language);
+    // The reader's pick, or what the text itself shows for a document without a trustworthy label, wins over the
+    // chapter's own label; "und" and the like are no label at all.
+    let decided = '';
+    try { decided = onText(text, labelled) || ''; } catch { /* language detection is best effort */ }
+    const docLang = decided || labelled;
     const sentences = splitSentences(text, docLang || lang());
     if (!sentences.length) return null;
     const section = engine.book.spine.spineItems[contents.sectionIndex];
@@ -360,7 +370,8 @@ export function createEpubSource({ getEngine, lang, guard = (fn) => fn(), skipCh
       let cfi = null; // the page-overlay highlight, used only where the Highlight API is not available
       const unit = {
         text: sentence.text,
-        lang: docLang || undefined,
+        // read when the sentence is spoken, so a language the reader picks while the chapter is playing applies at once
+        get lang() { return forcedLang() || docLang || undefined; },
         async activate() {
           const range = rangeOf(from, to);
           if (!range) return;
