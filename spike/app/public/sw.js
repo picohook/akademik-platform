@@ -81,7 +81,9 @@
 // i18n.mjs): a cached v62 shell would show the new page code without its styles and strings.
 // v64: read aloud reads the language of the document itself and offers a reading-language choice (app.js,
 // index.html, read-aloud.mjs, read-aloud-sources.mjs): a cached v63 shell would pair the new script with the old panel.
-const CACHE = 'akademik-shell-v64';
+// v65: sticky note move/resize, keyboard handles and geometry persistence (app.js, styles.css,
+// i18n.mjs). A cached v64 shell would pair the old card markup with the new geometry code.
+const CACHE = 'akademik-shell-v65';
 const SHELL = [
   '/',
   '/styles.css',
