@@ -572,6 +572,48 @@ try {
         && Math.abs(serverAfter.x - localAfter.x) < 0.001, `the next successful sync writes the optimistic geometry ${JSON.stringify({ replay: replayBodies.length, localAfter, serverAfter })}`);
     }
 
+    // A post-write read failure must not roll back a successful write.
+    {
+      const card = tp.locator('#stickyLayer .sticky-note').first();
+      const noteId = await card.getAttribute('data-annotation-id');
+      const readLocal = () => tp.evaluate(async (id) => {
+        const o = await import('/offline.mjs');
+        const asset = new URL(location.href).searchParams.get('asset');
+        const owner = (await (await fetch('/api/me')).json()).id;
+        const row = (await o.listLocalAnnotations(asset, owner)).find((item) => item.id === id);
+        return row?.anchor?.sticky || null;
+      }, noteId);
+      const before = await readLocal();
+      await tp.evaluate(() => {
+        const original = indexedDB.open;
+        let calls = 0;
+        window.__idbOpenBeforePostWrite = original;
+        indexedDB.open = function (...args) {
+          calls += 1;
+          if (calls === 3) throw new Error('post-write list failure');
+          return original.apply(indexedDB, args);
+        };
+      });
+      const box = await card.locator('.sticky-grip').boundingBox();
+      await tp.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await tp.mouse.down();
+      await tp.mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2, { steps: 5 });
+      await tp.mouse.up();
+      await tp.waitForTimeout(700);
+      await tp.evaluate(() => { indexedDB.open = window.__idbOpenBeforePostWrite; delete window.__idbOpenBeforePostWrite; });
+      const after = await readLocal();
+      const queued = await tp.evaluate(async (id) => {
+        const o = await import('/offline.mjs');
+        const op = (await o.listAnnotationOps()).find((item) => item.localId === id && item.type === 'update');
+        return op ? { changes: op.changes?.sticky || null, request: op.request?.payload?.sticky || null } : null;
+      }, noteId);
+      check(before && after && Math.abs(after.x - before.x) > 0.005
+        && queued?.changes && Math.abs(queued.changes.x - after.x) < 0.001
+        && (!queued.request || Math.abs(queued.request.x - after.x) < 0.001),
+      `a post-write list failure leaves the successful geometry and queue intact ${JSON.stringify({ before, after, queued })}`);
+      same(await tp.locator('#toast').textContent().then((text) => text.includes('Not konumu kaydedilemedi')), false, 'a post-write list failure does not show a rollback warning');
+    }
+
     // A local write failure is the only rollback path.
     {
       const card = tp.locator('#stickyLayer .sticky-note').first();
@@ -596,45 +638,6 @@ try {
       check(before && after && Math.abs(after.x - before.x) < 0.001 && Math.abs(after.y - before.y) < 0.001,
         'a local write failure restores the last confirmed geometry');
       check((await tp.locator('#toast').textContent()).includes('Not konumu kaydedilemedi'), 'a local write failure shows the geometry save error');
-    }
-
-    // The first drag fails server-side; the second succeeds; the second geometry wins.
-    {
-      const card = tp.locator('#stickyLayer .sticky-note').first();
-      const noteId = await card.getAttribute('data-annotation-id');
-      const readLocal = () => tp.evaluate(async (id) => {
-        const o = await import('/offline.mjs');
-        const asset = new URL(location.href).searchParams.get('asset');
-        const owner = (await (await fetch('/api/me')).json()).id;
-        const row = (await o.listLocalAnnotations(asset, owner)).find((item) => item.id === id);
-        return row?.anchor?.sticky || null;
-      }, noteId);
-      const before = await readLocal();
-      let patchCount = 0;
-      await tp.route('**/api/annotations/**', async (route) => {
-        if (route.request().method() !== 'PATCH') return route.continue();
-        patchCount += 1;
-        if (patchCount === 1) {
-          await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'test_500' }) });
-        } else {
-          await route.continue();
-        }
-      });
-      let box = await card.locator('.sticky-grip').boundingBox();
-      await tp.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await tp.mouse.down();
-      await tp.mouse.move(box.x + box.width / 2 - 45, box.y + box.height / 2, { steps: 5 });
-      await tp.mouse.up();
-      await tp.waitForTimeout(700);
-      box = await card.locator('.sticky-grip').boundingBox();
-      await tp.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await tp.mouse.down();
-      await tp.mouse.move(box.x + box.width / 2 + 65, box.y + box.height / 2, { steps: 5 });
-      await tp.mouse.up();
-      await tp.waitForTimeout(900);
-      const after = await readLocal();
-      check(before && after && after.x > before.x + 0.005, 'after a failed first and successful second drag, the second geometry wins');
-      await tp.unroute('**/api/annotations/**');
     }
 
     // A permanently failing op at the head must not block a later note's op.
@@ -865,6 +868,37 @@ try {
     check(localFailureBefore && localFailureAfter && Math.abs(localFailureAfter.x - localFailureBefore.x) < 3,
       'a local document write failure restores its confirmed geometry');
     check((await localPage.locator('#toast').textContent()).includes('Not konumu kaydedilemedi'), 'a local document write failure shows the geometry save error');
+
+    // Successful local write + failing focus step must not roll the write back.
+    await localPage.waitForFunction(() => document.querySelector('#toast').hidden, { timeout: 5000 });
+    await localPage.evaluate(() => { document.querySelector('#toast').textContent = ''; });
+    const localPostCard = localPage.locator('#stickyLayer .sticky-note').first();
+    const localPostId = await localPostCard.getAttribute('data-annotation-id');
+    const readLocalDocGeometry = () => localPage.evaluate(async (id) => {
+      const d = await import('/local-documents.mjs');
+      const owner = (await (await fetch('/api/me')).json()).id;
+      for (const doc of await d.listLocalDocuments(owner)) {
+        const row = (await d.listLocalDocumentNotes(doc.id, owner)).find((item) => item.id === id);
+        if (row) return row.anchor?.sticky || null;
+      }
+      return null;
+    }, localPostId);
+    const localPostBefore = await readLocalDocGeometry();
+    await localPage.evaluate(() => {
+      window.__rafBeforePostWrite = window.requestAnimationFrame;
+      window.requestAnimationFrame = () => { throw new Error('post-write focus failure'); };
+    });
+    const localPostGrip = await localPostCard.locator('.sticky-grip').boundingBox();
+    await localPage.mouse.move(localPostGrip.x + localPostGrip.width / 2, localPostGrip.y + localPostGrip.height / 2);
+    await localPage.mouse.down();
+    await localPage.mouse.move(localPostGrip.x + localPostGrip.width / 2 + 40, localPostGrip.y + localPostGrip.height / 2, { steps: 5 });
+    await localPage.mouse.up();
+    await localPage.waitForTimeout(700);
+    await localPage.evaluate(() => { window.requestAnimationFrame = window.__rafBeforePostWrite; delete window.__rafBeforePostWrite; });
+    const localPostAfter = await readLocalDocGeometry();
+    check(localPostBefore && localPostAfter && Math.abs(localPostAfter.x - localPostBefore.x) > 0.005,
+      'a post-write focus failure does not roll back the local document geometry');
+    same(await localPage.locator('#toast').textContent().then((text) => text.includes('Not konumu kaydedilemedi')), false, 'a post-write focus failure does not show a save warning');
     same(localErrors, [], 'local document flow has no page errors');
     await localContext.close();
   }

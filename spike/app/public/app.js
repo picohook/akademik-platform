@@ -3856,19 +3856,40 @@ function applyStickyCardGeometry(card, area, sticky) {
 }
 async function persistStickyGeometry(annotation, geometry, focusSelector = null, { render = true, previousSticky = null } = {}) {
   const sticky = normalizeSticky({ ...(annotation.anchor?.sticky || {}), ...geometry });
+  let saved;
   try {
-    let saved;
     if (state.localDocument?.id) {
       saved = await saveLocalDocumentNote({ id: annotation.id, ownerId: localOwnerId(), docId: state.localDocument.id,
         anchor: { ...(annotation.anchor || {}), sticky }, color: annotation.color, note: annotation.note,
         selectedText: annotation.selected_text });
+    } else {
+      saved = await editLocalAnnotation(annotation.id, { sticky }, annotationOwnerId());
+    }
+  } catch (error) {
+    console.error(error);
+    const rollback = confirmedStickyGeometry(annotation.id) || previousSticky;
+    if (rollback && annotation.anchor) {
+      annotation.anchor = { ...annotation.anchor, sticky: normalizeSticky(rollback) };
+      if (!state.localDocument?.id) {
+        try { await editLocalAnnotation(annotation.id, { sticky: rollback }, annotationOwnerId()); } catch { /* retain the last good local geometry */ }
+      }
+    }
+    renderStickyNotes();
+    toast(t('Not konumu kaydedilemedi'));
+    return null;
+  }
+
+  // The local write succeeded. Never roll this back because a later read,
+  // render, focus or background sync step failed.
+  try {
+    if (state.localDocument?.id) {
       state.annotations = state.annotations.map((item) => item.id === saved.id ? saved : item);
     } else if (render) {
-      saved = await updateAnnotation(annotation.id, { sticky });
+      state.annotations = await listLocalAnnotations(saved.asset_id, annotationOwnerId());
+      renderNotes(); renderHighlights(); renderStickyNotes();
+      if (navigator.onLine) syncReaderAnnotations(saved.asset_id, annotationOwnerId()).catch(() => {});
     } else {
-      const ownerId = annotationOwnerId();
-      saved = await editLocalAnnotation(annotation.id, { sticky }, ownerId);
-      state.annotations = await listLocalAnnotations(saved.asset_id, ownerId);
+      state.annotations = await listLocalAnnotations(saved.asset_id, annotationOwnerId());
     }
     state.activeAnnotationId = saved?.id || annotation.id;
     if (saved && annotation) Object.assign(annotation, saved);
@@ -3887,20 +3908,10 @@ async function persistStickyGeometry(annotation, geometry, focusSelector = null,
       };
       requestAnimationFrame(() => requestAnimationFrame(focusHandle));
     }
-    return saved;
   } catch (error) {
-    console.error(error);
-    const rollback = confirmedStickyGeometry(annotation.id) || previousSticky;
-    if (rollback && annotation.anchor) {
-      annotation.anchor = { ...annotation.anchor, sticky: normalizeSticky(rollback) };
-      if (!state.localDocument?.id) {
-        try { await editLocalAnnotation(annotation.id, { sticky: rollback }, annotationOwnerId()); } catch { /* retain the last good local geometry */ }
-      }
-    }
-    renderStickyNotes();
-    toast(t('Not konumu kaydedilemedi'));
-    return null;
+    console.warn('sticky geometry post-write step failed', error);
   }
+  return saved;
 }
 function enqueueStickyGeometrySave(annotation, geometry, { focusSelector = null, render = false, previousSticky = null } = {}) {
   const id = String(annotation.id);
