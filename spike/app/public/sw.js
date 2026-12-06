@@ -77,7 +77,9 @@
 // v61: the library stays inside the window on touch screens (library-designs.css).
 // v62: sticky notes (app.js, index.html, styles.css, i18n.mjs): a cached v61 shell would pair the old
 // reader with the new sticky-note layer/editor and its six colours.
-const CACHE = 'akademik-shell-v62';
+// v63: My documents bulk delete, long file names and the Notlarım refresh (documents-page.mjs, notes-page.mjs, shell.css,
+// i18n.mjs): a cached v62 shell would show the new page code without its styles and strings.
+const CACHE = 'akademik-shell-v63';
 const SHELL = [
   '/',
   '/styles.css',
