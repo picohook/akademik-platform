@@ -502,7 +502,7 @@ try {
       await tp.setViewportSize({ width: 1280, height: 900 });
     }
 
-    // A 500 response rolls back to the last confirmed geometry.
+    // A 500 response stays optimistic and is sent again by the next sync.
     {
       const card = tp.locator('#stickyLayer .sticky-note').first();
       const before = await card.boundingBox();
@@ -518,7 +518,7 @@ try {
       const seen500 = [];
       await tp.route('**/api/annotations/**', async (route) => {
         if (route.request().method() !== 'PATCH') return route.continue();
-        seen500.push(route.request().postData());
+        seen500.push(JSON.parse(route.request().postData() || '{}'));
         await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'test_500' }) });
       });
       const grip = card.locator('.sticky-grip');
@@ -532,26 +532,47 @@ try {
       const localAfter = await readLocal();
       const queueAfter = await tp.evaluate(async (id) => {
         const o = await import('/offline.mjs');
-        const ops = await o.listAnnotationOps();
-        const op = ops.find((item) => item.localId === id && item.type === 'update');
+        const op = (await o.listAnnotationOps()).find((item) => item.localId === id && item.type === 'update');
         return op ? { changes: op.changes?.sticky || null, request: op.request?.payload?.sticky || null } : null;
       }, noteId);
-      check(queueAfter?.changes && localAfter && Math.abs(queueAfter.changes.x - localAfter.x) < 0.001,
-        'failed geometry rollback updates the queued changes');
-      check(queueAfter?.request && localAfter && Math.abs(queueAfter.request.x - localAfter.x) > 0.001,
-        'the frozen failed request still carries the rejected geometry (known queue limitation)');
-      check(after && card && await card.count() === 1, 'card remains after a failed geometry save');
-      check(localBefore && localAfter
-        && Math.abs(localAfter.x - localBefore.x) < 0.001
-        && Math.abs(localAfter.y - localBefore.y) < 0.001
-        && Math.abs(localAfter.w - localBefore.w) < 0.001,
-      'PATCH 500 restores the last confirmed geometry');
-      check((await tp.locator('#toast').textContent()).includes('Not konumu kaydedilemedi'), 'PATCH 500 shows the geometry save error');
-      same(await card.count(), 1, 'render continues after a failed geometry save');
+      check(localBefore && localAfter && Math.abs(localAfter.x - localBefore.x) > 0.005, 'PATCH 500 keeps the optimistic geometry on screen');
+      check(after && Math.abs(after.x - before.x) > 3, 'the card remains at the new position after PATCH 500');
+      check(queueAfter?.changes && localAfter && Math.abs(queueAfter.changes.x - localAfter.x) < 0.001, 'the queued changes carry the optimistic geometry');
+      check(queueAfter?.request && localAfter && Math.abs(queueAfter.request.x - localAfter.x) < 0.001, 'the frozen request carries the same optimistic geometry');
+      same(await tp.locator('#toast').textContent().then((text) => text.includes('Not konumu kaydedilemedi')), false, 'PATCH 500 does not roll back or show a save error');
       await tp.unroute('**/api/annotations/**');
+
+      const replayBodies = [];
+      await tp.route('**/api/annotations/**', async (route) => {
+        if (route.request().method() !== 'PATCH') return route.continue();
+        replayBodies.push(JSON.parse(route.request().postData() || '{}'));
+        await route.continue();
+      });
+      const owner = await tp.evaluate(async () => (await (await fetch('/api/me')).json()).id);
+      const serverId = await tp.evaluate(async (id) => {
+        const o = await import('/offline.mjs');
+        const asset = new URL(location.href).searchParams.get('asset');
+        const owner = (await (await fetch('/api/me')).json()).id;
+        const row = (await o.listLocalAnnotations(asset, owner)).find((item) => item.id === id);
+        return row?.server_id || id;
+      }, noteId);
+      await tp.evaluate(async (id) => {
+        const o = await import('/offline.mjs');
+        await o.syncAnnotationOperations(id);
+      }, owner);
+      await tp.waitForTimeout(700);
+      await tp.unroute('**/api/annotations/**');
+      const serverAfter = await tp.evaluate(async (id) => {
+        const asset = new URL(location.href).searchParams.get('asset');
+        const owner = (await (await fetch('/api/me')).json()).id;
+        const rows = await (await fetch(`/api/annotations/v1?assetId=${encodeURIComponent(asset)}&ownerId=${encodeURIComponent(owner)}`)).json();
+        return rows.find((row) => row.id === id)?.anchor?.sticky || null;
+      }, serverId);
+      check(replayBodies.length > 0 && serverAfter && localAfter
+        && Math.abs(serverAfter.x - localAfter.x) < 0.001, `the next successful sync writes the optimistic geometry ${JSON.stringify({ replay: replayBodies.length, localAfter, serverAfter })}`);
     }
 
-    // Two failed drags leave the confirmed geometry, not the optimistic one.
+    // A local write failure is the only rollback path.
     {
       const card = tp.locator('#stickyLayer .sticky-note').first();
       const noteId = await card.getAttribute('data-annotation-id');
@@ -563,25 +584,21 @@ try {
         return row?.anchor?.sticky || null;
       }, noteId);
       const before = await readLocal();
-      await tp.route('**/api/annotations/**', async (route) => {
-        if (route.request().method() !== 'PATCH') return route.continue();
-        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'test_500' }) });
-      });
-      for (const dx of [60, 50]) {
-        const box = await card.locator('.sticky-grip').boundingBox();
-        await tp.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-        await tp.mouse.down();
-        await tp.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2, { steps: 5 });
-        await tp.mouse.up();
-        await tp.waitForTimeout(700);
-      }
+      await tp.evaluate(() => { window.__idbOpenBeforeTest = indexedDB.open; indexedDB.open = () => { throw new Error('local write failure'); }; });
+      const box = await card.locator('.sticky-grip').boundingBox();
+      await tp.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await tp.mouse.down();
+      await tp.mouse.move(box.x + box.width / 2 + 45, box.y + box.height / 2, { steps: 5 });
+      await tp.mouse.up();
+      await tp.waitForTimeout(700);
+      await tp.evaluate(() => { indexedDB.open = window.__idbOpenBeforeTest; delete window.__idbOpenBeforeTest; });
       const after = await readLocal();
       check(before && after && Math.abs(after.x - before.x) < 0.001 && Math.abs(after.y - before.y) < 0.001,
-        'two failed drags return to the confirmed geometry');
-      await tp.unroute('**/api/annotations/**');
+        'a local write failure restores the last confirmed geometry');
+      check((await tp.locator('#toast').textContent()).includes('Not konumu kaydedilemedi'), 'a local write failure shows the geometry save error');
     }
 
-    // The first drag fails; the second succeeds; the second geometry wins.
+    // The first drag fails server-side; the second succeeds; the second geometry wins.
     {
       const card = tp.locator('#stickyLayer .sticky-note').first();
       const noteId = await card.getAttribute('data-annotation-id');
@@ -754,39 +771,6 @@ try {
       return rows.find((row) => row.anchor?.sticky)?.anchor?.cfi || null;
     });
     check(Boolean(epCfiBefore) && epCfiAfter === epCfiBefore, 'moving an EPUB card leaves its CFI binding unchanged');
-    const epNoteId = await epCard.getAttribute('data-annotation-id');
-    const readEpLocal = () => epPage.evaluate(async (id) => {
-      const o = await import('/offline.mjs');
-      const asset = new URL(location.href).searchParams.get('asset');
-      const owner = (await (await fetch('/api/me')).json()).id;
-      const row = (await o.listLocalAnnotations(asset, owner)).find((item) => item.id === id);
-      return row?.anchor?.sticky || null;
-    }, epNoteId);
-    let epPatchCount = 0;
-    await epPage.route('**/api/annotations/**', async (route) => {
-      if (route.request().method() !== 'PATCH') return route.continue();
-      epPatchCount += 1;
-      if (epPatchCount === 1) await route.continue();
-      else await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'test_500' }) });
-    });
-    const epDrag = async (dx) => {
-      const box = await epPage.locator('#stickyLayer .sticky-note').first().locator('.sticky-grip').boundingBox();
-      await epPage.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await epPage.mouse.down();
-      await epPage.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2, { steps: 5 });
-      await epPage.mouse.up();
-      await epPage.waitForTimeout(900);
-    };
-    await epDrag(30);
-    const afterFirstSuccess = await readEpLocal();
-    await epDrag(35);
-    const afterSecondFailure = await readEpLocal();
-    check(afterFirstSuccess && afterSecondFailure
-      && Math.abs(afterSecondFailure.x - afterFirstSuccess.x) < 0.001
-      && Math.abs(afterSecondFailure.y - afterFirstSuccess.y) < 0.001,
-    'when the first drag succeeds and the second fails, rollback returns to the first geometry');
-    check((await epPage.locator('#toast').textContent()).includes('Not konumu kaydedilemedi'), 'the failing second drag shows the geometry error');
-    await epPage.unroute('**/api/annotations/**');
     await epPage.locator('#epubSize').evaluate((el) => { el.value = '150'; el.dispatchEvent(new Event('change', { bubbles: true })); });
     await epPage.waitForTimeout(300);
     same(await epPage.locator('#stickyLayer .sticky-note').count(), 1, 'the EPUB card survives a font-size change');
@@ -868,6 +852,19 @@ try {
     await localPage.locator('#stickySave').click();
     await localPage.waitForTimeout(300);
     check((await localPage.locator('#stickyLayer .sticky-note').innerText()).includes('Edited local-only'), 'local sticky note can be edited');
+    const localFailureBefore = await localPage.locator('#stickyLayer .sticky-note').first().boundingBox();
+    await localPage.evaluate(() => { window.__localIdbOpen = indexedDB.open; indexedDB.open = () => { throw new Error('local document write failure'); }; });
+    const localFailureGrip = await localPage.locator('#stickyLayer .sticky-note').first().locator('.sticky-grip').boundingBox();
+    await localPage.mouse.move(localFailureGrip.x + localFailureGrip.width / 2, localFailureGrip.y + localFailureGrip.height / 2);
+    await localPage.mouse.down();
+    await localPage.mouse.move(localFailureGrip.x + localFailureGrip.width / 2 + 40, localFailureGrip.y + localFailureGrip.height / 2, { steps: 5 });
+    await localPage.mouse.up();
+    await localPage.waitForTimeout(700);
+    await localPage.evaluate(() => { indexedDB.open = window.__localIdbOpen; delete window.__localIdbOpen; });
+    const localFailureAfter = await localPage.locator('#stickyLayer .sticky-note').first().boundingBox();
+    check(localFailureBefore && localFailureAfter && Math.abs(localFailureAfter.x - localFailureBefore.x) < 3,
+      'a local document write failure restores its confirmed geometry');
+    check((await localPage.locator('#toast').textContent()).includes('Not konumu kaydedilemedi'), 'a local document write failure shows the geometry save error');
     same(localErrors, [], 'local document flow has no page errors');
     await localContext.close();
   }
