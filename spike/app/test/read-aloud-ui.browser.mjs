@@ -185,7 +185,6 @@ try {
   same((await spoken(page))[0], 'Opening Title.', 'it starts with the title of the page: the running header above it is skipped');
   await waitSpoken(page, 2);
   same((await spoken(page))[1], PDF_PAGES[0][0], 'then the first sentence of the page, whole');
-  const lastMark = (name) => page.evaluate((n) => { const hit = window.__hl.filter(([k]) => k === n); return hit.length ? hit[hit.length - 1][1] : null; }, name);
   await page.waitForFunction(() => window.__hl.some(([name, text]) => name === 'ra-sentence' && text.includes('first page opens')));
   same(await page.evaluate(() => CSS.highlights.has('ra-sentence')), true, 'the sentence being read is marked in the page');
   same(await page.locator('#textLayer .ra-active').count(), 0, 'the Highlight API is used, so no class was put on the PDF text layer');
@@ -207,8 +206,11 @@ try {
   await waitSpoken(page, 3);
   await shoot(page, 'pdf-word');
   await page.waitForFunction(() => window.__hl.some(([name, text]) => name === 'ra-sentence' && text.includes('second sentence')));
-  const nowMarked = await lastMark('ra-sentence');
-  check(nowMarked && nowMarked.includes('second sentence') && !nowMarked.includes('first page opens'), 'the mark moved on with the voice: ' + nowMarked);
+  // the mark list is a history: on a slow machine the voice may already be past the second sentence, so check the order marks were set in, not only the last one
+  const sentenceMarksSeen = await page.evaluate(() => window.__hl.filter(([name]) => name === 'ra-sentence').map(([, text]) => text));
+  const firstAt = sentenceMarksSeen.findIndex((text) => text.includes('first page opens'));
+  const secondAt = sentenceMarksSeen.findIndex((text) => text.includes('second sentence'));
+  check(firstAt >= 0 && secondAt > firstAt, 'the mark moved on with the voice: ' + JSON.stringify(sentenceMarksSeen));
 
   // pause / resume repeats the same sentence
   await page.locator('#raPlay').click();
@@ -257,6 +259,10 @@ try {
   // an online voice needs a clear confirmation, and consent can be withdrawn
   const dialogs = [];
   page.on('dialog', async (dialog) => { dialogs.push(dialog.message()); await dialog.accept(); });
+  await page.evaluate(() => { window.__speechMs = 3000; });
+  const startedNatural = await page.evaluate(() => window.__spoken.length);
+  await page.locator('#raPrev').click();
+  await page.waitForFunction((n) => window.__spoken.length > n, startedNatural);
   const beforeNatural = await page.evaluate(() => window.__spoken.map((item) => item.text));
   await page.selectOption('#raVoice', 'en-natural');
   await page.waitForTimeout(400);
