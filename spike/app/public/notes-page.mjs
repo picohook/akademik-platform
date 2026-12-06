@@ -25,27 +25,40 @@ export function createNotesPage({ navigate, openAsset, currentUser }) {
       // The same repair as Belgelerim: a duplicated folder row from an older open is merged
       // before its notes are listed, so Notlarım shows the existing note under one document.
       await mergeDuplicateFolderDocuments(ownerId()).catch(() => 0);
-      const [notesResponse, booksResponse, docs] = await Promise.all([
-        fetch('/api/annotations/v1?all=1', { cache: 'no-store' }).then((response) => (response.ok ? response.json() : [])).catch(() => []),
-        fetch('/api/books', { cache: 'no-store' }).then((response) => (response.ok ? response.json() : [])).catch(() => []),
-        listLocalDocuments(ownerId()).catch(() => []),
+      // A failed request is an error, not an empty list: the catalogue notes already on screen stay and
+      // the reader is told, instead of them silently disappearing. The local notes never need the
+      // network, so they are refreshed either way.
+      const getJson = async (url) => {
+        const response = await fetch(url, { cache: 'no-store' });
+        if (!response.ok) throw new Error(`${url} ${response.status}`);
+        return response.json();
+      };
+      const [apiResult, docs] = await Promise.all([
+        Promise.all([getJson('/api/annotations/v1?all=1'), getJson('/api/books')]).then((value) => ({ value }), (reason) => ({ reason })),
+        listLocalDocuments(ownerId()).catch(() => null), // no IndexedDB (private mode): the local notes stay as they were
       ]);
-      const titles = new Map();
-      for (const book of Array.isArray(booksResponse) ? booksResponse : []) {
-        if (book.asset_id) titles.set(String(book.asset_id), book);
+      if (apiResult.value) {
+        const [notesResponse, booksResponse] = apiResult.value;
+        const titles = new Map();
+        for (const book of Array.isArray(booksResponse) ? booksResponse : []) {
+          if (book.asset_id) titles.set(String(book.asset_id), book);
+        }
+        state.notes = (Array.isArray(notesResponse) ? notesResponse : []).map((note) => {
+          const book = titles.get(String(note.asset_id));
+          return {
+            ...note, source: 'catalogue',
+            bookTitle: book?.title || t('Erişiminizde olmayan yayın'),
+            bookFormat: book?.format || '',
+            assetId: note.asset_id,
+            missing: !book,
+          };
+        });
+      } else {
+        console.error(apiResult.reason);
+        state.error = t('Notlar yüklenemedi.');
       }
-      state.notes = (Array.isArray(notesResponse) ? notesResponse : []).map((note) => {
-        const book = titles.get(String(note.asset_id));
-        return {
-          ...note, source: 'catalogue',
-          bookTitle: book?.title || t('Erişiminizde olmayan yayın'),
-          bookFormat: book?.format || '',
-          assetId: note.asset_id,
-          missing: !book,
-        };
-      });
       const local = [];
-      for (const doc of docs) {
+      for (const doc of docs || []) {
         const rows = await listLocalDocumentNotes(doc.id, ownerId()).catch(() => []);
         for (const note of rows) {
           local.push({
@@ -54,7 +67,7 @@ export function createNotesPage({ navigate, openAsset, currentUser }) {
           });
         }
       }
-      state.local = local.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+      if (docs) state.local = local.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
       state.loaded = true;
     } catch (error) {
       console.error(error);
@@ -100,7 +113,7 @@ export function createNotesPage({ navigate, openAsset, currentUser }) {
             el('option', { value: 'local', text: t('Belgelerim'), selected: state.source === 'local' }))),
         el('span', { class: 'docs-status', text: `${filtered().length} ${t('not')}` })),
       !state.loaded
-        ? el('p', { class: 'docs-empty', text: t('Yükleniyor…') })
+        ? (state.error ? null : el('p', { class: 'docs-empty', text: t('Yükleniyor…') }))
         : noteList()));
   }
 

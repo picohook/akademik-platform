@@ -76,6 +76,17 @@ try {
   await go(page, '/notes');
   check((await page.locator('#notesPage').innerText()).includes('alpha'), 'a note taken after the first visit is listed without a reload');
 
+  // The notes API fails: the error is shown and the notes already listed stay (a failed request is not an empty list).
+  await page.route('**/api/annotations/v1?all=1', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }));
+  await go(page, '/documents');
+  await go(page, '/notes');
+  check(await page.locator('#notesPage .docs-error').isVisible(), 'a failed notes request shows an error');
+  check((await page.locator('#notesPage').innerText()).includes('alpha'), 'the notes already listed stay when the request fails');
+  await page.unroute('**/api/annotations/v1?all=1');
+  await go(page, '/documents');
+  await go(page, '/notes');
+  check(await page.locator('#notesPage .docs-error').count() === 0, 'the error is gone after the next successful load');
+
   await addFile(page, files[1]); await page.locator('#closeReader').click();
   await addFile(page, files[2]); await page.locator('#closeReader').click();
   await go(page, '/documents');
@@ -99,6 +110,24 @@ try {
 
   // Selective delete: cancel keeps everything, confirm removes only the ticked document.
   check(await page.locator('#docDeleteSelected').isDisabled(), 'delete selected is off while nothing is ticked');
+  // Finger target: the tick box is small, the area around it is not (list at 1280 and 390, cover cards).
+  const target = async () => page.evaluate(() => [...document.querySelectorAll('#localDocsList .docs-check-hit')].map((el) => { const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }));
+  check((await target()).length === 3 && (await target()).every(([w, h]) => w >= 44 && h >= 44), 'list: every tick box has a 44 px target');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(300);
+  check((await target()).every(([w, h]) => w >= 44 && h >= 44), 'list at 390 px: every tick box has a 44 px target');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.getByRole('button', { name: 'Cover' }).click();
+  await page.waitForTimeout(300);
+  check((await target()).length === 3 && (await target()).every(([w, h]) => w >= 44 && h >= 44), 'cover cards: every tick box has a 44 px target');
+  // a tap on the area beside the box (not on the box) still ticks it
+  const hit = await page.locator('#localDocsList .docs-check-hit').first().boundingBox();
+  await page.mouse.click(hit.x + 3, hit.y + 3);
+  check(await page.locator('#localDocsList .docs-check').first().isChecked(), 'a tap beside the box ticks it');
+  await page.mouse.click(hit.x + 3, hit.y + 3);
+  check(!(await page.locator('#localDocsList .docs-check').first().isChecked()), 'a second tap unticks it');
+  await page.getByRole('button', { name: 'List' }).click();
+  await page.waitForTimeout(300);
   await page.locator('#localDocsList tbody tr .docs-check').nth(1).check();
   check((await page.locator('#docSelectedCount').innerText()).startsWith('1'), 'one document is counted as selected');
   page.once('dialog', (dialog) => dialog.dismiss());
@@ -109,16 +138,29 @@ try {
   page.once('dialog', async (dialog) => { message = dialog.message(); await dialog.accept(); });
   await page.locator('#docDeleteSelected').click();
   await page.waitForTimeout(1200);
-  check(message.includes('cannot be undone') && message.includes('(1)'), 'the confirmation says it cannot be undone and how many');
+  check(message.includes('cannot be undone') && message.includes('(1)') && message.includes('The selected document will'), 'the confirmation says it cannot be undone and how many, in the singular for one');
   check(await rowCount(page) === 2, 'only the ticked document was deleted');
+  check((await page.locator('#toast').innerText()).trim() === '1 document deleted.', `the English message for one document is singular (got "${(await page.locator('#toast').innerText()).trim()}")`);
+
+  // One delete fails (the database refuses it): the other goes, and the message counts both.
+  await page.locator('#docSelectAll').check();
+  await page.evaluate(() => { const original = IDBObjectStore.prototype.delete; let calls = 0; IDBObjectStore.prototype.delete = function (...args) { calls += 1; if (calls === 1) throw new DOMException('refused', 'ConstraintError'); return original.apply(this, args); }; window.__restoreDelete = () => { IDBObjectStore.prototype.delete = original; }; });
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.locator('#docDeleteSelected').click();
+  await page.waitForTimeout(1500);
+  const partial = (await page.locator('#toast').innerText()).trim();
+  check(partial === '1 document deleted. 1 document could not be deleted.', `a partial failure is counted both ways (got "${partial}")`);
+  check(await rowCount(page) === 1, 'the document that could not be deleted is still listed');
+  await page.evaluate(() => window.__restoreDelete());
 
   // Select all, then delete everything. The note of the first document goes with it.
   await page.locator('#docSelectAll').check();
-  check((await page.locator('#docSelectedCount').innerText()).startsWith('2'), 'select all ticks every own document');
+  check((await page.locator('#docSelectedCount').innerText()).startsWith('1'), 'select all ticks every own document left');
   page.once('dialog', (dialog) => dialog.accept());
   await page.locator('#docDeleteSelected').click();
   await page.waitForTimeout(1200);
   check(await rowCount(page) === 0, 'deleting everything empties the list');
+  check(/^1 document deleted\.$/.test((await page.locator('#toast').innerText()).trim()), 'the last single delete is singular again');
   await go(page, '/notes');
   check(!(await page.locator('#notesPage').innerText()).includes('alpha'), 'the notes of deleted documents are gone from Notlarım');
   console.log(`documents-bulk: ${checks} checks passed`);

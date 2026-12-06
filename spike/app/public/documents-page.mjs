@@ -364,8 +364,9 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
   // folder, so for it the existing "remove link" action applies, not a delete.
   const deletable = (row) => Boolean(row.doc) && (row.kind === 'standalone' || row.kind === 'detached');
 
+  // The tick box is 22 px; the label around it is the 44 px finger target.
   function rowCheckbox(row) {
-    return el('input', {
+    return el('label', { class: 'docs-check-hit' }, el('input', {
       type: 'checkbox', class: 'docs-check', 'data-key': row.key,
       'aria-label': `${t('Belgeyi seç')}: ${row.title}`,
       checked: state.selected.has(row.key),
@@ -373,7 +374,7 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
         if (event.target.checked) state.selected.add(row.key); else state.selected.delete(row.key);
         render();
       },
-    });
+    }));
   }
 
   function bulkBar(list) {
@@ -399,19 +400,30 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
       hasFolderFiles ? el('small', { class: 'docs-bulk-hint', text: t('Klasördeki dosyalar toplu silinmez; bağlantısını kaldırın.') }) : null);
   }
 
+  // "1 document deleted." / "3 documents deleted." (and the same for failures): the English form follows the number.
+  const countText = (n, one, many) => (n === 1 ? t(one) : `${n} ${t(many)}`);
+
   async function deleteSelected(picked) {
     if (!picked.length) return;
-    if (!window.confirm(`${t('Seçilen belgeler, notları ve okuma konumlarıyla birlikte silinecek. Bu işlem geri alınamaz.')} (${picked.length})`)) return;
+    const question = picked.length === 1
+      ? 'Seçilen belge, notları ve okuma konumuyla birlikte silinecek. Bu işlem geri alınamaz.'
+      : 'Seçilen belgeler, notları ve okuma konumlarıyla birlikte silinecek. Bu işlem geri alınamaz.';
+    if (!window.confirm(`${t(question)} (${picked.length})`)) return;
+    let deleted = 0;
     let failed = 0;
     for (const row of picked) {
       try {
-        await deleteLocalDocument(row.doc.id, ownerId());
+        // false: the record was already gone, which is the state the reader wanted; it is not counted as deleted
+        if (await deleteLocalDocument(row.doc.id, ownerId())) deleted += 1;
         sessionPicked.delete(row.doc.id);
         state.selected.delete(row.key);
       } catch (error) { failed += 1; console.error(error); }
     }
     await load();
-    toast(failed ? t('Bazı belgeler silinemedi.') : `${picked.length} ${t('belge silindi.')}`);
+    const parts = [];
+    if (deleted) parts.push(countText(deleted, '1 belge silindi.', 'belge silindi.'));
+    if (failed) parts.push(countText(failed, '1 belge silinemedi.', 'belge silinemedi.'));
+    toast(parts.length ? parts.join(' ') : t('Seçilen belgeler zaten silinmişti.'));
   }
 
   function statusClass(status) {
