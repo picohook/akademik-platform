@@ -83,9 +83,14 @@
 // index.html, read-aloud.mjs, read-aloud-sources.mjs): a cached v63 shell would pair the new script with the old panel.
 // v65: sticky note move/resize, keyboard handles and geometry persistence (app.js, styles.css,
 // i18n.mjs). A cached v64 shell would pair the old card markup with the new geometry code.
-// v67: read-aloud player draws its buttons as SVG icons and a voice change no longer restarts the sentence
-// (app.js, index.html, read-aloud.mjs, styles.css): a cached v65 shell would pair the new script with glyph buttons.
-const CACHE = 'akademik-shell-v67';
+// v66: compact sticky notes: no page label on the card and a much smaller minimum size (app.js, styles.css).
+// A cached v65 shell would keep the old 160x140 minimum and the label.
+// v67: Belgelerim toolbar/row/continue-card polish, a one-line phone reader toolbar and a wider reader side rail so
+// English labels such as "Bookmarks" stay on one line (shell.css, styles.css, documents-page.mjs, i18n.mjs): a cached
+// v66 shell would pair the new page script with the old rules.
+// v68: read-aloud player draws its buttons as SVG icons and a voice change no longer restarts the sentence
+// (app.js, index.html, read-aloud.mjs, styles.css): a cached v67 shell would pair the new script with glyph buttons.
+const CACHE = 'akademik-shell-v68';
 const SHELL = [
   '/',
   '/styles.css',

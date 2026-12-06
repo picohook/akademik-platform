@@ -687,6 +687,24 @@ body.documents-mode .topbar .search { display: none; }
 .docs-backup-body p { flex: 1 1 100%; margin: 0 0 4px; color: var(--d-muted, #5f6b64); font-size: 12px; }
 .docs-error { padding: 10px 12px; border: 1px solid #e5c9b6; border-radius: 8px; background: #fdf4ee; color: #8a3a18; font-size: 12px; }
 .docs-file-input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+/* Toolbar fields that wrap a <select> in a bordered label: label text and list sit on one line with a gap. */
+.docs-toolbar label.docs-btn { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 10px; }
+.docs-toolbar label.docs-btn select { min-width: 0; max-width: 100%; padding: 4px 2px; border: 0; background: transparent; }
+/* The "continue reading" card is a button: left-aligned text and a cover whose label sits in the middle, like the list thumbnails. */
+.docs-continue { width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.docs-continue:hover { border-color: #1f6b52; }
+.docs-continue-cover { display: grid; place-items: center; font-size: 10px; font-weight: 700; color: #6b6458; }
+/* "Aç" shares the .mini-btn hook (tests, reader) but looks like the other row buttons. */
+.docs-btn.mini-btn { padding: 4px 9px; min-width: 0; min-height: 0; border-radius: 6px; border-color: var(--d-line, #e0e6f0); background: var(--d-surface, #fff); color: inherit; font-size: 11px; }
+.docs-btn.mini-btn:hover { border-color: #1f6b52; color: #1f6b52; }
+.docs-table td.docs-nowrap { white-space: nowrap; }
+@media (min-width: 861px) { .docs-table .docs-row-actions { flex-wrap: nowrap; } }
+/* Touch screens (iPad): row and toolbar buttons are big enough to hit. */
+@media (pointer: coarse) {
+  .docs-btn, .docs-btn.mini-btn { min-height: 40px; padding: 8px 14px; font-size: 13px; }
+  .docs-toolbar label.docs-btn { padding: 4px 12px; }
+  .docs-toolbar label.docs-btn select { min-height: 32px; font-size: 13px; }
+}
 
 /* The linked-folder tree lives in the sidebar, under the workspace navigation. */
 .lr-folder-panel { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--d-side-line, rgba(0, 0, 0, 0.12)); display: grid; gap: 8px; }

@@ -242,7 +242,7 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
       el('div', null,
         el('p', { class: 'docs-eyebrow', text: t('LIBREAD / ÇALIŞMA ALANIM') }),
         el('h1', { id: 'documentsTitle', text: t('Belgelerim') }),
-        el('p', { class: 'docs-lede', text: t('Bilgisayarınızdaki klasörleri bağlayın; belgeleri buradan okuyun. Dosyalar sunucuya yüklenmez.') })),
+        el('p', { class: 'docs-lede', text: t('Bilgisayarınızdaki klasörleri bağlayın; belgeleri buradan okuyun.') })),
       el('div', { class: 'docs-actions' },
         el('button', { class: 'docs-btn', id: 'docLinkFolder', type: 'button', text: t('+ Klasör bağla'), hidden: !enabled(), onclick: linkFolder }),
         el('button', { class: 'docs-btn', id: 'docRefresh', type: 'button', text: t('Yenile'), onclick: () => refresh().catch(() => {}) })));
@@ -356,7 +356,7 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
           el('td', { 'data-label': t('Format') }, el('span', { text: String(row.format || '').toUpperCase() })),
           el('td', { 'data-label': t('Klasör') }, el('span', { text: row.folder?.name || t('Bağlantısız') })),
           el('td', { 'data-label': t('Durum') }, el('span', { class: `docs-status ${statusClass(row.status)}`, text: statusLabel(row.status) })),
-          el('td', { 'data-label': t('Boyut') }, el('span', { text: formatBytes(row.size) })),
+          el('td', { class: 'docs-nowrap', 'data-label': t('Boyut') }, el('span', { text: formatBytes(row.size) })),
           el('td', null, rowActions(row)))))));
   }
 

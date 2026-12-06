@@ -943,7 +943,7 @@ const DICT = {
   "Belgelerim şu anda platform yöneticisi tarafından kapalı. Kayıtlı belgelerinizi dışa aktarabilir veya kaldırabilirsiniz.": "My documents is currently turned off by the platform administrator. You can still export or remove your saved records.",
   "Yeni belge açma kapalı.": "Opening new documents is off.",
   "Var olan yerel kayıtlar ve notlar korunur; yedek almak için aşağıyı kullanın.": "Existing local records and notes are kept; use the section below to take a backup.",
-  "Bilgisayarınızdaki klasörleri bağlayın; belgeleri buradan okuyun. Dosyalar sunucuya yüklenmez.": "Link folders on your computer and read the documents here. Files are never uploaded.",
+  "Bilgisayarınızdaki klasörleri bağlayın; belgeleri buradan okuyun.": "Link folders on your computer and read the documents here.",
   "Yalnızca seçtiğiniz klasörlere erişilir. Dosyalar sunucuya yüklenmez.": "Only the folders you select are read. Files are never uploaded.",
   "Dosya seç": "Pick file",
   "Kayıt": "Save",
