@@ -192,6 +192,34 @@ try {
   check(!left.includes(w1), 'institutions no longer see the removed member');
   same((await admin.query('select count(*)::int as n from works where id = $1', [w1])).rows[0].n, 1, 'the work itself is not deleted');
 
+  // the audit hook: it runs only for a real change, and if it throws the change is rolled back
+  let hookCalls = 0;
+  const countHook = async () => { hookCalls += 1; };
+  const failingHook = async () => { throw new Error('audit down'); };
+  const members = async () => (await admin.query('select work_id from collection_items where collection_id = $1', [shared])).rows.map((row) => row.work_id);
+  await admin.query('delete from collection_items where collection_id = $1', [shared]);
+  await addSharedCollectionWork({ catalogPool, collectionId: shared, workId: w1, max: 10, beforeCommit: countHook });
+  same(hookCalls, 1, 'the hook runs once for an addition that changed something');
+  await addSharedCollectionWork({ catalogPool, collectionId: shared, workId: w1, max: 10, beforeCommit: countHook });
+  await addSharedCollectionWork({ catalogPool, collectionId: shared, workId: randomUUID(), max: 10, beforeCommit: countHook });
+  await addSharedCollectionWork({ catalogPool, collectionId: shared, workId: w2, max: 1, beforeCommit: countHook });
+  same(hookCalls, 1, 'and not for exists / work_not_found / limit');
+  let thrown = null;
+  try { await addSharedCollectionWork({ catalogPool, collectionId: shared, workId: w2, max: 10, beforeCommit: failingHook }); } catch (error) { thrown = error; }
+  same(thrown?.message, 'audit down', 'a failing hook surfaces its error on addition');
+  same(await members(), [w1], 'and the addition is rolled back');
+  thrown = null;
+  try { await removeSharedCollectionWork({ catalogPool, collectionId: shared, workId: w1, beforeCommit: failingHook }); } catch (error) { thrown = error; }
+  same(thrown?.message, 'audit down', 'a failing hook surfaces its error on removal');
+  same(await members(), [w1], 'and the removal is rolled back');
+  await removeSharedCollectionWork({ catalogPool, collectionId: shared, workId: randomUUID(), beforeCommit: countHook });
+  same(hookCalls, 1, 'the hook does not run for item_not_found');
+  await removeSharedCollectionWork({ catalogPool, collectionId: shared, workId: w1, beforeCommit: countHook });
+  same(hookCalls, 2, 'the hook runs for a removal that changed something');
+  same(await members(), [], 'and the removal is committed');
+  // the connection is usable again after a rolled-back change (the lock was released)
+  same((await add(shared, w1)).status, 'added', 'a rolled-back change leaves the collection unlocked');
+
   console.log(JSON.stringify({ passed: true, checks }));
 } finally {
   await teardown();

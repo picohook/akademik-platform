@@ -9,11 +9,15 @@
 //
 // Both are called after server.mjs has checked that the caller is a platform administrator.
 
-const withClient = async (catalogPool, work) => {
+// `beforeCommit(result)` runs after the change is made and before it is committed, only when something
+// actually changed. If it throws, the change is rolled back: the caller uses it to write the audit row,
+// so a membership change cannot be committed without its audit record.
+const withClient = async (catalogPool, work, beforeCommit, changed) => {
   const client = await catalogPool.connect();
   try {
     await client.query('begin');
     const result = await work(client);
+    if (beforeCommit && changed.includes(result.status)) await beforeCommit(result);
     await client.query('commit');
     return result;
   } catch (error) {
@@ -30,7 +34,7 @@ const sharedCollection = async (client, collectionId) => (await client.query(
 )).rows[0] || null;
 
 // -> { status: 'added' | 'exists' | 'collection_not_found' | 'work_not_found' | 'limit', title? }
-export async function addSharedCollectionWork({ catalogPool, collectionId, workId, max }) {
+export async function addSharedCollectionWork({ catalogPool, collectionId, workId, max, beforeCommit }) {
   return withClient(catalogPool, async (client) => {
     // `for update` on the collection serialises two additions to the same collection, so the
     // count below cannot be passed by both.
@@ -57,11 +61,11 @@ export async function addSharedCollectionWork({ catalogPool, collectionId, workI
       [collectionId, workId],
     );
     return { status: 'added', collectionTitle: collection.title, workTitle: work.title };
-  });
+  }, beforeCommit, ['added']);
 }
 
 // -> { status: 'removed' | 'collection_not_found' | 'item_not_found' }
-export async function removeSharedCollectionWork({ catalogPool, collectionId, workId }) {
+export async function removeSharedCollectionWork({ catalogPool, collectionId, workId, beforeCommit }) {
   return withClient(catalogPool, async (client) => {
     const collection = await sharedCollection(client, collectionId);
     if (!collection) return { status: 'collection_not_found' };
@@ -72,7 +76,7 @@ export async function removeSharedCollectionWork({ catalogPool, collectionId, wo
     if (!removed.rowCount) return { status: 'item_not_found' };
     const work = (await client.query('select title from works where id = $1', [workId])).rows[0];
     return { status: 'removed', collectionTitle: collection.title, workTitle: work?.title || null };
-  });
+  }, beforeCommit, ['removed']);
 }
 
 // Is this collection shared? Read with the app's own pool/client (RLS shows global rows to everyone).

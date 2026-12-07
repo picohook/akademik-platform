@@ -1395,6 +1395,11 @@ async function requireSharedCollectionEditor(auth) {
   if (!catalogPool) throw Object.assign(new Error('catalog_unavailable'), { statusCode: 503 });
 }
 
+// Runs inside the catalogue transaction, before it commits (see catalog-collections.mjs): if the audit
+// row cannot be written the membership change is rolled back and the caller gets 503, so a change to a
+// shared collection never exists without its audit record. (The audit row is written on the app pool, a
+// separate connection; a commit that fails after it leaves an audit row for a change that did not
+// happen, which is the safe direction for an audit trail.)
 async function auditSharedCollection(auth, collectionId, action, detail) {
   try {
     await withTenant((client) => client.query(
@@ -1403,30 +1408,35 @@ async function auditSharedCollection(auth, collectionId, action, detail) {
       [requestTenant(), auth?.userId || null, action, collectionId, JSON.stringify({ ...detail, shared: true })],
     ));
   } catch (error) {
-    // The change itself is already committed; an unwritten audit row is logged loudly, not hidden.
-    console.error('[admin-collections] shared collection audit failed: %s', String(error?.message || error).slice(0, 300));
+    console.error('[admin-collections] shared collection audit failed, change rolled back: %s', String(error?.message || error).slice(0, 300));
+    throw Object.assign(new Error('audit_unavailable'), { statusCode: 503 });
   }
 }
 
 async function addSharedAdminCollectionWork(auth, collectionId, workId) {
   await requireSharedCollectionEditor(auth);
-  const result = await addSharedCollectionWork({ catalogPool, collectionId, workId, max: COLLECTION_ITEMS_MAX });
+  // An add that changed nothing is not an event: an audit row has to mean "this happened" (beforeCommit
+  // only runs for status 'added').
+  const result = await addSharedCollectionWork({
+    catalogPool, collectionId, workId, max: COLLECTION_ITEMS_MAX,
+    beforeCommit: () => auditSharedCollection(auth, collectionId, 'collection.item.add', { work_id: workId }),
+  });
   if (result.status === 'collection_not_found') throw Object.assign(new Error('collection not found'), { statusCode: 404 });
   if (result.status === 'work_not_found') throw Object.assign(new Error('work not found'), { statusCode: 404 });
   if (result.status === 'limit') {
     throw Object.assign(new Error(`collection item limit reached: max ${COLLECTION_ITEMS_MAX} items`), { statusCode: 409, code: 'collection_items_limit' });
   }
-  // An add that changed nothing is not an event: an audit row has to mean "this happened".
-  if (result.status === 'added') await auditSharedCollection(auth, collectionId, 'collection.item.add', { work_id: workId });
   return { ok: true };
 }
 
 async function removeSharedAdminCollectionWork(auth, collectionId, workId) {
   await requireSharedCollectionEditor(auth);
-  const result = await removeSharedCollectionWork({ catalogPool, collectionId, workId });
+  const result = await removeSharedCollectionWork({
+    catalogPool, collectionId, workId,
+    beforeCommit: () => auditSharedCollection(auth, collectionId, 'collection.item.remove', { work_id: workId }),
+  });
   if (result.status === 'collection_not_found') throw Object.assign(new Error('collection not found'), { statusCode: 404 });
   if (result.status === 'item_not_found') throw Object.assign(new Error('item not found'), { statusCode: 404 });
-  await auditSharedCollection(auth, collectionId, 'collection.item.remove', { work_id: workId });
   return { ok: true };
 }
 
