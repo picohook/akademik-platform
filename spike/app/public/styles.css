@@ -1154,6 +1154,7 @@ body.sticky-editor-open { overflow: hidden; }
   .reader-top .back-btn { min-width: 44px; min-height: 44px; }
   .tb-btn, .reader-menu summary.tb-btn { min-width: 44px; min-height: 44px; }
   .reader-menu-panel .menu-row, .reader-menu-panel .shortcut-setting { min-height: 44px; }
+  .reader-menu-panel .menu-lang button { min-height: 44px; min-width: 56px; }
 }
 @media (max-width: 1099px) {
   .tb-btn .tb-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

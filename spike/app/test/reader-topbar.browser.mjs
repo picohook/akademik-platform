@@ -99,6 +99,8 @@ try {
         for (const id of ['phoneAppearanceBtn', 'phoneAddNoteBtn', 'phoneToggleNotesBtn', 'readerLangBtn', 'bookInfoBtn']) {
           check(await page.locator(`#${id}`).isVisible(), `${label}: ${id} is in the Diğer menu`);
         }
+        const langBox = await page.locator('#readerLangBtn').boundingBox();
+        check(Math.min(langBox.width, langBox.height) >= 44, `${label}: the language button is at least 44 px on a touch screen ${JSON.stringify(langBox)}`);
         const menuBox = await page.locator('#moreMenuBtnPanel').boundingBox();
         check(menuBox.x >= 0 && menuBox.x + menuBox.width <= width && menuBox.y + menuBox.height <= height, `${label}: the Diğer menu fits the screen ${JSON.stringify(menuBox)}`);
         await shot(page, `${label}-more`);
