@@ -92,7 +92,8 @@
 // (app.js, index.html, read-aloud.mjs, styles.css): a cached v67 shell would pair the new script with glyph buttons.
 // v69: read aloud begins on the page on screen after the reader turned the page, joins words split by a hyphen at a
 // line end whatever spaces surround it, and keeps its mark on the sentence when the page is drawn again (the screen
-// turned, zoom) (app.js, read-aloud.mjs, read-aloud-sources.mjs, epub-engine.mjs): a cached v68 shell would keep all three.
+// turned, zoom), and the reader's own highlights follow the "Döndür" button (app.js, book-links.mjs, read-aloud.mjs,
+// read-aloud-sources.mjs, epub-engine.mjs): a cached v68 shell would keep all four.
 const CACHE = 'akademik-shell-v69';
 const SHELL = [
   '/',

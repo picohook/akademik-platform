@@ -101,3 +101,23 @@ export function bindEpubLinks(doc, onExternal) {
     doc.removeEventListener('auxclick', handle, true);
   };
 }
+
+// A highlight's boxes are kept in the page's own units (scale 1) as the page was laid out when the passage was
+// selected; the reader may have turned the page since (the rotate button). Turns one box into the layout of the page
+// as it is drawn now. Without a stored turn (older highlights) the page is taken to have been unturned.
+export function rectForViewport(rect, anchorRotation, viewport, userRotation = 0) {
+  const norm = (deg) => (((Number(deg) || 0) % 360) + 360) % 360;
+  const to = norm(viewport.rotation);
+  const from = Number.isFinite(Number(anchorRotation)) && anchorRotation !== null && anchorRotation !== undefined ? norm(anchorRotation) : norm(to - userRotation);
+  const turn = norm(to - from);
+  if (!turn) return rect;
+  const [x, y, w, h] = rect;
+  const nowW = viewport.width / viewport.scale;
+  const nowH = viewport.height / viewport.scale;
+  const sideways = turn === 90 || turn === 270;
+  const thenW = sideways ? nowH : nowW;
+  const thenH = sideways ? nowW : nowH;
+  if (turn === 90) return [thenH - (y + h), x, h, w];
+  if (turn === 180) return [thenW - (x + w), thenH - (y + h), w, h];
+  return [y, thenW - (x + w), h, w];
+}
