@@ -392,6 +392,36 @@ try {
   same((await spoken(page))[before], PDF_PAGES[1][0], 'play after the reader turned the page starts on the page now shown');
   same(await page.locator('#pageInput').inputValue(), '2', 'and the reader is not taken back to the old page');
 
+  // turning the screen draws the page again at the new size (a new text layer): the mark of the sentence being
+  // read has to follow it
+  await page.evaluate(() => { window.__speechMs = 8000; });
+  const turnFrom = await page.evaluate(() => window.__spoken.length);
+  await page.locator('#raNext').click();
+  await page.waitForFunction((n) => window.__spoken.length > n, turnFrom);
+  const markNow = () => page.evaluate(() => {
+    const highlight = CSS.highlights.get('ra-sentence');
+    const range = highlight ? [...highlight][0] : null;
+    const layer = document.querySelector('#textLayer');
+    if (!range) return { text: '', inLayer: false, onScreen: false };
+    const box = range.getBoundingClientRect();
+    const area = layer.getBoundingClientRect();
+    return { text: range.toString(), inLayer: layer.contains(range.startContainer), onScreen: box.width > 0 && box.left >= area.left - 1 && box.right <= area.right + 1 && box.top >= area.top - 1 && box.bottom <= area.bottom + 1 };
+  });
+  // the old text layer is thrown away when the page is drawn again: the mark must be on the new one, not just still valid on the old one
+  const rememberMark = () => page.evaluate(() => { window.__oldMarkNode = [...CSS.highlights.get('ra-sentence')][0].startContainer; });
+  const markBack = (text) => page.waitForFunction((value) => { const h = CSS.highlights.get('ra-sentence'); const r = h ? [...h][0] : null; return Boolean(r && !window.__oldMarkNode.isConnected && r.toString() === value && document.querySelector('#textLayer').contains(r.startContainer) && r.getBoundingClientRect().width > 0); }, text, { timeout: 8000 });
+  const sentenceBefore = (await markNow()).text;
+  check(sentenceBefore.length > 5, 'a sentence is marked before the screen is turned: ' + sentenceBefore);
+  await rememberMark();
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await markBack(sentenceBefore);
+  const turned = await markNow();
+  check(turned.text === sentenceBefore && turned.inLayer && turned.onScreen, 'the mark follows the page after the screen is turned: ' + JSON.stringify(turned));
+  await rememberMark();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await markBack(sentenceBefore);
+  check((await markNow()).onScreen, 'and again when it is turned back');
+
   // keyboard shortcut and leaving the book
   await page.locator('#raClose').click();
   await page.keyboard.press('Alt+Shift+L');
@@ -451,6 +481,33 @@ try {
   await ep.locator('#raPlay').click();
   await waitText(ep, 'footnote text', 20000);
   check((await spoken(ep)).some((s) => s.includes('The footnote text must not be read.')), 'with the switch off the footnote is read');
+  // turning the screen lays the chapter out again in a new document: the mark has to follow there too
+  // (a fresh start on slow sentences: the reading above may already have run to the end of the chapter)
+  await ep.locator('#raClose').click();
+  await ep.evaluate(() => { window.__speechMs = 8000; window.__spoken.length = 0; });
+  await ep.locator('#raBtn').click();
+  await ep.waitForFunction(() => window.__spoken.length >= 1);
+  const epubMarks = () => Promise.all(ep.frames().map((frame) => frame.evaluate(() => {
+    const highlight = window.CSS && CSS.highlights && CSS.highlights.get('ra-sentence');
+    const range = highlight ? [...highlight][0] : null;
+    return range ? { text: range.toString(), width: range.getBoundingClientRect().width, old: window.__oldEpubDoc === true } : null;
+  }).catch(() => null)));
+  const epubSentence = (await epubMarks()).find(Boolean)?.text || '';
+  check(epubSentence.length > 5, 'an EPUB sentence is marked before the screen is turned: ' + epubSentence);
+  for (const frame of ep.frames()) await frame.evaluate(() => { window.__oldEpubDoc = true; }).catch(() => {});
+  await ep.setViewportSize({ width: 768, height: 1024 });
+  await ep.waitForFunction(async () => true);
+  const followed = async () => {
+    for (let i = 0; i < 80; i += 1) {
+      if ((await epubMarks()).some((m) => m && !m.old && m.text === epubSentence && m.width > 0)) return true;
+      await ep.waitForTimeout(100);
+    }
+    return false;
+  };
+  check(await followed(), 'the EPUB mark follows the chapter after the screen is turned: ' + JSON.stringify(await epubMarks()));
+  await ep.setViewportSize({ width: 1280, height: 900 });
+  await ep.evaluate(() => { window.__speechMs = 50; });
+
   // a selection in the EPUB is read to its end and then the voice stops, as in a PDF (the reading above ended in chapter two)
   await ep.locator('#raClose').click();
   await ep.evaluate(() => { window.__spoken.length = 0; });

@@ -1356,6 +1356,23 @@ function raNoteNavigation() {
   if (status === 'playing' || status === 'loading' || status === 'paused') raStale = true;
 }
 
+// The page was drawn again (zoom, the screen turned): put the marks of the sentence being read back on the new text.
+let raRefreshBusy = false;
+let raRefreshAgain = false;
+async function raRefresh() {
+  if (!readAloud) return;
+  if (raRefreshBusy) { raRefreshAgain = true; return; }
+  raRefreshBusy = true;
+  try {
+    do {
+      raRefreshAgain = false;
+      await readAloud?.refresh?.();
+    } while (raRefreshAgain);
+  } catch { /* marks are best effort */ } finally {
+    raRefreshBusy = false;
+  }
+}
+
 const raSleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // The text layer element(s) showing a PDF page, once drawn. [] when the page is not (or will not be) available.
 async function raLayersFor(page) {
@@ -3320,6 +3337,7 @@ async function renderScrollPane(pane) {
     pane.viewport = result.viewport;
     renderHighlightsFor(pane.pageNumber, result.viewport.scale, pane.highlights);
     pane.rendered = true;
+    raRefresh();
     try { result.page.cleanup(); } catch { /* noop */ }
   } catch (error) {
     console.warn('scroll page failed', pane.pageNumber, error.message);
@@ -3578,6 +3596,7 @@ async function renderPage() {
   }
   applySearchHighlight(textLayerEl);
   applySearchHighlight(textLayer2);
+  raRefresh();
   reader.setAttribute('aria-busy', 'false');
 }
 
@@ -4957,6 +4976,7 @@ async function openEpubBook(book, options = {}) {
     const engine = new EpubEngine(epubView, {
       canCopy: () => state.book?.allow_copy !== false,
       onCopyBlocked: () => toast('Bu kitapta kopyalama kapalı'),
+      onRendered: () => { raRefresh(); },
       onRelocated: (next) => {
         raNoteNavigation();
         state.epubProgress = next;
