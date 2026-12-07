@@ -53,12 +53,38 @@ export function spokenWithMap(raw) {
 export function createHighlighter(win, doc) {
   const registry = win?.CSS?.highlights;
   const supported = Boolean(registry && typeof win.Highlight === 'function' && doc);
+  const held = new Map(); // the ranges that are meant to be marked, by highlight name
+  let paused = false;
   const put = (name, range) => {
     if (!supported) return;
-    if (!range) registry.delete(name);
-    else registry.set(name, new win.Highlight(range));
+    if (!range) { held.delete(name); registry.delete(name); return; }
+    held.set(name, range);
+    if (!paused) registry.set(name, new win.Highlight(range));
   };
-  return { supported, sentence: (range) => put('ra-sentence', range), word: (range) => put('ra-word', range) };
+  // While a dialog covers the reader the marks are taken off the page and put back, on the same ranges, afterwards.
+  const pause = (on) => {
+    if (!supported || paused === on) return;
+    paused = on;
+    for (const [name, range] of held) {
+      if (on) registry.delete(name);
+      else registry.set(name, new win.Highlight(range));
+    }
+  };
+  const highlighter = { supported, sentence: (range) => put('ra-sentence', range), word: (range) => put('ra-word', range), pause };
+  liveHighlighters.add(new WeakRef(highlighter));
+  return highlighter;
+}
+
+// Every highlighter made so far (the PDF page and each EPUB section have their own).
+const liveHighlighters = new Set();
+// The reading marks go away while a dialog (Kitap bilgileri, Dışa aktar...) is open over the reader and come back
+// when the last one closes. On iPad Safari the marks otherwise spread over the whole screen behind the dialog.
+export function pauseHighlights(on) {
+  for (const ref of [...liveHighlighters]) {
+    const highlighter = ref.deref();
+    if (!highlighter) { liveHighlighters.delete(ref); continue; }
+    try { highlighter.pause(Boolean(on)); } catch { /* a closed section */ }
+  }
 }
 
 export const HIGHLIGHT_CSS = '::highlight(ra-sentence){background-color:rgba(255,196,0,0.30)}::highlight(ra-word){background-color:rgba(255,140,0,0.65)}';
