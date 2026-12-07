@@ -252,6 +252,7 @@ const DICT = {
   'Genişliğe sığdır': 'Fit width',
   'Dışa aktar': 'Export',
   'Not': 'Note',
+  'Kitap araçları': 'Book tools',
   'Döndür': 'Rotate',
   'Tam ekran': 'Fullscreen',
   'Tema': 'Theme',

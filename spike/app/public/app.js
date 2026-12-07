@@ -12,7 +12,7 @@ import { buildPdfStructure } from '/pdf-structure.mjs';
 import { renderHocrText } from '/ocr-layer.mjs';
 import { formatCitation, normalizePdfPageLabels, pdfPageLabel, pdfPageDescription, pdfCitationPage, formatCopiedSelection } from '/citations.mjs';
 import { EpubEngine } from '/epub-engine.mjs';
-import { initializeLanguage, setLanguage, t, translateDom, getLang, libraryText } from '/i18n.mjs?v=28';
+import { initializeLanguage, setLanguage, t, translateDom, getLang, libraryText } from '/i18n.mjs?v=29';
 import { fetchDownloadBlob, saveOfflineDownload } from '/downloads.mjs';
 import { startRouter, parseRoute } from '/router.mjs';
 import { createAdminPanel } from '/admin-panel.mjs';
@@ -2546,14 +2546,26 @@ function syncPanelA11y() {
 function syncReaderPanelToggle() {
   const button = $('readerPanelToggle');
   if (!button) return;
-  const open = !tocPanel.hidden;
-  button.setAttribute('aria-expanded', String(open));
-  const label = open ? t('Paneli gizle') : t('Paneli göster');
+  // Shown only where the left rail is not (narrow windows): it opens the same panel with its four tabs.
+  button.setAttribute('aria-expanded', String(!tocPanel.hidden));
+  const label = t('Kitap araçları');
   button.title = label;
   button.setAttribute('aria-label', label);
   const text = $('readerPanelToggleText');
   if (text) text.textContent = label;
 }
+
+// With the rail beside the page the four tabs inside the panel would repeat it, so they are hidden there and the
+// panel carries the name of the tool that is open. In a narrow window there is no rail and the tabs are the way
+// between the four views.
+const TOC_TITLES = { toc: 'İçindekiler', search: 'Ara', bookmarks: 'Yer imleri', pages: 'Sayfalar' };
+const railMedia = window.matchMedia('(min-width: 900px)');
+function syncTocRoles() {
+  const wide = railMedia.matches;
+  for (const view of [tocView, searchView, $('bookmarksView'), pagesView]) view.setAttribute('role', wide ? 'region' : 'tabpanel');
+}
+railMedia.addEventListener?.('change', syncTocRoles);
+syncTocRoles();
 
 function setNotesOpen(open) {
   const next = Boolean(open);
@@ -2828,6 +2840,7 @@ function showTocTab(tab) {
     button.setAttribute('aria-selected', on ? 'true' : 'false');
     button.tabIndex = on ? 0 : -1;
   }
+  $('tocPanelTitle').textContent = t(TOC_TITLES[search ? 'search' : marks ? 'bookmarks' : pages ? 'pages' : 'toc']);
   tocView.hidden = !toc;
   searchView.hidden = !search;
   $('bookmarksView').hidden = !marks;
