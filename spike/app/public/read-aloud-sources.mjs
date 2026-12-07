@@ -97,26 +97,36 @@ function leafSpans(layer) {
   return [...layer.querySelectorAll('span')].filter((el) => !el.querySelector('span') && (el.textContent || '').trim());
 }
 
-// Joins spans into one string and remembers which span holds which characters. A word split by a
-// hyphen at a line end is joined again ("pro-" + "gramme" -> "programme") so it is read as a word.
+// Joins spans into one string and remembers which span holds which characters. A word split by a hyphen at
+// a line end is joined again ("pro-" + "gramme" -> "programme") so it is read as a word. The hyphen may be a
+// plain one, another hyphen-like mark, or a soft hyphen, and the line may carry a space after it or the next
+// line a space before it; none of that is read out.
+const HYPHEN_AT_END = /\p{L}[-\u2010\u2011\u2012\u2212]\s*$/u;
 export function textFromSpans(spans) {
   let text = '';
   const map = [];
+  let softEnd = false;
   for (const el of spans) {
     const raw = el.textContent || '';
     const piece = raw.replace(/\u00ad/g, '');
     if (!piece.trim()) continue;
+    let body = piece;
+    let lead = 0;
     if (text) {
-      if (/\p{L}[-‐‑]$/u.test(text) && isLower(piece)) {
-        text = text.slice(0, -1);
-        map[map.length - 1].end = text.length;
+      const hyphenEnd = HYPHEN_AT_END.test(text);
+      if ((hyphenEnd || softEnd) && isLower(piece)) {
+        text = hyphenEnd ? text.replace(/[-\u2010\u2011\u2012\u2212]\s*$/u, '') : text.trimEnd();
+        map[map.length - 1].end = Math.min(map[map.length - 1].end, text.length);
+        body = piece.trimStart();
+        lead = piece.length - body.length;
       } else {
         text += ' ';
       }
     }
     const start = text.length;
-    text += piece;
-    map.push({ el, start, end: text.length, raw: raw === piece ? null : raw });
+    text += body;
+    softEnd = /\u00ad\s*$/.test(raw);
+    map.push({ el, start, end: text.length, raw: raw === piece ? null : raw, lead });
   }
   return { text, map };
 }
@@ -149,7 +159,7 @@ export function domPoint(map, offset, isEnd) {
   const node = textNodeOf(entry.el);
   if (!node) return null;
   const inside = Math.min(Math.max(offset - entry.start, 0), entry.end - entry.start);
-  return { node, offset: Math.min(rawIndex(entry, inside), node.nodeValue.length) };
+  return { node, offset: Math.min(rawIndex(entry, inside + (entry.lead || 0)), node.nodeValue.length) };
 }
 
 // getLayers(page): the text layer element(s) showing that page, once rendered ([] if none).
@@ -188,18 +198,20 @@ export function createPdfSource({ lang, onText = () => {}, getPage, getNumPages,
     });
   }
 
+  const spansOf = (layers, repeated) => layers.flatMap((layer) => {
+    const own = leafSpans(layer);
+    return skipChrome() ? withoutFurniture(layer, own, repeated) : own;
+  });
+
   function build(page, layers, selectedText, repeated) {
-    const spans = layers.flatMap((layer) => {
-      const own = leafSpans(layer);
-      return skipChrome() ? withoutFurniture(layer, own, repeated) : own;
-    });
-    const { text, map } = textFromSpans(spans);
+    const { text, map } = textFromSpans(spansOf(layers, repeated));
     try { onText(text); } catch { /* language detection is best effort */ }
     const sentences = splitSentences(text, lang());
     if (!sentences.length) return null;
     const doc = map[0]?.el.ownerDocument;
     const units = sentences.map((sentence) => {
-      const touched = map.filter((m) => m.start < sentence.end && m.end > sentence.start).map((m) => m.el);
+      // looked up when needed: the map is replaced when the page is drawn again (zoom, turning the screen)
+      const touchedNow = () => map.filter((m) => m.start < sentence.end && m.end > sentence.start).map((m) => m.el);
       const spoken = spokenWithMap(text.slice(sentence.start, sentence.end));
       const exact = highlighter.supported && Boolean(doc) && spoken.text === sentence.text && spoken.map.length > 0;
       const abs = (i) => sentence.start + spoken.map[i];
@@ -214,15 +226,17 @@ export function createPdfSource({ lang, onText = () => {}, getPage, getNumPages,
       };
       const unit = {
         text: sentence.text,
-        activate() {
+        // follow = false puts the mark back without moving the page (a redraw while the voice is stopped)
+        activate(follow = true) {
           const range = exact ? rangeOf(abs(0), abs(spoken.map.length - 1) + 1) : null;
           if (range) highlighter.sentence(range);
-          else for (const el of touched) el.classList.add(ACTIVE_CLASS);
-          if (touched[0]) reveal(touched[0]);
+          else for (const el of touchedNow()) el.classList.add(ACTIVE_CLASS);
+          const first = touchedNow()[0];
+          if (follow && first) reveal(first);
         },
         deactivate() {
           if (exact) { highlighter.sentence(null); highlighter.word(null); }
-          for (const el of touched) el.classList.remove(ACTIVE_CLASS);
+          for (const el of touchedNow()) el.classList.remove(ACTIVE_CLASS);
         },
       };
       if (exact) unit.word = (word) => highlighter.word(word ? rangeOf(abs(word.start), abs(word.end - 1) + 1) : null);
@@ -233,7 +247,18 @@ export function createPdfSource({ lang, onText = () => {}, getPage, getNumPages,
     // the sentence holding the last character of the selection (a selection can run past the page: then the page is read to its end)
     const endOffset = offset >= 0 ? offset + String(selectedText).trim().length - 1 : -1;
     const endIndex = offset < 0 ? -1 : (sentences.some((sentence) => sentence.end > endOffset) ? sentenceIndexAt(sentences, endOffset) : units.length - 1);
-    return { label: `p. ${page}`, page, units, startIndex, endIndex };
+    // The page was drawn again (the reader zoomed or turned the screen): its text layer is a new set of elements.
+    // Point the map at them so the marks can be put back. False when the page now holds other text.
+    async function refresh() {
+      const again = await getLayers(page);
+      if (!again.length) return false;
+      const repeated = skipChrome() ? await repeatedAround(page) : new Set();
+      const fresh = textFromSpans(spansOf(again, repeated));
+      if (fresh.text !== text) return false;
+      map.splice(0, map.length, ...fresh.map);
+      return true;
+    }
+    return { label: `p. ${page}`, page, units, startIndex, endIndex, refresh };
   }
 
   async function from(page, selectedText) {
@@ -334,7 +359,7 @@ export function createEpubSource({ getEngine, lang, onText = () => {}, forcedLan
   }
 
   function buildSegment(engine, contents, origin) {
-    const doc = contents?.document;
+    let doc = contents?.document;
     if (!doc?.body) return null;
     const { text, nodes } = chapterText(doc, skipChrome());
     // The label the publisher put on the chapter (the reader rewrites `lang` to its own language and keeps the original
@@ -350,7 +375,7 @@ export function createEpubSource({ getEngine, lang, onText = () => {}, forcedLan
     const sentences = splitSentences(text, docLang || lang());
     if (!sentences.length) return null;
     const section = engine.book.spine.spineItems[contents.sectionIndex];
-    const highlighter = createHighlighter(contents.window, doc);
+    let highlighter = createHighlighter(contents.window, doc);
     if (highlighter.supported) ensureHighlightStyle(doc);
     const units = sentences.map((sentence) => {
       const spoken = spokenWithMap(text.slice(sentence.start, sentence.end));
@@ -372,11 +397,11 @@ export function createEpubSource({ getEngine, lang, onText = () => {}, forcedLan
         text: sentence.text,
         // read when the sentence is spoken, so a language the reader picks while the chapter is playing applies at once
         get lang() { return forcedLang() || docLang || undefined; },
-        async activate() {
+        async activate(follow = true) {
           const range = rangeOf(from, to);
           if (!range) return;
           const where = section.cfiFromRange(range);
-          if (!isVisible(engine, where)) await guard(() => engine.rendition.display(where));
+          if (follow && !isVisible(engine, where)) await guard(() => engine.rendition.display(where));
           if (highlighter.supported) { highlighter.sentence(range); return; }
           cfi = where;
           engine.rendition.annotations.highlight(cfi, {}, null, 'ra-sentence', highlightStyle);
@@ -420,7 +445,20 @@ export function createEpubSource({ getEngine, lang, onText = () => {}, forcedLan
       }
     } catch { startIndex = 0; endIndex = -1; }
 
-    return { label: section?.href || '', sectionIndex: contents.sectionIndex, units, startIndex, endIndex };
+    // The chapter was drawn again (the screen turned, the window resized): epub.js gives it a new document. Point the
+    // sentences at it so the marks can be put back. False when the chapter now holds other text.
+    async function refresh() {
+      const now = contentsFor(engine, contents.sectionIndex);
+      if (!now?.document?.body) return false;
+      const fresh = chapterText(now.document, skipChrome());
+      if (fresh.text !== text) return false;
+      doc = now.document;
+      nodes.splice(0, nodes.length, ...fresh.nodes);
+      highlighter = createHighlighter(now.window, doc);
+      if (highlighter.supported) ensureHighlightStyle(doc);
+      return true;
+    }
+    return { label: section?.href || '', sectionIndex: contents.sectionIndex, units, startIndex, endIndex, refresh };
   }
 
   return {

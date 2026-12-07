@@ -5,7 +5,7 @@ import { coverFor } from '/library-covers.mjs';
 import { subjectGroup, subjectGroupLabel, subjectGroupKeys } from '/subject-groups.mjs';
 import { DEFAULT_TYPOGRAPHY, normalizeTypography, typographyRules, loadTypography, saveTypography, bookmarksExport } from '/reader-appearance.mjs';
 import { normalizeBookVariant, bookRequestId, offlineBookKey, groupBookVariants, variantLabel, locationMatchesBook, bookFromLocation, findOfflineVariant } from '/book-variants.mjs';
-import { renderPdfLinks, destinationPage } from '/book-links.mjs';
+import { renderPdfLinks, destinationPage, rectForViewport } from '/book-links.mjs';
 import { boardQuotePayload } from '/board-clip.mjs';
 import * as pdfjsLib from '/vendor/pdfjs/pdf.mjs';
 import { buildPdfStructure } from '/pdf-structure.mjs';
@@ -52,6 +52,8 @@ import { createEpubSource, createPdfSource } from '/read-aloud-sources.mjs';
 // Sesli oku state (declared up here: goToPage and friends call raNoteNavigation before the block below runs)
 let readAloud = null;
 let raSelfNavUntil = 0;
+// The reader moved to another page while the voice was stopped or paused: the place it keeps is no longer the page on screen.
+let raStale = false;
 let raWakeLock = null;
 let raLastPage = 0;
 let raStatusKey = '';
@@ -1350,6 +1352,25 @@ function raNoteNavigation() {
   if (!readAloud || Date.now() < raSelfNavUntil) return;
   const status = readAloud.state().status;
   if (status === 'playing' || status === 'loading') readAloud.pause();
+  // Play, next and previous then begin on the page the reader is looking at, not at the place left behind.
+  if (status === 'playing' || status === 'loading' || status === 'paused') raStale = true;
+}
+
+// The page was drawn again (zoom, the screen turned): put the marks of the sentence being read back on the new text.
+let raRefreshBusy = false;
+let raRefreshAgain = false;
+async function raRefresh() {
+  if (!readAloud) return;
+  if (raRefreshBusy) { raRefreshAgain = true; return; }
+  raRefreshBusy = true;
+  try {
+    do {
+      raRefreshAgain = false;
+      await readAloud?.refresh?.();
+    } while (raRefreshAgain);
+  } catch { /* marks are best effort */ } finally {
+    raRefreshBusy = false;
+  }
 }
 
 const raSleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -1510,6 +1531,7 @@ async function raStart(origin = { type: 'view' }) {
   if (!raSpeech.supported || reader.hidden) return;
   raFillVoices();
   raShow(true);
+  raStale = false;
   raLastPage = state.page;
   const player = raEnsure();
   const started = player.start(origin);
@@ -1519,6 +1541,7 @@ async function raStart(origin = { type: 'view' }) {
 
 function raReset() {
   if (!raPlayer) return;
+  raStale = false;
   raPrevStatus = 'idle';
   if (readAloud) {
     readAloud.dispose();
@@ -1543,9 +1566,9 @@ if (raMarkup) {
     raStart({ type: 'selection', text });
     cancelSelection();
   });
-  raPlay.addEventListener('click', () => { if (readAloud) readAloud.toggle(); else raStart({ type: 'view' }); });
-  $('raPrev').addEventListener('click', () => readAloud?.prev());
-  $('raNext').addEventListener('click', () => readAloud?.next());
+  raPlay.addEventListener('click', () => { if (readAloud && !raStale) readAloud.toggle(); else raStart({ type: 'view' }); });
+  $('raPrev').addEventListener('click', () => { if (raStale) raStart({ type: 'view' }); else readAloud?.prev(); });
+  $('raNext').addEventListener('click', () => { if (raStale) raStart({ type: 'view' }); else readAloud?.next(); });
   $('raClose').addEventListener('click', () => { raReset(); raBtn.focus(); });
   raRate.addEventListener('change', () => { const rate = Number(raRate.value); raSavePrefs({ rate }); readAloud?.setRate(rate); });
   raLangSelect?.addEventListener('change', () => {
@@ -1592,10 +1615,10 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && re
 window.addEventListener('pagehide', () => raSpeech.cancel());
 if ('mediaSession' in navigator) {
   const bind = (action, fn) => { try { navigator.mediaSession.setActionHandler(action, fn); } catch { /* unsupported action */ } };
-  bind('play', () => readAloud?.resume());
+  bind('play', () => { if (raStale) raStart({ type: 'view' }); else readAloud?.resume(); });
   bind('pause', () => readAloud?.pause());
-  bind('previoustrack', () => readAloud?.prev());
-  bind('nexttrack', () => readAloud?.next());
+  bind('previoustrack', () => { if (raStale) raStart({ type: 'view' }); else readAloud?.prev(); });
+  bind('nexttrack', () => { if (raStale) raStart({ type: 'view' }); else readAloud?.next(); });
   bind('stop', () => raReset());
 }
 
@@ -3312,8 +3335,9 @@ async function renderScrollPane(pane) {
     const result = await renderPagePane(pane.pageNumber, pane, state.scale, state.rotation, false);
     if (!result || token !== state.scrollToken) return;
     pane.viewport = result.viewport;
-    renderHighlightsFor(pane.pageNumber, result.viewport.scale, pane.highlights);
+    renderHighlightsFor(pane.pageNumber, result.viewport, pane.highlights);
     pane.rendered = true;
+    raRefresh();
     try { result.page.cleanup(); } catch { /* noop */ }
   } catch (error) {
     console.warn('scroll page failed', pane.pageNumber, error.message);
@@ -3572,16 +3596,19 @@ async function renderPage() {
   }
   applySearchHighlight(textLayerEl);
   applySearchHighlight(textLayer2);
+  raRefresh();
   reader.setAttribute('aria-busy', 'false');
 }
 
-function renderHighlightsFor(pageNumber, scale, container) {
+function renderHighlightsFor(pageNumber, viewport, container) {
+  const scale = viewport.scale;
   container.replaceChildren();
   state.annotations
     .filter((annotation) => Number(annotation.anchor?.page) === pageNumber)
     .forEach((annotation) => {
       const rects = Array.isArray(annotation.anchor?.rects) ? annotation.anchor.rects : [];
-      rects.forEach((rect) => {
+      rects.forEach((stored) => {
+        const rect = rectForViewport(stored, annotation.anchor?.rotation, viewport, state.rotation);
         const box = document.createElement('div');
         box.className = `hl ${annotation.color || 'yellow'}${String(annotation.id) === String(state.activeAnnotationId) ? ' active' : ''}`;
         box.style.left = `${rect[0] * scale}px`;
@@ -3596,13 +3623,13 @@ function renderHighlightsFor(pageNumber, scale, container) {
 function renderHighlights() {
   if (state.scrollMode) {
     state.scrollPanes.forEach((pane) => {
-      if (pane.viewport) renderHighlightsFor(pane.pageNumber, pane.viewport.scale, pane.highlights);
+      if (pane.viewport) renderHighlightsFor(pane.pageNumber, pane.viewport, pane.highlights);
     });
     return;
   }
-  if (state.viewport) renderHighlightsFor(state.page, state.viewport.scale, highlightsEl);
+  if (state.viewport) renderHighlightsFor(state.page, state.viewport, highlightsEl);
   if (state.secondPage && state.secondViewport) {
-    renderHighlightsFor(state.secondPage, state.secondViewport.scale, highlights2);
+    renderHighlightsFor(state.secondPage, state.secondViewport, highlights2);
   }
 }
 
@@ -4951,6 +4978,7 @@ async function openEpubBook(book, options = {}) {
     const engine = new EpubEngine(epubView, {
       canCopy: () => state.book?.allow_copy !== false,
       onCopyBlocked: () => toast('Bu kitapta kopyalama kapalı'),
+      onRendered: () => { raRefresh(); },
       onRelocated: (next) => {
         raNoteNavigation();
         state.epubProgress = next;
@@ -5558,6 +5586,7 @@ function onSelection(pane = {}) {
       type: 'pdf',
       page: pane.pageNumber || state.page,
       rects: built.rects,
+      rotation: pane.viewport?.rotation ?? state.viewport?.rotation ?? 0,
       text_quote: { prefix: '', exact: built.text, suffix: '' },
       text_position: { start: 0, end: built.text.length },
     },

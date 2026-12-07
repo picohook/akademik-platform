@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PDFDocument, PDFName, PDFString } from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { safeBookUrl, destinationPage, annotationBox, renderPdfLinks, bindEpubLinks } from '../public/book-links.mjs';
+import { safeBookUrl, destinationPage, annotationBox, renderPdfLinks, bindEpubLinks, rectForViewport } from '../public/book-links.mjs';
 
 class Node {
   constructor(tag, doc) { this.tagName = tag; this.ownerDocument = doc; this.children = []; this.style = {}; this.events = new Map(); }
@@ -114,4 +114,40 @@ test('real PDF annotations retain correct crop/zoom/rotation geometry and named 
     await renderPdfLinks({ page, pdf, viewport: page.getViewport({ scale: 2, rotation: 90 }), container: host, isCurrent: () => true, onNavigate: () => {} });
     assert.equal(host.children[0].children.length, 2);
   } finally { await pdf.destroy(); }
+});
+
+// ---- highlight boxes follow a turned page ------------------------------------------------
+
+test('a highlight box is turned with the page: known corners, and back again', () => {
+  const at = (rotation, scale = 1) => ({ rotation, scale, width: (rotation % 180 ? 100 : 200) * scale, height: (rotation % 180 ? 200 : 100) * scale });
+  const box = [10, 20, 30, 5]; // laid out on a 200 x 100 page
+  assert.deepEqual(rectForViewport(box, 0, at(0)), box, 'same turn: unchanged');
+  assert.deepEqual(rectForViewport(box, 0, at(90)), [75, 10, 5, 30]);
+  assert.deepEqual(rectForViewport(box, 0, at(180)), [160, 75, 30, 5]);
+  assert.deepEqual(rectForViewport(box, 0, at(270)), [20, 160, 5, 30]);
+  assert.deepEqual(rectForViewport([75, 10, 5, 30], 90, at(0)), box, 'back from a quarter turn');
+  assert.deepEqual(rectForViewport(box, 0, at(90, 2)), [75, 10, 5, 30], 'the viewport scale does not change page units');
+  assert.deepEqual(rectForViewport(box, undefined, at(90), 90), [75, 10, 5, 30], 'an older highlight (no stored turn) is taken to be from the page before the reader turned it');
+  assert.deepEqual(rectForViewport(box, null, at(90), 0), box, 'a page that is turned in the file itself, not by the reader, is not turned again');
+});
+
+test('a turned highlight box lands on the same spot of the page as pdf.js draws it', async () => {
+  const doc = await PDFDocument.create();
+  doc.addPage([200, 100]);
+  const pdf = await getDocument({ data: new Uint8Array(await doc.save()) }).promise;
+  const page = await pdf.getPage(1);
+  for (const scale of [1, 1.5]) {
+    const from = page.getViewport({ scale, rotation: 0 });
+    // two opposite corners of a box in the unturned view, as a point of the PDF page
+    const [ux1, uy1] = from.convertToPdfPoint(10 * scale, 20 * scale);
+    const [ux2, uy2] = from.convertToPdfPoint(40 * scale, 25 * scale);
+    for (const rotation of [90, 180, 270]) {
+      const to = page.getViewport({ scale, rotation });
+      const [ax, ay] = to.convertToViewportPoint(ux1, uy1);
+      const [bx, by] = to.convertToViewportPoint(ux2, uy2);
+      const expected = [Math.min(ax, bx) / scale, Math.min(ay, by) / scale, Math.abs(ax - bx) / scale, Math.abs(ay - by) / scale];
+      const got = rectForViewport([10, 20, 30, 5], 0, { rotation, scale: to.scale, width: to.width, height: to.height });
+      got.forEach((value, i) => assert.ok(Math.abs(value - expected[i]) < 1e-6, `rotation ${rotation} scale ${scale} value ${i}: ${value} vs ${expected[i]}`));
+    }
+  }
 });

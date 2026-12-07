@@ -518,10 +518,20 @@ export function createReadAloud({
     }, m * 60_000);
   }
 
+  // The page was drawn again (zoom, the screen turned): put the marks of the sentence being read back on the new text.
+  async function refresh() {
+    const current = lit;
+    if (!current || !segment?.refresh) return;
+    let ok = false;
+    try { ok = await segment.refresh(); } catch { ok = false; }
+    if (!ok || lit !== current) return;
+    try { await current.activate?.(state.status === 'playing' || state.status === 'loading'); } catch { /* highlighting is best effort */ }
+  }
+
   function dispose() {
     stop();
     try { source.dispose?.(); } catch { /* noop */ }
   }
 
-  return { state: () => ({ ...state }), start, pause, resume, toggle, stop, next: () => jump(1), prev: () => jump(-1), setRate, setVoice, setSleep, dispose };
+  return { state: () => ({ ...state }), start, pause, resume, toggle, stop, next: () => jump(1), prev: () => jump(-1), setRate, setVoice, setSleep, refresh, dispose };
 }

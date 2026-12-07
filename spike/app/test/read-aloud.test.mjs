@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MAX_SENTENCE_CHARS, RATES, createReadAloud, detectLanguage, pickVoice, readingLanguageKey, splitSentences, usableLangTag, voiceLanguages, voicesFor, wordAt, wordRanges } from '../public/read-aloud.mjs';
-import { domPoint, isPageNumberText, normalizeBandText, spokenWithMap } from '../public/read-aloud-sources.mjs';
+import { domPoint, isPageNumberText, normalizeBandText, spokenWithMap, textFromSpans } from '../public/read-aloud-sources.mjs';
 
 // Read aloud: segmentation, voice choice and the playback controller, against a fake speech engine
 // and a fake source. The DOM-bound parts (PDF text layer, EPUB iframes) are covered in
@@ -740,4 +740,34 @@ test('the variants of one work do not share a reading language', () => {
   assert.equal(readingLanguageKey(english), readingLanguageKey({ ...english }));
   assert.notEqual(readingLanguageKey({ id: 'local:1', source: 'local' }), readingLanguageKey({ id: 'local:2', source: 'local' }));
   assert.equal(readingLanguageKey(null), '');
+});
+
+// ---- words split by a hyphen at a line end (Turkish and others) --------------------------------
+
+test('a word split by a hyphen at a line end is read as one word, whatever spaces the lines carry', () => {
+  const join = (...pieces) => textFromSpans(pieces.map((textContent) => ({ textContent }))).text;
+  assert.equal(join('bu konuş-', 'ma çok uzun'), 'bu konuşma çok uzun', 'plain');
+  assert.equal(join('bu konuş- ', 'ma çok uzun'), 'bu konuşma çok uzun', 'a space after the hyphen');
+  assert.equal(join('bu konuş-', ' ma çok uzun'), 'bu konuşma çok uzun', 'a space before the next line');
+  assert.equal(join('bu konuş- ', ' ma çok uzun'), 'bu konuşma çok uzun', 'both');
+  assert.equal(join('bu konuş\u00ad', 'ma çok'), 'bu konuşma çok', 'a soft hyphen at the line end');
+  assert.equal(join('bu konuş\u2010', 'ma çok'), 'bu konuşma çok', 'a typographic hyphen');
+  assert.equal(join('bu konuş\u2212', 'ma çok'), 'bu konuşma çok', 'a minus sign used as a hyphen');
+  assert.equal(join('bu kı-', 'sım çok'), 'bu kısım çok', 'Turkish lower-case dotless i after the break');
+  assert.equal(join('bu ki-', 'İstanbul'), 'bu ki- İstanbul', 'a capital after the break is a new word: not joined');
+  assert.equal(join('1990-', 'ma'), '1990- ma', 'a number is not a word split');
+  assert.equal(join('bu konuş', 'ma çok'), 'bu konuş ma çok', 'no hyphen: the lines are two words');
+});
+
+test('highlight offsets stay right in a span whose leading space was dropped when the word was joined', () => {
+  const nodes = ['bu konuş- ', ' ma çok uzun'].map((value) => ({ nodeType: 3, nodeValue: value }));
+  const spans = nodes.map((node) => ({ textContent: node.nodeValue, childNodes: [node] }));
+  const { text, map } = textFromSpans(spans);
+  assert.equal(text, 'bu konuşma çok uzun');
+  const at = text.indexOf('çok');
+  const point = domPoint(map, at, false);
+  assert.equal(point.node, nodes[1]);
+  assert.equal(nodes[1].nodeValue.slice(point.offset, point.offset + 3), 'çok', 'the start lands on the word in the span text');
+  const end = domPoint(map, at + 3, true);
+  assert.equal(nodes[1].nodeValue.slice(point.offset, end.offset), 'çok');
 });

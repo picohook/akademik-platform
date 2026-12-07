@@ -181,9 +181,10 @@ export function bindEpubCopyPolicy(doc, {
 }
 
 export class EpubEngine {
-  constructor(container, { onRelocated, onSelected, onDeselected, onSwipe, canCopy, onCopyBlocked, onSelectionTools } = {}) {
+  constructor(container, { onRelocated, onRendered, onSelected, onDeselected, onSwipe, canCopy, onCopyBlocked, onSelectionTools } = {}) {
     this.container = container;
     this.onRelocated = onRelocated || (() => {});
+    this.onRendered = onRendered || (() => {});
     this.onSelected = onSelected || (() => {});
     this.onDeselected = onDeselected || (() => {});
     this.onSelectionTools = onSelectionTools || (() => {});
@@ -242,6 +243,7 @@ export class EpubEngine {
     // target can never move to the next document or accumulate listeners.
     this.targetRenderHandler = () => {
       if (this.targetCfi) this.applyTargetAnnotation(true);
+      try { this.onRendered(); } catch { /* a listener must not break rendering */ }
     };
     this.rendition.on('rendered', this.targetRenderHandler);
     this.rendition.on('selected', (cfiRange, contents) => {
