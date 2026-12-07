@@ -4,6 +4,7 @@ import { createUserAdmin } from './user-admin.mjs';
 import { sortBooks } from './public/library-model.mjs';
 import { createStorage, serveStoredAsset } from './storage.mjs';
 import { updateGlobalWork, writeGlobalCover } from './catalog-edit.mjs';
+import { addSharedCollectionWork, collectionIsShared, removeSharedCollectionWork } from './catalog-collections.mjs';
 import { APP_CSP, appCsp } from './security-headers.mjs';
 import { grantAllows, diagnoseAccess } from './public/access-rules.mjs';
 import { assetVersionToken, versionShellAssets } from './asset-version.mjs';
@@ -1026,6 +1027,7 @@ async function adminWorkspace() {
   return withTenant(async (client) => {
     const works = (await client.query(
       `select w.id as work_id, w.title, w.subtitle, w.language, w.subjects, w.content_type,
+              (w.tenant_id is null) as shared,
               e.publisher, e.publication_year,
               a.id as asset_id, a.format, a.storage_key, a.access_status, a.page_count,
               a.allow_copy, a.allow_download, a.allow_print, a.watermark,
@@ -1044,7 +1046,7 @@ async function adminWorkspace() {
       if (!grouped.has(row.work_id)) {
         grouped.set(row.work_id, {
           id: row.work_id, title: row.title, subtitle: row.subtitle, language: row.language,
-          content_type: row.content_type,
+          content_type: row.content_type, shared: row.shared === true,
           publisher: row.publisher, publication_year: row.publication_year,
           subjects: row.subjects || [], collection_ids: row.collection_ids || [], assets: [],
         });
@@ -1059,11 +1061,12 @@ async function adminWorkspace() {
       }
     }
     const collections = (await client.query(
-      `select c.id, c.title, c.visibility, c.archived_at, count(ci.work_id)::int as item_count
+      `select c.id, c.title, c.visibility, c.archived_at, (c.tenant_id is null) as shared,
+              count(ci.work_id)::int as item_count
          from collections c
          left join collection_items ci on ci.collection_id = c.id
-        where c.tenant_id = $1
-        group by c.id, c.title, c.visibility, c.archived_at
+        where c.tenant_id = $1 or c.tenant_id is null
+        group by c.id, c.title, c.visibility, c.archived_at, c.tenant_id
         order by c.title`,
       [tenantId],
     )).rows;
@@ -1384,6 +1387,59 @@ async function bulkSetAssetPermissions(auth, body) {
   });
 }
 
+// Shared (global) collections. Their membership is content every institution reads, so the app's own
+// database role cannot write it (022); only a platform administrator may, and the write runs on the
+// catalogue pool. Anyone else gets the same 409 the shared works answer with.
+async function requireSharedCollectionEditor(auth) {
+  if (!await canEditGlobalCatalogue(auth)) throw Object.assign(new Error('shared_record'), { statusCode: 409 });
+  if (!catalogPool) throw Object.assign(new Error('catalog_unavailable'), { statusCode: 503 });
+}
+
+// Runs inside the catalogue transaction, before it commits (see catalog-collections.mjs): if the audit
+// row cannot be written the membership change is rolled back and the caller gets 503, so a change to a
+// shared collection never exists without its audit record. (The audit row is written on the app pool, a
+// separate connection; a commit that fails after it leaves an audit row for a change that did not
+// happen, which is the safe direction for an audit trail.)
+async function auditSharedCollection(auth, collectionId, action, detail) {
+  try {
+    await withTenant((client) => client.query(
+      `insert into audit_events (tenant_id, actor_id, action, object_type, object_id, payload)
+       values ($1, $2, $3, 'collection', $4, $5::jsonb)`,
+      [requestTenant(), auth?.userId || null, action, collectionId, JSON.stringify({ ...detail, shared: true })],
+    ));
+  } catch (error) {
+    console.error('[admin-collections] shared collection audit failed, change rolled back: %s', String(error?.message || error).slice(0, 300));
+    throw Object.assign(new Error('audit_unavailable'), { statusCode: 503 });
+  }
+}
+
+async function addSharedAdminCollectionWork(auth, collectionId, workId) {
+  await requireSharedCollectionEditor(auth);
+  // An add that changed nothing is not an event: an audit row has to mean "this happened" (beforeCommit
+  // only runs for status 'added').
+  const result = await addSharedCollectionWork({
+    catalogPool, collectionId, workId, max: COLLECTION_ITEMS_MAX,
+    beforeCommit: () => auditSharedCollection(auth, collectionId, 'collection.item.add', { work_id: workId }),
+  });
+  if (result.status === 'collection_not_found') throw Object.assign(new Error('collection not found'), { statusCode: 404 });
+  if (result.status === 'work_not_found') throw Object.assign(new Error('work not found'), { statusCode: 404 });
+  if (result.status === 'limit') {
+    throw Object.assign(new Error(`collection item limit reached: max ${COLLECTION_ITEMS_MAX} items`), { statusCode: 409, code: 'collection_items_limit' });
+  }
+  return { ok: true };
+}
+
+async function removeSharedAdminCollectionWork(auth, collectionId, workId) {
+  await requireSharedCollectionEditor(auth);
+  const result = await removeSharedCollectionWork({
+    catalogPool, collectionId, workId,
+    beforeCommit: () => auditSharedCollection(auth, collectionId, 'collection.item.remove', { work_id: workId }),
+  });
+  if (result.status === 'collection_not_found') throw Object.assign(new Error('collection not found'), { statusCode: 404 });
+  if (result.status === 'item_not_found') throw Object.assign(new Error('item not found'), { statusCode: 404 });
+  return { ok: true };
+}
+
 async function addAdminCollectionWork(auth, collectionId, workId) {
   if (!collectionId || !workId) throw Object.assign(new Error('collection and work required'), { statusCode: 400 });
   if (!pool) {
@@ -1398,6 +1454,9 @@ async function addAdminCollectionWork(auth, collectionId, workId) {
       demoCollectionItems.push({ collection_id: collectionId, work_id: work.id, tenant_id: requestTenant(), position: 0 });
     }
     return { ok: true };
+  }
+  if (await withTenant((client) => collectionIsShared(client, collectionId))) {
+    return addSharedAdminCollectionWork(auth, collectionId, workId);
   }
   return withTenantTx(async (client, tenantId) => {
     // The count is read in the same transaction as the insert. A repeated add is a no-op
@@ -1445,6 +1504,9 @@ async function removeAdminCollectionWork(auth, collectionId, workId) {
     if (index < 0) throw Object.assign(new Error('item not found'), { statusCode: 404 });
     demoCollectionItems.splice(index, 1);
     return { ok: true };
+  }
+  if (await withTenant((client) => collectionIsShared(client, collectionId))) {
+    return removeSharedAdminCollectionWork(auth, collectionId, workId);
   }
   return withTenantTx(async (client, tenantId) => {
     // Scoped through the collection as well as the line: `collection_items` also matches
@@ -4064,6 +4126,8 @@ async function handleRequest(req, res) {
           role: auth.role,
           tenantId: auth.tenantId,
           platform: auth.role === 'admin' && auth.tenantId === TENANT_ID,
+          // may this person change the membership of shared collections? (platform administrator + catalogue role)
+          shared_collections_editable: Boolean(catalogPool) && await canEditGlobalCatalogue(auth),
         },
       });
       return;

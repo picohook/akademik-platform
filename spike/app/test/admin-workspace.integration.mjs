@@ -89,6 +89,8 @@ async function setup() {
   await admin.query(await readFile(path.join(repoDir, 'db/migrations/018-tenant-for-login.sql'), 'utf8'));
   await admin.query(await readFile(path.join(repoDir, 'db/migrations/021-libedge-identity-and-subscriptions.sql'), 'utf8'));
   await admin.query(await readFile(path.join(repoDir, 'db/migrations/022-global-catalogue-boundary.sql'), 'utf8'));
+  // 025 defines app.libedge_tenant_by_ref, which canEditGlobalCatalogue (shared collections, global work edits) calls.
+  await admin.query(await readFile(path.join(repoDir, 'db/migrations/025-libedge-tenant-provisioning.sql'), 'utf8'));
   await admin.query(await readFile(path.join(repoDir, 'db/migrations/032-translation-usage.sql'), 'utf8'));
   await admin.query(await readFile(path.join(repoDir, 'db/migrations/033-collection-lifecycle-activity.sql'), 'utf8'));
   await admin.query(await readFile(path.join(repoDir, 'db/migrations/034-translation-metrics.sql'), 'utf8'));
@@ -154,7 +156,13 @@ async function main() {
   check(!workspaceA.works.some(w => w.id === works.privateB), 'A cannot see B work');
   check(!workspaceA.users.some(u => u.id === users.adminB), 'A cannot see B user');
   check(!workspaceA.collections.some(c => c.title === 'B Collection'), 'A cannot see B collection');
-  check(!workspaceA.collections.some(c => c.id === collections.global), 'A cannot see global collection');
+  // The shared collection is listed (read-only) so an administrator sees the collection the shared works belong to,
+  // but it is not this institution's: its membership is changed only by a platform administrator on the catalogue pool.
+  same(workspaceA.collections.find(c => c.id === collections.global)?.shared, true, 'A sees the global collection, marked shared');
+  same(workspaceA.collections.find(c => c.id === collections.a)?.shared, false, 'and its own collection is not marked shared');
+  same(workspaceA.scope.shared_collections_editable, false, 'an institution administrator may not change shared collections');
+  same((await request(base, `/api/admin/collections/${collections.global}/items`, adminA, { method: 'POST', body: { workId: works.global } })).status, 409, 'A cannot add a work to the global collection');
+  same((await request(base, `/api/admin/collections/${collections.global}/items/${works.global}`, adminA, { method: 'DELETE' })).status, 409, 'A cannot remove one from it');
   const workspaceB = (await request(base, '/api/admin/workspace', adminB)).data;
   check(!workspaceB.works.some(w => w.id === works.privateA), 'B cannot see A work');
   check(!workspaceB.users.some(u => u.id === users.adminA), 'B cannot see A user');
@@ -286,9 +294,9 @@ async function main() {
     same((await request(base, `/api/admin/collections/${collections.b}/items/${works.privateB}`, adminA, { method: 'DELETE' })).status, 404, 'A cannot remove an item from B collection');
     same((await admin.query('select title from collections where id=$1', [collections.b])).rows[0].title, 'B Collection', 'B collection untouched by A');
     same((await admin.query('select count(*)::int n from collection_items where collection_id=$1', [collections.b])).rows[0].n, 0, 'B collection still has no items');
-    // A global collection is not A's to edit either: the policy would allow reading it, not writing it.
-    same((await request(base, `/api/admin/collections/${collections.global}/items`, adminA, { method: 'POST', body: { workId: works.global } })).status, 404, 'A cannot add an item to a global collection');
-    same((await request(base, `/api/admin/collections/${collections.global}/items/${works.global}`, adminA, { method: 'DELETE' })).status, 404, 'A cannot remove an item from a global collection');
+    // A global collection is not A's to edit either: it is listed (read-only), and changing it is refused with 409 shared_record.
+    same((await request(base, `/api/admin/collections/${collections.global}/items`, adminA, { method: 'POST', body: { workId: works.global } })).status, 409, 'A cannot add an item to a global collection');
+    same((await request(base, `/api/admin/collections/${collections.global}/items/${works.global}`, adminA, { method: 'DELETE' })).status, 409, 'A cannot remove an item from a global collection');
     same((await admin.query('select count(*)::int n from collection_items where collection_id=$1', [collections.global])).rows[0].n, 0, 'global collection still has no items');
     // The reader role writes nothing, on every write route.
     same((await request(base, '/api/admin/collections', readerA, { method: 'POST', body: { title: 'Reader Made This' } })).status, 403, 'reader cannot create');

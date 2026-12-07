@@ -110,7 +110,9 @@
 // Escape that closed the reader behind an open menu.
 // v76 (v75 belongs to the reader-menus change, #149): admin-panel.mjs re-reads its lists when the panel is opened
 // again, so a book deleted in the library is gone from the works list; a cached v74 shell keeps the stale lists.
-const CACHE = 'akademik-shell-v76';
+// v77: the admin panel lists and edits shared collections (admin-panel.mjs, i18n.mjs and the files that import
+// i18n.mjs?v=27): a cached v76 shell would hide them, or show them without the new strings.
+const CACHE = 'akademik-shell-v77';
 const SHELL = [
   '/',
   '/styles.css',
