@@ -132,7 +132,7 @@ try {
     const again = await bodyStyle(page);
     check(/Georgia/.test(again.family) && Math.abs(parseFloat(again.line) - again.size * 1.75) < 1.5, 'the next time a book opens it has the reader\'s settings: ' + JSON.stringify(again));
     same(await page.evaluate(() => JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith('readerEpubType:'))) || 'null')?.font), 'serif', 'stored per account');
-    await page.locator('#themeBtn').click(); // fold the menu that was used above
+    same(await page.evaluate(() => document.querySelector('#themeBtn').closest('details').open), false, 'opening another book leaves no menu open from the last one');
     await page.locator('#footerAppearance').click();
     check(await page.locator('#epubFont').isVisible(), '"Aa" opens the text settings');
     same(await page.evaluate(() => document.activeElement.id), 'epubFont', 'and puts the focus on the first one');
