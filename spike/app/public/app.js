@@ -25,7 +25,7 @@ import {
   exportLocalData, importLocalData, hashFile,
 } from '/local-documents.mjs';
 import { RATES, createBrowserSpeech, createReadAloud, detectLanguage, isLocalVoice, readingLanguageKey, usableLangTag, voiceLanguages, voicesFor } from '/read-aloud.mjs';
-import { createEpubSource, createPdfSource } from '/read-aloud-sources.mjs';
+import { createEpubSource, createPdfSource, pauseHighlights } from '/read-aloud-sources.mjs';
 
 // A page whose HTML is older than its scripts heals itself once. The HTML names its build in the script URL
 // (?v=<sha>); the server says which build is running. If the edge cached the HTML from an earlier release the
@@ -737,6 +737,7 @@ let modalReturnFocus = null;
 function openModal(modal, focusElement) {
   modalReturnFocus = document.activeElement;
   modal.hidden = false;
+  pauseHighlights(true);
   setAppInert(true);
   reader.inert = !reader.hidden;
   loginScreen.inert = !loginScreen.hidden;
@@ -755,6 +756,7 @@ function closeModal(modal) {
   reader.inert = false;
   loginScreen.inert = false;
   setAppInert(!loginScreen.hidden || !reader.hidden);
+  pauseHighlights(false);
   const previous = modalReturnFocus;
   modalReturnFocus = null;
   if (previous && previous.isConnected) previous.focus();
