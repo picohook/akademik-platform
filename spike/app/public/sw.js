@@ -104,6 +104,10 @@
 // read-aloud-sources.mjs): a cached v72 shell would keep spreading them over the screen on iPad.
 // v74: the admin panel gains the bulk access-permission screen (admin-panel.mjs, i18n.mjs and the files that import
 // i18n.mjs?v=25): a cached v73 shell would pair the old panel with the new strings.
+// v75: the reader's Görünüm and Diğer menus: Escape closes the open menu before anything behind it, a press elsewhere
+// closes it, focus returns to its button, and the buttons name themselves and say whether they are open (app.js,
+// i18n.mjs, index.html, styles.css epub-engine.mjs and the files that import i18n.mjs?v=26): a cached v74 shell would keep the
+// Escape that closed the reader behind an open menu.
 // v76 (v75 belongs to the reader-menus change, #149): admin-panel.mjs re-reads its lists when the panel is opened
 // again, so a book deleted in the library is gone from the works list; a cached v74 shell keeps the stale lists.
 const CACHE = 'akademik-shell-v76';
