@@ -100,7 +100,9 @@
 // (read-aloud-sources.mjs): a cached v70 shell would keep reading "dayana - ğı".
 // v72: read aloud keeps its marks and skips page furniture on a page turned with Döndür (read-aloud-sources.mjs):
 // a cached v71 shell would leave the mark collapsed after a 90°/270° turn.
-const CACHE = 'akademik-shell-v72';
+// v74: the admin panel gains the bulk access-permission screen (admin-panel.mjs, i18n.mjs and the files that import
+// i18n.mjs?v=24): a cached v72 shell would pair the old panel with the new strings.
+const CACHE = 'akademik-shell-v74';
 const SHELL = [
   '/',
   '/styles.css',

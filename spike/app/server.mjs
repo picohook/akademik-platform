@@ -1010,7 +1010,11 @@ async function adminWorkspace() {
         language: book.language, publisher: book.publisher,
         subjects: book.subjects || [],
         collection_ids: demoCollectionItems.filter((item) => item.work_id === book.id).map((item) => item.collection_id),
-        assets: [{ id: book.asset_id, format: book.format || 'pdf', storage_key: book.storage_key, access_status: 'open' }],
+        assets: [{
+          id: book.asset_id, format: book.format || 'pdf', storage_key: book.storage_key, access_status: 'open',
+          allow_copy: book.allow_copy !== false, allow_download: book.allow_download !== false,
+          allow_print: book.allow_print !== false, watermark: book.watermark !== false,
+        }],
       })),
       users: [{ ...demoUser, group_ids: [] }],
       groups: demoGroups.map((group) => ({
@@ -1272,6 +1276,110 @@ async function updateAdminCollection(auth, collectionId, body) {
     if (!rows[0]) throw Object.assign(new Error('collection not found'), { statusCode: 404 });
     await auditCollection(client, auth, tenantId, collectionId, 'collection.update', { title, visibility });
     return rows[0];
+  });
+}
+
+// ---- bulk access settings (copy / download / print / watermark) --------------------------
+// One call changes the four per-title flags for a set of works: either the listed works or every work in
+// a collection. It first answers with a preview (how many titles would change) and only writes when the
+// caller sends apply: true, so a mistyped request cannot change a catalogue. Shared-catalogue records
+// (tenant_id null) belong to every institution and are never touched here; they are counted and reported.
+const BULK_PERMISSION_KEYS = ['allow_copy', 'allow_download', 'allow_print', 'watermark'];
+const BULK_PERMISSION_WORKS_MAX = 500;
+const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function badBulkRequest(message) {
+  return Object.assign(new Error(message), { statusCode: 400 });
+}
+
+function parseBulkPermissions(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw badBulkRequest('invalid request');
+  const set = body.set;
+  if (!set || typeof set !== 'object' || Array.isArray(set)) throw badBulkRequest('set required');
+  const keys = Object.keys(set);
+  if (!keys.length) throw badBulkRequest('set required');
+  for (const key of keys) {
+    if (!BULK_PERMISSION_KEYS.includes(key)) throw badBulkRequest(`unknown setting: ${key}`);
+    if (typeof set[key] !== 'boolean') throw badBulkRequest(`${key} must be true or false`);
+  }
+  const hasWorks = body.work_ids !== undefined;
+  const hasCollection = body.collection_id !== undefined;
+  if (hasWorks === hasCollection) throw badBulkRequest('give work_ids or collection_id');
+  let workIds = null;
+  let collectionId = null;
+  if (hasWorks) {
+    if (!Array.isArray(body.work_ids) || !body.work_ids.length) throw badBulkRequest('work_ids required');
+    if (body.work_ids.length > BULK_PERMISSION_WORKS_MAX) throw badBulkRequest(`at most ${BULK_PERMISSION_WORKS_MAX} works at a time`);
+    workIds = [...new Set(body.work_ids.map(String))];
+  } else {
+    collectionId = String(body.collection_id || '');
+    if (!collectionId) throw badBulkRequest('collection_id required');
+  }
+  return { set: Object.fromEntries(keys.map((key) => [key, set[key]])), workIds, collectionId, apply: body.apply === true };
+}
+
+async function bulkSetAssetPermissions(auth, body) {
+  const { set, workIds, collectionId, apply } = parseBulkPermissions(body);
+  const keys = Object.keys(set);
+  if (!pool) {
+    let ids;
+    if (collectionId) {
+      if (!demoCollections.some((row) => row.id === collectionId)) throw Object.assign(new Error('collection not found'), { statusCode: 404 });
+      ids = demoCollectionItems.filter((item) => item.collection_id === collectionId).map((item) => item.work_id);
+    } else {
+      ids = workIds;
+    }
+    const books = demoBooks.filter((book) => ids.includes(book.id));
+    const changing = books.filter((book) => keys.some((key) => (book[key] !== false) !== set[key]));
+    if (apply) for (const book of changing) for (const key of keys) book[key] = set[key];
+    return { applied: apply, matched: books.length, will_change: changing.length, changed: apply ? changing.length : 0, skipped_shared: 0, skipped_unknown: ids.length - books.length, set };
+  }
+  return withTenantTx(async (client, tenantId) => {
+    let ids = workIds;
+    if (collectionId) {
+      if (!UUID_TEXT.test(collectionId)) throw Object.assign(new Error('collection not found'), { statusCode: 404 });
+      const collection = (await client.query('select id from collections where id = $1 and tenant_id = $2', [collectionId, tenantId])).rows[0];
+      if (!collection) throw Object.assign(new Error('collection not found'), { statusCode: 404 });
+      ids = (await client.query('select work_id from collection_items where collection_id = $1', [collectionId])).rows.map((row) => row.work_id);
+    }
+    if (ids.some((id) => !UUID_TEXT.test(String(id)))) throw badBulkRequest('invalid work id');
+    const works = (await client.query('select id, tenant_id from works where id = any($1::uuid[]) and withdrawn_at is null', [ids])).rows;
+    const own = works.filter((row) => row.tenant_id === tenantId).map((row) => row.id);
+    const sharedCount = works.filter((row) => row.tenant_id === null).length;
+    const matched = own.length + sharedCount;
+    // Anything that is neither this tenant's own work nor a shared one counts as unknown,
+    // so the count does not depend on row-level security hiding other tenants' rows.
+    const skippedUnknown = new Set(ids).size - own.length - sharedCount;
+    // $1 = work ids, $2 = tenant, $3.. = the new values in the order of `keys`
+    const values = keys.map((key) => set[key]);
+    const differs = keys.map((key, i) => `a.${key} is distinct from $${i + 3}`).join(' or ');
+    let willChange = 0;
+    if (own.length) {
+      willChange = (await client.query(
+        `select count(distinct e.work_id)::int as n
+           from assets a join editions e on e.id = a.edition_id
+          where e.work_id = any($1::uuid[]) and e.tenant_id = $2 and (${differs})`,
+        [own, tenantId, ...values],
+      )).rows[0].n;
+    }
+    if (!apply || !own.length) {
+      return { applied: false, matched, will_change: willChange, changed: 0, skipped_shared: sharedCount, skipped_unknown: skippedUnknown, set };
+    }
+    await client.query(
+      `update assets a set ${keys.map((key, i) => `${key} = $${i + 3}`).join(', ')}
+         from editions e
+        where a.edition_id = e.id and e.work_id = any($1::uuid[]) and e.tenant_id = $2`,
+      [own, tenantId, ...values],
+    );
+    await client.query(
+      `insert into audit_events (tenant_id, actor_id, action, object_type, object_id, payload)
+       values ($1, $2, 'assets.permissions.bulk', $3, $4, $5::jsonb)`,
+      [tenantId, auth.userId, collectionId ? 'collection' : null, collectionId, JSON.stringify({
+        set, works: own.length, changed: willChange, skipped_shared: sharedCount, skipped_unknown: skippedUnknown,
+        ...(own.length <= 200 ? { work_ids: own } : {}),
+      })],
+    );
+    return { applied: true, matched, will_change: willChange, changed: willChange, skipped_shared: sharedCount, skipped_unknown: skippedUnknown, set };
   });
 }
 
@@ -3831,6 +3939,18 @@ async function handleRequest(req, res) {
       }
       const book = await handleUpload(req, auth);
       json(res, 201, book);
+      return;
+    }
+    if (pathname === '/api/admin/works/permissions' && req.method === 'POST') {
+      if (!canManageAccess(auth.role)) {
+        json(res, 403, { error: 'yetkiniz yok' });
+        return;
+      }
+      try {
+        json(res, 200, await bulkSetAssetPermissions(auth, await readJson(req, 100_000)));
+      } catch (error) {
+        collectionError(error, res, 'POST /api/admin/works/permissions');
+      }
       return;
     }
     if (pathname === '/api/admin/collections' && req.method === 'POST') {
