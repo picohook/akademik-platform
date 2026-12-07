@@ -97,26 +97,36 @@ function leafSpans(layer) {
   return [...layer.querySelectorAll('span')].filter((el) => !el.querySelector('span') && (el.textContent || '').trim());
 }
 
-// Joins spans into one string and remembers which span holds which characters. A word split by a
-// hyphen at a line end is joined again ("pro-" + "gramme" -> "programme") so it is read as a word.
+// Joins spans into one string and remembers which span holds which characters. A word split by a hyphen at
+// a line end is joined again ("pro-" + "gramme" -> "programme") so it is read as a word. The hyphen may be a
+// plain one, another hyphen-like mark, or a soft hyphen, and the line may carry a space after it or the next
+// line a space before it; none of that is read out.
+const HYPHEN_AT_END = /\p{L}[-\u2010\u2011\u2012\u2212]\s*$/u;
 export function textFromSpans(spans) {
   let text = '';
   const map = [];
+  let softEnd = false;
   for (const el of spans) {
     const raw = el.textContent || '';
     const piece = raw.replace(/\u00ad/g, '');
     if (!piece.trim()) continue;
+    let body = piece;
+    let lead = 0;
     if (text) {
-      if (/\p{L}[-‐‑]$/u.test(text) && isLower(piece)) {
-        text = text.slice(0, -1);
-        map[map.length - 1].end = text.length;
+      const hyphenEnd = HYPHEN_AT_END.test(text);
+      if ((hyphenEnd || softEnd) && isLower(piece)) {
+        text = hyphenEnd ? text.replace(/[-\u2010\u2011\u2012\u2212]\s*$/u, '') : text.trimEnd();
+        map[map.length - 1].end = Math.min(map[map.length - 1].end, text.length);
+        body = piece.trimStart();
+        lead = piece.length - body.length;
       } else {
         text += ' ';
       }
     }
     const start = text.length;
-    text += piece;
-    map.push({ el, start, end: text.length, raw: raw === piece ? null : raw });
+    text += body;
+    softEnd = /\u00ad\s*$/.test(raw);
+    map.push({ el, start, end: text.length, raw: raw === piece ? null : raw, lead });
   }
   return { text, map };
 }
@@ -149,7 +159,7 @@ export function domPoint(map, offset, isEnd) {
   const node = textNodeOf(entry.el);
   if (!node) return null;
   const inside = Math.min(Math.max(offset - entry.start, 0), entry.end - entry.start);
-  return { node, offset: Math.min(rawIndex(entry, inside), node.nodeValue.length) };
+  return { node, offset: Math.min(rawIndex(entry, inside + (entry.lead || 0)), node.nodeValue.length) };
 }
 
 // getLayers(page): the text layer element(s) showing that page, once rendered ([] if none).

@@ -52,6 +52,8 @@ import { createEpubSource, createPdfSource } from '/read-aloud-sources.mjs';
 // Sesli oku state (declared up here: goToPage and friends call raNoteNavigation before the block below runs)
 let readAloud = null;
 let raSelfNavUntil = 0;
+// The reader moved to another page while the voice was stopped or paused: the place it keeps is no longer the page on screen.
+let raStale = false;
 let raWakeLock = null;
 let raLastPage = 0;
 let raStatusKey = '';
@@ -1350,6 +1352,8 @@ function raNoteNavigation() {
   if (!readAloud || Date.now() < raSelfNavUntil) return;
   const status = readAloud.state().status;
   if (status === 'playing' || status === 'loading') readAloud.pause();
+  // Play, next and previous then begin on the page the reader is looking at, not at the place left behind.
+  if (status === 'playing' || status === 'loading' || status === 'paused') raStale = true;
 }
 
 const raSleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -1510,6 +1514,7 @@ async function raStart(origin = { type: 'view' }) {
   if (!raSpeech.supported || reader.hidden) return;
   raFillVoices();
   raShow(true);
+  raStale = false;
   raLastPage = state.page;
   const player = raEnsure();
   const started = player.start(origin);
@@ -1519,6 +1524,7 @@ async function raStart(origin = { type: 'view' }) {
 
 function raReset() {
   if (!raPlayer) return;
+  raStale = false;
   raPrevStatus = 'idle';
   if (readAloud) {
     readAloud.dispose();
@@ -1543,9 +1549,9 @@ if (raMarkup) {
     raStart({ type: 'selection', text });
     cancelSelection();
   });
-  raPlay.addEventListener('click', () => { if (readAloud) readAloud.toggle(); else raStart({ type: 'view' }); });
-  $('raPrev').addEventListener('click', () => readAloud?.prev());
-  $('raNext').addEventListener('click', () => readAloud?.next());
+  raPlay.addEventListener('click', () => { if (readAloud && !raStale) readAloud.toggle(); else raStart({ type: 'view' }); });
+  $('raPrev').addEventListener('click', () => { if (raStale) raStart({ type: 'view' }); else readAloud?.prev(); });
+  $('raNext').addEventListener('click', () => { if (raStale) raStart({ type: 'view' }); else readAloud?.next(); });
   $('raClose').addEventListener('click', () => { raReset(); raBtn.focus(); });
   raRate.addEventListener('change', () => { const rate = Number(raRate.value); raSavePrefs({ rate }); readAloud?.setRate(rate); });
   raLangSelect?.addEventListener('change', () => {
@@ -1592,10 +1598,10 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && re
 window.addEventListener('pagehide', () => raSpeech.cancel());
 if ('mediaSession' in navigator) {
   const bind = (action, fn) => { try { navigator.mediaSession.setActionHandler(action, fn); } catch { /* unsupported action */ } };
-  bind('play', () => readAloud?.resume());
+  bind('play', () => { if (raStale) raStart({ type: 'view' }); else readAloud?.resume(); });
   bind('pause', () => readAloud?.pause());
-  bind('previoustrack', () => readAloud?.prev());
-  bind('nexttrack', () => readAloud?.next());
+  bind('previoustrack', () => { if (raStale) raStart({ type: 'view' }); else readAloud?.prev(); });
+  bind('nexttrack', () => { if (raStale) raStart({ type: 'view' }); else readAloud?.next(); });
   bind('stop', () => raReset());
 }
 

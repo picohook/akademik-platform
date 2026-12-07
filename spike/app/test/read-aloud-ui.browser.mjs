@@ -386,6 +386,12 @@ try {
   await page.waitForTimeout(600);
   same((await spoken(page)).length, before, 'and it stays quiet');
 
+  // playing on afterwards reads the page now on screen, not the place that was left behind
+  await page.locator('#raPlay').click();
+  await waitSpoken(page, before + 1);
+  same((await spoken(page))[before], PDF_PAGES[1][0], 'play after the reader turned the page starts on the page now shown');
+  same(await page.locator('#pageInput').inputValue(), '2', 'and the reader is not taken back to the old page');
+
   // keyboard shortcut and leaving the book
   await page.locator('#raClose').click();
   await page.keyboard.press('Alt+Shift+L');

@@ -90,7 +90,9 @@
 // v66 shell would pair the new page script with the old rules.
 // v68: read-aloud player draws its buttons as SVG icons and a voice change no longer restarts the sentence
 // (app.js, index.html, read-aloud.mjs, styles.css): a cached v67 shell would pair the new script with glyph buttons.
-const CACHE = 'akademik-shell-v68';
+// v69: read aloud begins on the page on screen after the reader turned the page, and joins words split by a hyphen
+// at a line end whatever spaces surround it (app.js, read-aloud-sources.mjs): a cached v68 shell would keep both.
+const CACHE = 'akademik-shell-v69';
 const SHELL = [
   '/',
   '/styles.css',
