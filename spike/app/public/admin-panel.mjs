@@ -1967,6 +1967,9 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     renderNav();
     render();
     if (!state.data) load().catch(() => {});
+    // The lists are kept between visits, but the library can change them (a deleted book, a new
+    // upload) while the panel is hidden: coming back from outside re-reads them.
+    else if (state.stale) { state.stale = false; load(true).catch(() => {}); }
     if (route.name === 'admin.settings') ensureSettings();
     if (route.name === 'admin.system') ensureSystem();
     if (route.name === 'admin.audit') ensureAudit();
@@ -1975,6 +1978,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
   function hide() {
     document.body.classList.remove('admin-mode');
     root.hidden = true;
+    state.stale = true;
     state.route = null;
     state.routeUrl = '';
     state.formDirty = false;
