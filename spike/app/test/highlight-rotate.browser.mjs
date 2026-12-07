@@ -76,7 +76,7 @@ try {
 
   // Where is the drawn text, compared with the coloured box? The words are measured on the canvas itself (dark pixels
   // around the box), because that is what the reader sees; the invisible text layer is not used as a reference.
-  const offBy = () => page.evaluate(() => {
+  const offBy = () => page.evaluate((sentence) => {
     const canvas = document.getElementById('canvas');
     const boxes = [...document.querySelectorAll('#highlights .hl')].map((el) => el.getBoundingClientRect());
     if (!boxes.length) return null;
@@ -102,26 +102,40 @@ try {
     const coverW = Math.min(union.right, ink.right) - Math.max(union.left, ink.left);
     const coverH = Math.min(union.bottom, ink.bottom) - Math.max(union.top, ink.top);
     const covered = Math.max(0, coverW) * Math.max(0, coverH) / ((ink.right - ink.left) * (ink.bottom - ink.top));
-    return { dx: Math.round(outside > slack ? outside : 0), dy: Math.round(outside > slack ? outside : 0), covered: Math.round(covered * 100) / 100, box: [union.left, union.top, union.right, union.bottom].map(Math.round), ink: [ink.left, ink.top, ink.right, ink.bottom].map(Math.round), ok: true };
-  });
+    // the invisible text layer (what is selected, searched and marked while reading) has to sit on the same words
+    const span = [...document.querySelectorAll('#textLayer span')].find((el) => el.textContent.includes(sentence));
+    const t = span?.getBoundingClientRect();
+    const textCovered = t ? Math.max(0, Math.min(t.right, ink.right) - Math.max(t.left, ink.left)) * Math.max(0, Math.min(t.bottom, ink.bottom) - Math.max(t.top, ink.top)) / ((ink.right - ink.left) * (ink.bottom - ink.top)) : 0;
+    return { dx: Math.round(outside > slack ? outside : 0), dy: Math.round(outside > slack ? outside : 0), covered: Math.round(covered * 100) / 100, textCovered: Math.round(textCovered * 100) / 100, box: [union.left, union.top, union.right, union.bottom].map(Math.round), ink: [ink.left, ink.top, ink.right, ink.bottom].map(Math.round), ok: true };
+  }, SENTENCE);
   const settled = async () => { await page.waitForTimeout(1500); };
   const shape = async () => '';
 
   const upright = await offBy();
-  check(upright && upright.dx === 0 && upright.covered > 0.9, 'the box covers the words before any turn: ' + JSON.stringify(upright));
+  check(upright && upright.dx === 0 && upright.covered > 0.9 && upright.textCovered > 0.8, 'the box covers the words before any turn: ' + JSON.stringify(upright));
 
   for (const [turn, label] of [[1, '90°'], [2, '180°'], [3, '270°'], [4, 'a full turn, back upright']]) {
     await page.evaluate(() => document.getElementById('rotateBtn').click());
     await settled();
     const now = await offBy();
-    check(now && now.dx === 0 && now.covered > 0.9, `the box stays on its words after turning the page ${label}: ` + JSON.stringify(now));
+    check(now && now.dx === 0 && now.covered > 0.9 && now.textCovered > 0.8, `the box stays on its words after turning the page ${label}: ` + JSON.stringify(now));
   }
 
   // the same after a reload: the stored box is turned when the page is drawn
   await page.evaluate(() => document.getElementById('rotateBtn').click());
   await page.waitForTimeout(1500);
   const again = await offBy();
-  check(again && again.dx === 0 && again.covered > 0.9, 'and a second time round: ' + JSON.stringify(again));
+  check(again && again.dx === 0 && again.covered > 0.9 && again.textCovered > 0.8, 'and a second time round: ' + JSON.stringify(again));
+  // a new highlight made after a turn (the selection lands on the words, and the box too)
+  await page.evaluate(() => document.getElementById('rotateBtn').click());
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => { for (const h of document.querySelectorAll('#highlights .hl')) h.remove(); });
+  await page.locator('#textLayer span', { hasText: 'Highlighted words' }).first().click({ clickCount: 3, delay: 80 });
+  await page.locator('#hlBar').waitFor({ state: 'visible' });
+  await page.locator('#hlSave').click();
+  await page.waitForTimeout(1000);
+  const made = await offBy();
+  check(made && made.dx === 0 && made.covered > 0.9, 'a highlight made on the turned page covers its words: ' + JSON.stringify(made));
   check(errors.length === 0, 'no page errors: ' + errors.join('|'));
   console.log(JSON.stringify({ passed: true, checks }));
 } catch (error) {
