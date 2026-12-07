@@ -104,7 +104,9 @@
 // read-aloud-sources.mjs): a cached v72 shell would keep spreading them over the screen on iPad.
 // v74: the admin panel gains the bulk access-permission screen (admin-panel.mjs, i18n.mjs and the files that import
 // i18n.mjs?v=25): a cached v73 shell would pair the old panel with the new strings.
-const CACHE = 'akademik-shell-v74';
+// v77 (v75: #149, v76: #150): the admin panel lists and edits shared collections (admin-panel.mjs, i18n.mjs and the files
+// that import i18n.mjs?v=27): a cached v74 shell would hide them, or show them without the new strings.
+const CACHE = 'akademik-shell-v77';
 const SHELL = [
   '/',
   '/styles.css',

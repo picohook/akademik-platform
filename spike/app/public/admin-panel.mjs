@@ -5,7 +5,7 @@
 // still show a table. Everything here reads and writes the existing authenticated admin
 // routes; nothing is simulated. Where the deployment exposes no data (for example a backup
 // timestamp), the page says so instead of inventing a value.
-import { t, tn, getLang } from '/i18n.mjs?v=25';
+import { t, tn, getLang } from '/i18n.mjs?v=27';
 import { grantMatchesBook, grantState } from '/access-rules.mjs';
 import { el } from '/ui.mjs';
 import { createUserViews } from '/admin-users.mjs';
@@ -367,6 +367,13 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
 
   const workById = (id) => (state.data?.works || []).find((work) => String(work.id) === String(id));
   const collectionById = (id) => (state.data?.collections || []).find((collection) => String(collection.id) === String(id));
+  // A shared collection belongs to the shared catalogue, not to this institution: every institution reads its
+  // membership, so only a platform administrator (with the catalogue role on the server) may change it, and only
+  // shared works can go into it.
+  const canEditShared = () => state.data?.scope?.shared_collections_editable === true;
+  const sharedNote = () => (canEditShared()
+    ? t('Ortak katalog koleksiyonu: içeriği tüm kurumlara görünür. Eser ekleme ve çıkarma bütün kurumlarda görünür; yalnız ortak katalogdaki eserler eklenebilir.')
+    : t('Ortak katalog koleksiyonu: içeriği tüm kurumlara görünür. Eser ekleme ve çıkarmayı yalnız platform yöneticisi yapabilir.'));
   const userById = (id) => (state.data?.users || []).find((user) => String(user.id) === String(id));
   const groupById = (id) => (state.data?.groups || []).find((group) => String(group.id) === String(id));
 
@@ -887,7 +894,8 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
   function workCollections(work) {
     const collections = state.data?.collections || [];
     const current = new Set((work.collection_ids || []).map(String));
-    const candidates = collections.filter((collection) => !current.has(String(collection.id)) && !collection.archived_at);
+    const candidates = collections.filter((collection) => !current.has(String(collection.id)) && !collection.archived_at
+      && (!collection.shared || (canEditShared() && work.shared)));
     const select = el('select', { 'aria-label': t('Koleksiyon seç') },
       candidates.length
         ? candidates.map((collection) => el('option', { value: collection.id, text: collection.title }))
@@ -897,8 +905,8 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       el('ul', { class: 'adm-list' },
         collections.filter((collection) => current.has(String(collection.id))).map((collection) => el('li', null,
           el('a', { href: `/admin/collections/${collection.id}`, 'data-link': true, text: collection.title }),
-          el('span', { text: `${collection.item_count} ${t('eser')} · ${visibilityLabel(collection.visibility)}` }),
-          el('button', {
+          el('span', { text: `${collection.item_count} ${t('eser')} · ${visibilityLabel(collection.visibility)}${collection.shared ? ` · ${t('Ortak katalog')}` : ''}` }),
+          collection.shared && !canEditShared() ? null : el('button', {
             class: 'adm-mini', type: 'button', text: t('Çıkar'),
             onclick: async () => {
               try {
@@ -1092,18 +1100,19 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
               const archived = Boolean(collection.archived_at);
               const deletable = !archived && Number(collection.item_count || 0) === 0 && grants.length === 0;
               return el('tr', { class: archived ? 'adm-row-archived' : '' },
-                el('td', null, el('a', { class: 'adm-row-title', href: `/admin/collections/${collection.id}`, 'data-link': true, text: collection.title })),
+                el('td', null, el('a', { class: 'adm-row-title', href: `/admin/collections/${collection.id}`, 'data-link': true, text: collection.title }),
+                  collection.shared ? el('span', { class: 'adm-pill', text: t('Ortak katalog') }) : null),
                 el('td', { text: visibilityLabel(collection.visibility) }),
                 el('td', { text: String(collection.item_count || 0) }),
                 el('td', { text: String(grants.length) }),
                 el('td', { text: archived ? t('Arşivde') : t('Aktif') }),
                 el('td', { class: 'adm-nowrap' },
-                  el('button', {
+                  collection.shared ? null : el('button', {
                     class: 'adm-btn', type: 'button',
                     text: archived ? t('Arşivden çıkar') : t('Arşivle'),
                     onclick: () => setCollectionArchived(collection, !archived),
                   }),
-                  deletable ? el('button', {
+                  deletable && !collection.shared ? el('button', {
                     class: 'adm-btn danger', type: 'button', text: t('Kalıcı sil'),
                     onclick: () => deleteCollection(collection),
                   }) : null,
@@ -1119,7 +1128,10 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     const members = works.filter((work) => (work.collection_ids || []).map(String).includes(String(collection.id)));
     const memberIds = new Set(members.map((work) => String(work.id)));
     const query = String(state.draft.collectionQuery || '').toLocaleLowerCase('tr');
+    const shared = Boolean(collection.shared);
+    const mayChange = !shared || canEditShared();
     const candidates = works.filter((work) => !memberIds.has(String(work.id))
+      && (!shared || work.shared)
       && (!query || String(work.title).toLocaleLowerCase('tr').includes(query))).slice(0, 50);
     const grants = (state.grants || []).filter((grant) => grant.scope_type === 'collection' && String(grant.scope_id) === String(collection.id));
 
@@ -1153,7 +1165,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
           el('p', { class: 'adm-eyebrow', text: t('Koleksiyon ayrıntısı') }),
           el('h1', { text: collection.title }),
           el('p', { class: 'adm-lede', text: `${members.length} ${t('eser')} · ${visibilityLabel(collection.visibility)}${collection.archived_at ? ` · ${t('Arşivde')}` : ''}` })),
-        el('div', { class: 'adm-actions' },
+        shared ? null : el('div', { class: 'adm-actions' },
           el('button', {
             class: 'adm-btn', type: 'button', text: collection.archived_at ? t('Arşivden çıkar') : t('Arşivle'),
             onclick: () => setCollectionArchived(collection, !collection.archived_at),
@@ -1161,14 +1173,16 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
           !collection.archived_at && Number(collection.item_count || 0) === 0 && !state.grants?.some((grant) => grant.scope_type === 'collection' && String(grant.scope_id) === String(collection.id))
             ? el('button', { class: 'adm-btn danger', type: 'button', text: t('Kalıcı sil'), onclick: () => deleteCollection(collection) })
             : null)),
-      el('section', { class: 'adm-card' }, el('div', { class: 'adm-card-head' }, el('h2', { text: t('Koleksiyon bilgisi') })), rename),
-      members.length ? permPanel(`collection:${collection.id}`, { collection_id: collection.id }, `${t('Koleksiyondaki tüm eserlerin izinleri')} (${members.length})`) : null,
+      shared
+        ? el('section', { class: 'adm-card', id: 'sharedCollectionNote' }, el('div', { class: 'adm-card-head' }, el('h2', { text: t('Ortak katalog') })), el('p', { class: 'adm-hint', text: sharedNote() }))
+        : el('section', { class: 'adm-card' }, el('div', { class: 'adm-card-head' }, el('h2', { text: t('Koleksiyon bilgisi') })), rename),
+      members.length && !shared ? permPanel(`collection:${collection.id}`, { collection_id: collection.id }, `${t('Koleksiyondaki tüm eserlerin izinleri')} (${members.length})`) : null,
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Eserler') }), el('span', { class: 'adm-hint', text: `${members.length}` })),
         members.length ? el('ul', { class: 'adm-list' }, members.map((work) => el('li', null,
           el('a', { href: `/admin/works/${work.id}`, 'data-link': true, text: work.title }),
           el('span', { class: 'adm-badges' }, badgesFor(work)),
-          el('button', {
+          !mayChange ? null : el('button', {
             class: 'adm-mini', type: 'button', text: t('Çıkar'),
             onclick: async () => {
               try {
@@ -1178,8 +1192,8 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
               } catch { toast(t('İşlem tamamlanamadı')); }
             },
           }))))
-          : placeholder(t('Koleksiyon boş.'), t('Aşağıdan eser ekleyin.')),
-        el('div', { class: 'adm-inline-form' }, search, select,
+          : placeholder(t('Koleksiyon boş.'), mayChange ? t('Aşağıdan eser ekleyin.') : ''),
+        !mayChange ? null : el('div', { class: 'adm-inline-form' }, search, select,
           el('button', {
             class: 'adm-btn primary', type: 'button', text: t('Ekle'),
             onclick: async () => {
@@ -1331,7 +1345,8 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     const users = state.data?.users || [];
     const groups = state.data?.groups || [];
     const collections = state.data?.collections || [];
-    const activeCollections = collections.filter((collection) => !collection.archived_at);
+    // shared collections are granted through the LibEdge subscription bridge, not from this form
+    const activeCollections = collections.filter((collection) => !collection.archived_at && !collection.shared);
     const works = state.data?.works || [];
     const subjectType = state.draft.grantSubject || 'group';
     const scopeType = state.draft.grantScope || 'collection';

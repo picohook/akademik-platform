@@ -154,7 +154,13 @@ async function main() {
   check(!workspaceA.works.some(w => w.id === works.privateB), 'A cannot see B work');
   check(!workspaceA.users.some(u => u.id === users.adminB), 'A cannot see B user');
   check(!workspaceA.collections.some(c => c.title === 'B Collection'), 'A cannot see B collection');
-  check(!workspaceA.collections.some(c => c.id === collections.global), 'A cannot see global collection');
+  // The shared collection is listed (read-only) so an administrator sees the collection the shared works belong to,
+  // but it is not this institution's: its membership is changed only by a platform administrator on the catalogue pool.
+  same(workspaceA.collections.find(c => c.id === collections.global)?.shared, true, 'A sees the global collection, marked shared');
+  same(workspaceA.collections.find(c => c.id === collections.a)?.shared, false, 'and its own collection is not marked shared');
+  same(workspaceA.scope.shared_collections_editable, false, 'an institution administrator may not change shared collections');
+  same((await request(base, `/api/admin/collections/${collections.global}/items`, adminA, { method: 'POST', body: { workId: works.global } })).status, 409, 'A cannot add a work to the global collection');
+  same((await request(base, `/api/admin/collections/${collections.global}/items/${works.global}`, adminA, { method: 'DELETE' })).status, 409, 'A cannot remove one from it');
   const workspaceB = (await request(base, '/api/admin/workspace', adminB)).data;
   check(!workspaceB.works.some(w => w.id === works.privateA), 'B cannot see A work');
   check(!workspaceB.users.some(u => u.id === users.adminA), 'B cannot see A user');
