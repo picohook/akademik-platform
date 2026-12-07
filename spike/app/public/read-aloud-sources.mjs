@@ -198,12 +198,17 @@ export function createPdfSource({ lang, onText = () => {}, getPage, getNumPages,
     }
     return new Set([...counts].filter(([, n]) => n >= 2).map(([text]) => text));
   }
+  // The page's own top and bottom tenth. When the reader turns the page ("Döndür") the text layer is turned by CSS
+  // (data-main-rotation) and the running header moves to the side, so the bands are measured in the layer's own
+  // unturned layout frame (offset*, which ignores that turn): the same words are left out at every turn.
   function withoutFurniture(layer, spans, repeated) {
-    const box = layer.getBoundingClientRect();
-    if (!box.height) return spans;
+    const height = layer.offsetHeight || 0;
+    if (!height) return spans;
     return spans.filter((el) => {
-      const rect = el.getBoundingClientRect();
-      const inBand = rect.bottom <= box.top + box.height * BAND || rect.top >= box.top + box.height * (1 - BAND);
+      let top = 0;
+      for (let node = el; node && node !== layer; node = node.offsetParent) top += node.offsetTop || 0;
+      const bottom = top + (el.offsetHeight || 0);
+      const inBand = bottom <= height * BAND || top >= height * (1 - BAND);
       if (!inBand) return true;
       const text = el.textContent || '';
       return !(isPageNumberText(text) || repeated.has(normalizeBandText(text)));
