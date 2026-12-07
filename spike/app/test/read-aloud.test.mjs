@@ -759,6 +759,34 @@ test('a word split by a hyphen at a line end is read as one word, whatever space
   assert.equal(join('bu konuş', 'ma çok'), 'bu konuş ma çok', 'no hyphen: the lines are two words');
 });
 
+test('a line-end hyphen that is a text item of its own joins the word too', () => {
+  const join = (...pieces) => textFromSpans(pieces.map((textContent) => ({ textContent }))).text;
+  assert.equal(join('kanının dayana', '-', 'ğı deneysel'), 'kanının dayanağı deneysel', 'word, hyphen item, next line');
+  assert.equal(join('bu kuş', '\u2010', 'ların renkleri'), 'bu kuşların renkleri', 'a typographic hyphen item');
+  assert.equal(join('bu kuş', '-', ' ların'), 'bu kuşların', 'the next line starts with a space');
+  assert.equal(join('bu kuş ', '-', 'ların').replace(/\s+/g, ' '), 'bu kuş - ların', 'a space before the hyphen: it is a dash, not a split');
+  assert.equal(join('bu kuş', '-', 'Ların'), 'bu kuş - Ların', 'a capital after it: a new word, not joined');
+  assert.equal(join('1990', '-', 'ma'), '1990 - ma', 'a number before it is not a word split');
+  assert.equal(join('bu kuş', '-'), 'bu kuş -', 'nothing follows: left as it was');
+  assert.equal(join('felsefe-mantık', 'sorunu'), 'felsefe-mantık sorunu', 'a hyphen inside a word stays');
+});
+
+test('highlight offsets stay right across a hyphen that is a span of its own', () => {
+  const nodes = ['kanının dayana', '-', 'ğı deneysel'].map((value) => ({ nodeType: 3, nodeValue: value }));
+  const spans = nodes.map((node) => ({ textContent: node.nodeValue, childNodes: [node] }));
+  const { text, map } = textFromSpans(spans);
+  assert.equal(text, 'kanının dayanağı deneysel');
+  const start = domPoint(map, text.indexOf('dayanağı'), false);
+  assert.equal(start.node, nodes[0]);
+  assert.equal(nodes[0].nodeValue.slice(start.offset), 'dayana');
+  const end = domPoint(map, text.indexOf('dayanağı') + 'dayanağı'.length, true);
+  assert.equal(end.node, nodes[2], 'the end of the word lands in the last piece');
+  assert.equal(nodes[2].nodeValue.slice(0, end.offset), 'ğı');
+  const rest = domPoint(map, text.indexOf('deneysel'), false);
+  assert.equal(rest.node, nodes[2]);
+  assert.equal(nodes[2].nodeValue.slice(rest.offset), 'deneysel');
+});
+
 test('highlight offsets stay right in a span whose leading space was dropped when the word was joined', () => {
   const nodes = ['bu konuş- ', ' ma çok uzun'].map((value) => ({ nodeType: 3, nodeValue: value }));
   const spans = nodes.map((node) => ({ textContent: node.nodeValue, childNodes: [node] }));

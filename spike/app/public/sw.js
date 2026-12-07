@@ -96,7 +96,9 @@
 // read-aloud-sources.mjs, epub-engine.mjs): a cached v68 shell would keep all four.
 // v70: the PDF text layer is turned with the page after "Döndür", so selecting, searching, the reading mark and new highlights
 // land on the words (app.js, styles.css): a cached v69 shell would keep the unturned layer.
-const CACHE = 'akademik-shell-v70';
+// v71: read aloud joins a word split by a line-end hyphen that the PDF sets as a text item of its own
+// (read-aloud-sources.mjs): a cached v70 shell would keep reading "dayana - ğı".
+const CACHE = 'akademik-shell-v71';
 const SHELL = [
   '/',
   '/styles.css',
