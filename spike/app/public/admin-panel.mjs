@@ -5,7 +5,7 @@
 // still show a table. Everything here reads and writes the existing authenticated admin
 // routes; nothing is simulated. Where the deployment exposes no data (for example a backup
 // timestamp), the page says so instead of inventing a value.
-import { t, getLang } from '/i18n.mjs?v=23';
+import { t, tn, getLang } from '/i18n.mjs?v=25';
 import { grantMatchesBook, grantState } from '/access-rules.mjs';
 import { el } from '/ui.mjs';
 import { createUserViews } from '/admin-users.mjs';
@@ -193,6 +193,8 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     systemLoading: false,
     diagnosis: null,
     draft: {},
+    selected: new Set(),
+    perm: null,
     formDirty: false,
   };
 
@@ -635,6 +637,79 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     });
   }
 
+  // ---------- bulk access settings (copy / download / print / watermark) ----------
+  const PERM_FIELDS = [['allow_copy', 'Kopyalama'], ['allow_download', 'İndirme'], ['allow_print', 'Yazdırma'], ['watermark', 'Filigran']];
+
+  function permSummary(result) {
+    const lines = [`${tn(result.matched, '{n} eser kapsamda')} · ${tn(result.will_change, '{n} eserin ayarı değişecek')}.`];
+    const parts = PERM_FIELDS.filter(([name]) => name in result.set)
+      .map(([name, label]) => `${t(label)}: ${result.set[name] ? t('izin verilecek') : t('kapatılacak')}`);
+    if (parts.length) lines.push(parts.join(' · '));
+    if (result.skipped_shared) lines.push(tn(result.skipped_shared, '{n} ortak katalog kaydı atlanacak (kuruma ait değil, değiştirilemez).'));
+    if (result.skipped_unknown) lines.push(tn(result.skipped_unknown, '{n} eser bulunamadı veya kaldırılmış, atlanacak.'));
+    if (!result.will_change) lines.push(t('Bu seçimde değişecek bir ayar yok.'));
+    return lines;
+  }
+
+  // scopeKey changes when the set of works changes, which drops a preview that no longer matches.
+  function permPanel(scopeKey, scope, heading) {
+    if (!state.perm || state.perm.key !== scopeKey) state.perm = { key: scopeKey, set: {}, preview: null, busy: false, error: '' };
+    const perm = state.perm;
+    const send = (apply) => api('/api/admin/works/permissions', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...scope, set: perm.set, apply }),
+    });
+    const pickers = PERM_FIELDS.map(([name, label]) => el('label', { class: 'adm-field' },
+      el('span', { text: t(label) }),
+      el('select', {
+        'aria-label': t(label), name,
+        onchange: (event) => {
+          const value = event.target.value;
+          if (value === '') delete perm.set[name]; else perm.set[name] = value === 'on';
+          perm.preview = null; perm.error = '';
+          render();
+        },
+      },
+      el('option', { value: '', text: t('Değiştirme') }),
+      el('option', { value: 'on', text: t('İzin ver'), selected: perm.set[name] === true }),
+      el('option', { value: 'off', text: t('Kapat'), selected: perm.set[name] === false }))));
+    const chosen = Object.keys(perm.set).length > 0;
+    const preview = el('button', {
+      class: 'adm-btn', type: 'button', id: 'permPreview', text: t('Özeti göster'), disabled: !chosen || perm.busy,
+      onclick: async () => {
+        perm.busy = true; perm.error = ''; render();
+        try { perm.preview = await send(false); } catch (error) { perm.error = error.message; perm.preview = null; }
+        perm.busy = false; render();
+      },
+    });
+    const apply = perm.preview && perm.preview.will_change > 0 ? el('button', {
+      class: 'adm-btn primary', type: 'button', id: 'permApply', disabled: perm.busy,
+      text: tn(perm.preview.will_change, 'Uygula ({n} eser)'),
+      onclick: async () => {
+        perm.busy = true; perm.error = ''; render();
+        try {
+          const done = await send(true);
+          toast(tn(done.changed, '{n} eserin izin ayarı güncellendi.'));
+          state.selected = new Set();
+          state.perm = null;
+          await load(true);
+          return;
+        } catch (error) { perm.error = error.message; }
+        perm.busy = false; render();
+      },
+    }) : null;
+    return el('section', { class: 'adm-card', id: 'permPanel' },
+      el('div', { class: 'adm-card-head' }, el('h2', { text: heading })),
+      el('p', { class: 'adm-hint', text: t('Her ayar için “Değiştirme” seçilirse o ayara dokunulmaz. Önce özet gösterilir, onaylayınca uygulanır ve denetim kaydına yazılır.') }),
+      el('div', { class: 'adm-inline-form' }, pickers, preview,
+        scope.work_ids ? el('button', { class: 'adm-btn', type: 'button', id: 'permClear', text: t('Seçimi temizle'), onclick: () => { state.selected = new Set(); state.perm = null; render(); } }) : null),
+      perm.preview ? el('div', { class: 'adm-diagnosis', id: 'permSummary', 'aria-live': 'polite' },
+        permSummary(perm.preview).map((line) => el('p', { text: line })),
+        el('div', { class: 'adm-inline-form' }, apply,
+          el('button', { class: 'adm-btn', type: 'button', text: t('Vazgeç'), onclick: () => { perm.preview = null; render(); } }))) : null,
+      perm.error ? el('p', { class: 'adm-hint', role: 'alert', id: 'permError', text: `${t('İşlem tamamlanamadı')}: ${perm.error}` }) : null);
+  }
+
   function renderWorks() {
     const all = state.data?.works || [];
     const rows = workRows().slice(0, 100);
@@ -649,6 +724,8 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
           el('a', { class: 'adm-btn', href: '/admin/collections', 'data-link': true, text: t('Koleksiyonlar') }))),
       scopeBanner(),
       warningBanner(),
+      state.selected.size ? permPanel(`works:${[...state.selected].sort().join(',')}`, { work_ids: [...state.selected] },
+        tn(state.selected.size, '{n} eser seçili: izinleri toplu ayarla')) : null,
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-toolbar' },
           el('label', { class: 'adm-search' },
@@ -668,9 +745,22 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
         rows.length ? el('div', { class: 'adm-table-wrap' },
           el('table', { class: 'adm-table' },
             el('thead', null, el('tr', null,
+              el('th', null, el('input', {
+                type: 'checkbox', id: 'selectAllWorks', 'aria-label': t('Görünen tüm eserleri seç'),
+                checked: rows.length > 0 && rows.every((work) => state.selected.has(String(work.id))),
+                onchange: (event) => {
+                  for (const work of rows) { if (event.target.checked) state.selected.add(String(work.id)); else state.selected.delete(String(work.id)); }
+                  render();
+                },
+              })),
               el('th', { text: t('Eser') }), el('th', { text: t('Format') }),
               el('th', { text: t('Koleksiyonlar') }), el('th', { text: t('Erişim') }), el('th', { text: '' }))),
             el('tbody', null, rows.map((work) => el('tr', null,
+              el('td', null, el('input', {
+                type: 'checkbox', class: 'work-select', 'aria-label': `${t('Seç')}: ${work.title}`,
+                checked: state.selected.has(String(work.id)),
+                onchange: (event) => { if (event.target.checked) state.selected.add(String(work.id)); else state.selected.delete(String(work.id)); render(); },
+              })),
               el('td', null,
                 el('a', { class: 'adm-row-title', href: `/admin/works/${work.id}`, 'data-link': true, text: work.title }),
                 el('span', { class: 'adm-row-meta', text: [work.publisher, work.publication_year].filter(Boolean).join(' · ') || t('Yayıncı bilgisi yok') })),
@@ -1072,6 +1162,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
             ? el('button', { class: 'adm-btn danger', type: 'button', text: t('Kalıcı sil'), onclick: () => deleteCollection(collection) })
             : null)),
       el('section', { class: 'adm-card' }, el('div', { class: 'adm-card-head' }, el('h2', { text: t('Koleksiyon bilgisi') })), rename),
+      members.length ? permPanel(`collection:${collection.id}`, { collection_id: collection.id }, `${t('Koleksiyondaki tüm eserlerin izinleri')} (${members.length})`) : null,
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Eserler') }), el('span', { class: 'adm-hint', text: `${members.length}` })),
         members.length ? el('ul', { class: 'adm-list' }, members.map((work) => el('li', null,
@@ -1866,6 +1957,8 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       if (route.name === 'admin.work' || route.name === 'admin.collection') state.section = 'record';
       state.diagnosis = null;
       state.activity = null;
+      state.selected = new Set();
+      state.perm = null;
       userViews.forget();
     }
     document.body.classList.add('admin-mode');
