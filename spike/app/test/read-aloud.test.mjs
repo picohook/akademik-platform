@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MAX_SENTENCE_CHARS, RATES, createReadAloud, detectLanguage, pickVoice, readingLanguageKey, splitSentences, usableLangTag, voiceLanguages, voicesFor, wordAt, wordRanges } from '../public/read-aloud.mjs';
-import { domPoint, isPageNumberText, normalizeBandText, spokenWithMap, textFromSpans } from '../public/read-aloud-sources.mjs';
+import { createHighlighter, domPoint, isPageNumberText, normalizeBandText, pauseHighlights, spokenWithMap, textFromSpans } from '../public/read-aloud-sources.mjs';
 
 // Read aloud: segmentation, voice choice and the playback controller, against a fake speech engine
 // and a fake source. The DOM-bound parts (PDF text layer, EPUB iframes) are covered in
@@ -798,4 +798,42 @@ test('highlight offsets stay right in a span whose leading space was dropped whe
   assert.equal(nodes[1].nodeValue.slice(point.offset, point.offset + 3), 'çok', 'the start lands on the word in the span text');
   const end = domPoint(map, at + 3, true);
   assert.equal(nodes[1].nodeValue.slice(point.offset, end.offset), 'çok');
+});
+
+// ---- reading marks behind a dialog -------------------------------------------------------
+
+function fakeHighlightWindow() {
+  const registry = new Map();
+  class Highlight { constructor(range) { this.range = range; } }
+  return { win: { CSS: { highlights: registry }, Highlight }, registry };
+}
+
+test('the reading marks come off the page while a dialog is open and go back on the same ranges', () => {
+  const { win, registry } = fakeHighlightWindow();
+  const marks = createHighlighter(win, {});
+  const sentence = { id: 'sentence' };
+  const word = { id: 'word' };
+  marks.sentence(sentence);
+  marks.word(word);
+  assert.equal(registry.get('ra-sentence').range, sentence);
+  pauseHighlights(true);
+  assert.equal(registry.size, 0, 'nothing is marked behind the dialog');
+  const next = { id: 'next word' };
+  marks.word(next); // the voice goes on speaking behind the dialog
+  assert.equal(registry.size, 0);
+  pauseHighlights(false);
+  assert.equal(registry.get('ra-sentence').range, sentence);
+  assert.equal(registry.get('ra-word').range, next, 'the latest word, not the one from before');
+  marks.word(null);
+  assert.equal(registry.has('ra-word'), false);
+});
+
+test('a mark cleared behind a dialog stays cleared when it closes', () => {
+  const { win, registry } = fakeHighlightWindow();
+  const marks = createHighlighter(win, {});
+  marks.sentence({ id: 'a' });
+  pauseHighlights(true);
+  marks.sentence(null);
+  pauseHighlights(false);
+  assert.equal(registry.size, 0);
 });

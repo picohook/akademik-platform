@@ -100,7 +100,9 @@
 // (read-aloud-sources.mjs): a cached v70 shell would keep reading "dayana - ğı".
 // v72: read aloud keeps its marks and skips page furniture on a page turned with Döndür (read-aloud-sources.mjs):
 // a cached v71 shell would leave the mark collapsed after a 90°/270° turn.
-const CACHE = 'akademik-shell-v72';
+// v73: the reading marks are taken off the page while a dialog (Kitap bilgileri...) is open (app.js,
+// read-aloud-sources.mjs): a cached v72 shell would keep spreading them over the screen on iPad.
+const CACHE = 'akademik-shell-v73';
 const SHELL = [
   '/',
   '/styles.css',
