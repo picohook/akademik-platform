@@ -181,13 +181,14 @@ export function bindEpubCopyPolicy(doc, {
 }
 
 export class EpubEngine {
-  constructor(container, { onRelocated, onRendered, onSelected, onDeselected, onSwipe, canCopy, onCopyBlocked, onSelectionTools } = {}) {
+  constructor(container, { onRelocated, onRendered, onSelected, onDeselected, onSwipe, canCopy, onCopyBlocked, onSelectionTools, onEscape } = {}) {
     this.container = container;
     this.onRelocated = onRelocated || (() => {});
     this.onRendered = onRendered || (() => {});
     this.onSelected = onSelected || (() => {});
     this.onDeselected = onDeselected || (() => {});
     this.onSelectionTools = onSelectionTools || (() => {});
+    this.onEscape = onEscape || (() => {});
     this.onSwipe = onSwipe || (() => {});
     this.canCopy = canCopy || (() => true);
     this.onCopyBlocked = onCopyBlocked || (() => {});
@@ -257,6 +258,12 @@ export class EpubEngine {
         if (!this.disposed) window.open(href, '_blank', 'noopener,noreferrer');
       });
       const handleSelectionTools = event => {
+        // A key pressed while the book's own frame has focus never reaches the reader's document;
+        // Escape is handed up so it closes the same layers it closes over a PDF.
+        if (event.key === 'Escape' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+          this.onEscape();
+          return;
+        }
         if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey
             && (event.code === 'KeyH' || event.key?.toLowerCase() === 'h')) {
           event.preventDefault();

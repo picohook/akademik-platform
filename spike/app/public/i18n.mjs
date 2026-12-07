@@ -1200,13 +1200,19 @@ export function initializeLanguage() {
 function updateLanguageControls() {
   for (const button of document.querySelectorAll('[data-lang-toggle]')) {
     button.textContent = lang === 'en' ? 'TR' : 'EN';
-    button.setAttribute('aria-label', lang === 'en' ? 'Türkçeye geç' : 'Switch to English');
+    languageButtonName(button);
   }
   for (const button of document.querySelectorAll('[data-reader-lang-toggle]')) {
     button.textContent = lang === 'en' ? 'TR' : 'EN';
-    button.setAttribute('aria-label', lang === 'en' ? 'Türkçeye geç' : 'Switch to English');
+    languageButtonName(button);
     button.title = lang === 'en' ? 'Türkçeye geç' : 'Switch to English';
   }
+}
+
+// The name contains what is written on the button ("EN", "TR") and is read in the language it names.
+function languageButtonName(button) {
+  button.setAttribute('aria-label', lang === 'en' ? 'Türkçeye geç (TR)' : 'Switch to English (EN)');
+  button.setAttribute('lang', lang === 'en' ? 'tr' : 'en');
 }
 
 function restoreDom(root) {

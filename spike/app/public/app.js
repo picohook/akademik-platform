@@ -2231,8 +2231,10 @@ function applyTheme(theme) {
   const picker = document.getElementById('readerTheme');
   if (picker) picker.value = preference;
   syncSwatches('themeSwatches', preference);
+  // The name is the word on the button; the tooltip says which theme is active. An aria-label of "Açık tema"
+  // would replace "Görünüm" for a screen reader.
   themeBtn.title = t(next === 'dark' ? 'Koyu tema' : next === 'sepia' ? 'Sepia tema' : 'Açık tema');
-  themeBtn.setAttribute('aria-label', themeBtn.title);
+  themeBtn.removeAttribute('aria-label');
   try {
     localStorage.setItem(themeStorageKey(), preference);
   } catch {
@@ -3794,7 +3796,6 @@ function resetStickyDrags() {
 function updateStickyToggle() {
   if (!stickyToggleBtn) return;
   stickyToggleBtn.textContent = t(stickyVisible() ? 'Notları gizle' : 'Notları göster');
-  stickyToggleBtn.setAttribute('aria-pressed', String(!stickyVisible()));
   stickyToggleBtn.title = t(stickyVisible() ? 'Yapışkan notları gizle' : 'Yapışkan notları göster');
 }
 function setStickyHidden(hidden, { persist = true } = {}) {
@@ -5019,6 +5020,8 @@ async function openEpubBook(book, options = {}) {
       },
       onSelected: handleEpubSelection,
       onSelectionTools: openSelectionTools,
+      // the frame keeps keyboard focus after a click in the text: Escape goes through the reader's own key handler
+      onEscape: () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })),
       onDeselected: () => {
         state.epubSelection = null;
         hlBar.hidden = true;
@@ -5080,6 +5083,7 @@ async function openEpubBook(book, options = {}) {
 }
 
 async function openBook(book, options = {}) {
+  closeReaderMenus({ focus: false });
   resetTranslationPanel({ close: true });
   raReset();
   book = normalizeBookVariant(book);
@@ -5263,6 +5267,7 @@ async function openBook(book, options = {}) {
 }
 
 async function closeReader() {
+  closeReaderMenus({ focus: false });
   resetStickyDrags();
   stickyConfirmed.clear();
   resetTranslationPanel({ close: true });
@@ -5903,6 +5908,10 @@ document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') closeMessages();
     return;
   }
+  if (event.key === 'Escape' && escapeReaderMenu()) {
+    event.preventDefault();
+    return;
+  }
   if (event.key === 'Escape' && !hlBar.hidden) {
     event.preventDefault();
     cancelSelection();
@@ -5957,7 +5966,10 @@ document.addEventListener('keydown', (event) => {
 
   switch (event.key) {
     case 'Escape':
-      if (!tocPanel.hidden) toggleToc(false);
+      // one Escape, one layer: focus mode first (it is what the person sees as "on top"), then the panels,
+      // then the reader itself
+      if (reader.classList.contains('reading-focus')) { event.preventDefault(); leaveReadingFocus(); }
+      else if (!tocPanel.hidden) toggleToc(false);
       else if (!notesPanel.hidden) setNotesOpen(false);
       else closeReader();
       break;
@@ -6130,12 +6142,27 @@ bookmarkBtn.addEventListener('click', toggleBookmark);
 $('citeBook').addEventListener('click', () => { closeReaderMenus(); openCite(); });
 
 // The menus are <details>: one that was used folds away before its dialog opens, so focus returns to a button
-// that is on screen.
-function closeReaderMenus() {
+// that is on screen. `focus: false` closes without touching focus (a click elsewhere, another book).
+function closeReaderMenus({ focus = true } = {}) {
   document.querySelectorAll('.reader-menu[open]').forEach((menu) => {
-    if (menu.contains(document.activeElement)) menu.querySelector('summary')?.focus();
+    if (focus && menu.contains(document.activeElement)) menu.querySelector('summary')?.focus();
     menu.open = false;
   });
+}
+
+// Escape: an open menu is the top layer of the reader. It takes the key, so the reader behind it stays,
+// and focus goes back to the button that opened it. Returns whether there was a menu to close.
+function escapeReaderMenu() {
+  const menu = document.querySelector('.reader-menu[open]');
+  if (!menu) return false;
+  menu.open = false;
+  menu.querySelector(':scope > summary')?.focus();
+  return true;
+}
+
+function leaveReadingFocus() {
+  reader.classList.remove('reading-focus');
+  $('readerFocus').checked = false;
 }
 
 function authorNames(book) {
@@ -6351,21 +6378,36 @@ bindSwatches('workspaceSwatches', 'readerWorkspace');
 document.getElementById('readerFocus').addEventListener('change', (event) => {
   reader.classList.toggle('reading-focus', event.target.checked);
 });
-document.getElementById('leaveFocus').addEventListener('click', () => {
-  reader.classList.remove('reading-focus');
-  document.getElementById('readerFocus').checked = false;
-});
+document.getElementById('leaveFocus').addEventListener('click', leaveReadingFocus);
 document.querySelectorAll('.reader-menu').forEach(menu => {
+  const summary = menu.querySelector(':scope > summary');
+  const panel = menu.querySelector(':scope > .reader-menu-panel');
+  if (summary && panel) {
+    // say what the button controls and whether it is open, and give the panel the button's name
+    panel.id ||= `${summary.id}Panel`;
+    panel.setAttribute('role', 'group');
+    panel.setAttribute('aria-labelledby', summary.id);
+    summary.setAttribute('aria-controls', panel.id);
+    summary.setAttribute('aria-expanded', String(menu.open));
+  }
   menu.addEventListener('toggle', () => {
+    summary?.setAttribute('aria-expanded', String(menu.open));
     if (menu.open) document.querySelectorAll('.reader-menu').forEach(other => { if (other !== menu) other.open = false; });
   });
 });
+// A press anywhere else closes the open menu. "Aa" is another button for the Görünüm menu and toggles it itself.
+document.addEventListener('pointerdown', (event) => {
+  const open = document.querySelector('.reader-menu[open]');
+  if (!open || open.contains(event.target) || event.target.closest?.('#footerAppearance')) return;
+  closeReaderMenus({ focus: false });
+}, true);
+// A press inside the EPUB's frame never reaches this document, but the frame takes focus from the window.
+window.addEventListener('blur', () => {
+  if (document.activeElement?.tagName === 'IFRAME') closeReaderMenus({ focus: false });
+});
+// Escape still leaves focus mode when something other than the reader handled it (a dialog, a text field).
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape') {
-    document.querySelectorAll('.reader-menu').forEach(menu => { menu.open = false; });
-    reader.classList.remove('reading-focus');
-    document.getElementById('readerFocus').checked = false;
-  }
+  if (event.key === 'Escape' && !event.defaultPrevented) leaveReadingFocus();
 });
 spreadBtn.addEventListener('click', () => {
   if (state.scrollMode) stopScrollMode(false);
