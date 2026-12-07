@@ -112,7 +112,10 @@
 // again, so a book deleted in the library is gone from the works list; a cached v74 shell keeps the stale lists.
 // v77: the admin panel lists and edits shared collections (admin-panel.mjs, i18n.mjs and the files that import
 // i18n.mjs?v=27): a cached v76 shell would hide them, or show them without the new strings.
-const CACHE = 'akademik-shell-v77';
+// v78: the reader's top bar is simplified: icon+label buttons, Notlar and the eye grouped, the language switch and
+// the grouped Diğer menu (index.html, styles.css, app.js, i18n.mjs?v=28 and the files that import it): a cached v77
+// shell would pair the old markup with the new script.
+const CACHE = 'akademik-shell-v78';
 const SHELL = [
   '/',
   '/styles.css',

@@ -368,10 +368,10 @@ try {
 
 
   // language changes repaint the reader without losing the visible note
-  await page.locator('#readerLangBtn').click();
+  await page.evaluate(() => { document.getElementById('moreMenuBtn').closest('details').open = true; }); await page.locator('#readerLangBtn').click();
   await page.waitForTimeout(250);
   check((await page.locator('#stickyLayer .sticky-note').innerText()).includes('A visible sticky note'), 'the card survives TR→EN');
-  await page.locator('#readerLangBtn').click();
+  await page.evaluate(() => { document.getElementById('moreMenuBtn').closest('details').open = true; }); await page.locator('#readerLangBtn').click();
 
   await cards.first().click();
   await page.locator('#stickyEditorBackdrop').waitFor({ state: 'visible' });

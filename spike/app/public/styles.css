@@ -712,10 +712,6 @@ main { max-width: 1180px; margin: 0 auto; padding: 34px 28px 80px; }
 
 @media (max-width: 600px) {
   .topbar { padding-top: max(10px, env(safe-area-inset-top)); }
-  .reader-top { padding-top: max(8px, env(safe-area-inset-top)); }
-  .reader-actions { gap: 2px; flex-wrap: wrap; }
-  .reader-actions .ghost-btn,
-  .reader-actions .icon-btn { min-width: 38px; min-height: 38px; }
   .toc, .notes { width: min(88vw, 340px); }
   .page-area { padding: 4px; touch-action: pan-y; }
   .nav-btn { width: 34px; height: 52px; opacity: 1; }
@@ -739,12 +735,8 @@ main { max-width: 1180px; margin: 0 auto; padding: 34px 28px 80px; }
   .notes[hidden] { display: none; }
   .toc { position: absolute; left: 0; top: 0; bottom: 0; z-index: 6; box-shadow: 12px 0 40px rgba(0,0,0,0.15); }
   .toc[hidden] { display: none; }
-  .reader-actions { gap: 4px; }
   .page-jump input { width: 44px; }
-  .reader-top { flex-wrap: wrap; gap: 6px; }
-  .reader-actions { width: 100%; justify-content: flex-end; }
   .zoom { display: none; }
-  .reader-title span { display: none; }
   .page-area { padding: 8px; gap: 4px; }
   .nav-btn { width: 30px; height: 46px; font-size: 20px; }
 }
@@ -813,22 +805,7 @@ a.app-external-embed:focus-visible { outline: 3px solid currentColor; outline-of
 .manual-copy-dialog { max-width: min(90vw, 620px); background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
 .manual-copy-dialog::backdrop { background: #0007; }
 .manual-copy-dialog textarea { width: 100%; min-height: 180px; background: var(--bg); color: var(--ink); padding: 12px; }
-@media (max-width: 1000px) {
-  .reader-title { max-width: 120px; }
-  .reader-actions { width: auto; justify-content: flex-start; }
-  .reader-actions button, .reader-menu summary { padding: 6px; }
-  .reader-control-group { padding-right: 4px; gap: 2px; }
-}
 @media (max-width: 720px) {
-  .reader-top { padding: 6px; gap: 4px; }
-  .reader-title { display: none; }
-  .reader-actions { flex: 1; min-width: 0; overflow-x: auto; }
-  .reader-menu-panel { position: fixed; right: 12px; top: 64px; }
-  .reader-actions .icon-btn, .reader-actions .ghost-btn { min-width: 32px; }
-  /* one line per label: the buttons wrap onto a second row instead of being squeezed into two-line slivers or hidden off-screen */
-  .reader-actions { flex-wrap: wrap; overflow: visible; justify-content: flex-end; }
-  .reader-actions > .ghost-btn, .reader-actions > .icon-btn, .reader-actions .reader-menu summary { flex: 0 0 auto; white-space: nowrap; }
-  .reader-menu-panel { top: 112px; }
   .reader-control-group .zoom { display: none; }
 }
 
@@ -1132,4 +1109,73 @@ body.sticky-editor-open { overflow: hidden; }
   .sticky-note { max-width: 82vw; max-height: 48vh; }
   .sticky-editor { max-height: calc(100vh - 20px); padding: 14px; }
   .sticky-undo { bottom: 12px; }
+}
+
+/* Reader top bar: one row of icon + label buttons. Wide: labelled. 760-1099 px: icons (the label stays in the name).
+   Below 760 px: back, title, Sesli oku, Notlar and Diğer; Görünüm, Not bırak and the eye move into Diğer. */
+.reader-top { gap: 10px; padding: 8px 14px; align-items: center; }
+.reader-title { flex: 1 1 0; min-width: 0; }
+.reader-top .back-btn { min-width: 40px; min-height: 40px; justify-content: center; }
+.reader-actions { flex: 0 0 auto; width: auto; justify-content: flex-end; gap: 6px; flex-wrap: nowrap; overflow: visible; }
+.tb-btn, .reader-menu summary.tb-btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box;
+  min-width: 40px; min-height: 40px; padding: 0 11px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--paper); color: var(--ink); font: inherit; font-size: 12.5px; white-space: nowrap; cursor: pointer;
+}
+.tb-btn[hidden] { display: none; }
+.reader-menu summary.tb-btn::after { content: none; }
+.tb-btn:hover, .reader-menu summary.tb-btn:hover { background: var(--bg); }
+.tb-btn .tb-ico, .tb-btn .tb-label { display: inline-flex; align-items: center; min-width: 0; height: auto; margin: 0; padding: 0; border-radius: 0; background: none; font-size: inherit; }
+.tb-btn .tb-ico svg { display: block; }
+.tb-btn .tb-count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin: 0; border-radius: 999px; background: var(--bg); font-size: 11px; }
+.tb-notes-group { display: inline-flex; align-items: stretch; }
+.tb-notes-group .tb-btn:first-child { border-radius: 8px 0 0 8px; }
+.tb-notes-group .tb-eye { margin-left: -1px; padding: 0 10px; border-radius: 0 8px 8px 0; }
+.more-panel { width: 268px; gap: 6px; padding: 8px; }
+.menu-group { display: grid; gap: 2px; }
+.menu-group:not(.phone-only) + .menu-group { padding-top: 6px; border-top: 1px solid var(--line); }
+.more-panel { max-height: calc(100dvh - 80px); }
+.menu-heading { padding: 4px 10px 2px; font-size: 11px; color: var(--muted); }
+.reader-menu-panel .menu-row { display: flex; align-items: center; justify-content: flex-start; gap: 10px; width: 100%; min-height: 40px; box-sizing: border-box; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; text-align: left; font-size: 13px; }
+.reader-menu-panel .menu-row:hover { background: var(--bg); }
+.reader-menu-panel .menu-row[hidden] { display: none; }
+.reader-menu-panel .menu-lang { justify-content: space-between; }
+.reader-menu-panel .menu-lang button { min-width: 52px; min-height: 36px; text-align: center; }
+.reader-menu-panel .shortcut-setting { min-height: 40px; padding: 0 10px; }
+.phone-only { display: none; }
+#bookInfoBtn::before, #citeBook::before, #exportBtn::before, #downloadBtn::before, #selectionTools::before, #shortcutsBtn::before { display: inline-block; width: 18px; text-align: center; color: var(--muted); }
+#bookInfoBtn::before { content: 'ⓘ' / ''; }
+#citeBook::before { content: '❞' / ''; }
+#exportBtn::before { content: '⇪' / ''; }
+#downloadBtn::before { content: '⇩' / ''; }
+#selectionTools::before { content: '✎' / ''; }
+#shortcutsBtn::before { content: '⌨' / ''; }
+@media (pointer: coarse) {
+  .reader-top .back-btn { min-width: 44px; min-height: 44px; }
+  .tb-btn, .reader-menu summary.tb-btn { min-width: 44px; min-height: 44px; }
+  .reader-menu-panel .menu-row, .reader-menu-panel .shortcut-setting { min-height: 44px; }
+}
+@media (max-width: 1099px) {
+  .tb-btn .tb-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .tb-btn, .reader-menu summary.tb-btn { padding: 0 9px; }
+  .reader-title span#readerMeta { display: none; }
+}
+@media (max-width: 759px) {
+  .reader-top { gap: 6px; padding: 6px 8px; padding-top: max(6px, env(safe-area-inset-top)); }
+  .back-btn { padding: 0 9px; }
+  .reader-top .reader-title { display: flex; flex-direction: column; border-left: 0; padding-left: 0; }
+  .phone-only + .menu-group { padding-top: 6px; border-top: 0; }
+  .reader-title strong { font-size: 13px; }
+  .reader-actions { gap: 4px; }
+  .tb-add-note, .tb-eye { display: none; }
+  .tb-notes-group .tb-btn:first-child { border-radius: 8px; }
+  .reader-actions > .reader-menu:not(.reader-more) { margin-left: -4px; }
+  .reader-actions > .reader-menu:not(.reader-more) > summary { display: none; }
+  .phone-only { display: grid; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  #raBtn .tb-label { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+  .reader-menu-panel { position: fixed; right: 8px; top: 56px; max-height: calc(100dvh - 72px); }
+  .more-panel { width: min(268px, calc(100vw - 16px)); }
+}
+@media (max-width: 359px) {
+  #raBtn .tb-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }

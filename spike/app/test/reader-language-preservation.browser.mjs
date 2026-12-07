@@ -44,7 +44,7 @@ try {
   await page.evaluate(() => { window.__preserveMarker = 1; });
   await page.locator('#hlAddNote').click();
   await page.locator('#hlNote').fill('Draft stays in the reader language switch');
-  await page.locator('#readerLangBtn').click();
+  await page.evaluate(() => { document.getElementById('moreMenuBtn').closest('details').open = true; }); await page.locator('#readerLangBtn').click();
   await page.waitForTimeout(300);
   check(await page.evaluate(() => window.__preserveMarker === 1), 'reader language switch did not reload');
   check((await page.locator('#pageInput').inputValue()) === pageBefore, 'reading position preserved');
@@ -58,7 +58,7 @@ try {
   await page.locator('#toggleNotes').click();
   await page.waitForTimeout(300);
   const noteBefore = await page.locator('#notesList').innerText();
-  await page.locator('#readerLangBtn').click();
+  await page.evaluate(() => { document.getElementById('moreMenuBtn').closest('details').open = true; }); await page.locator('#readerLangBtn').click();
   await page.waitForTimeout(300);
   const noteAfter = await page.locator('#notesList').innerText();
   check(noteBefore.includes('Draft stays in the reader language switch') && noteAfter.includes('Draft stays in the reader language switch'), 'user note text preserved');
