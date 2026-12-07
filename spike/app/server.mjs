@@ -1347,8 +1347,9 @@ async function bulkSetAssetPermissions(auth, body) {
     const own = works.filter((row) => row.tenant_id === tenantId).map((row) => row.id);
     const sharedCount = works.filter((row) => row.tenant_id === null).length;
     const matched = own.length + sharedCount;
-    // Anything that is neither this tenant's own work nor a shared one counts as unknown,
-    // so the count does not depend on row-level security hiding other tenants' rows.
+    // Anything that is neither this tenant's own work nor a shared one counts as unknown, so another
+    // tenant's row is counted the same whether or not row-level security hides it. A shared row is
+    // counted as shared only when the query returns it; the write never depends on that (see `own`).
     const skippedUnknown = new Set(ids).size - own.length - sharedCount;
     // $1 = work ids, $2 = tenant, $3.. = the new values in the order of `keys`
     const values = keys.map((key) => set[key]);
@@ -3946,8 +3947,18 @@ async function handleRequest(req, res) {
         json(res, 403, { error: 'yetkiniz yok' });
         return;
       }
+      let body;
       try {
-        json(res, 200, await bulkSetAssetPermissions(auth, await readJson(req, 100_000)));
+        body = await readJson(req, 100_000);
+      } catch (error) {
+        // readJson throws a plain Error for an oversized body and a SyntaxError for bad JSON.
+        // Both are the caller's fault, not a server failure.
+        if (error?.message === 'payload too large') json(res, 413, { error: 'payload too large' });
+        else json(res, 400, { error: 'invalid request' });
+        return;
+      }
+      try {
+        json(res, 200, await bulkSetAssetPermissions(auth, body));
       } catch (error) {
         collectionError(error, res, 'POST /api/admin/works/permissions');
       }

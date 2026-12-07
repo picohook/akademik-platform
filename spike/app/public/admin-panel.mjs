@@ -5,7 +5,7 @@
 // still show a table. Everything here reads and writes the existing authenticated admin
 // routes; nothing is simulated. Where the deployment exposes no data (for example a backup
 // timestamp), the page says so instead of inventing a value.
-import { t, getLang } from '/i18n.mjs?v=24';
+import { t, tn, getLang } from '/i18n.mjs?v=25';
 import { grantMatchesBook, grantState } from '/access-rules.mjs';
 import { el } from '/ui.mjs';
 import { createUserViews } from '/admin-users.mjs';
@@ -641,12 +641,12 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
   const PERM_FIELDS = [['allow_copy', 'Kopyalama'], ['allow_download', 'İndirme'], ['allow_print', 'Yazdırma'], ['watermark', 'Filigran']];
 
   function permSummary(result) {
-    const lines = [`${result.matched} ${t('eser kapsamda')} · ${result.will_change} ${t('eserin ayarı değişecek')}.`];
+    const lines = [`${tn(result.matched, '{n} eser kapsamda')} · ${tn(result.will_change, '{n} eserin ayarı değişecek')}.`];
     const parts = PERM_FIELDS.filter(([name]) => name in result.set)
       .map(([name, label]) => `${t(label)}: ${result.set[name] ? t('izin verilecek') : t('kapatılacak')}`);
     if (parts.length) lines.push(parts.join(' · '));
-    if (result.skipped_shared) lines.push(`${result.skipped_shared} ${t('ortak katalog kaydı atlanacak (kuruma ait değil, değiştirilemez).')}`);
-    if (result.skipped_unknown) lines.push(`${result.skipped_unknown} ${t('eser bulunamadı veya kaldırılmış, atlanacak.')}`);
+    if (result.skipped_shared) lines.push(tn(result.skipped_shared, '{n} ortak katalog kaydı atlanacak (kuruma ait değil, değiştirilemez).'));
+    if (result.skipped_unknown) lines.push(tn(result.skipped_unknown, '{n} eser bulunamadı veya kaldırılmış, atlanacak.'));
     if (!result.will_change) lines.push(t('Bu seçimde değişecek bir ayar yok.'));
     return lines;
   }
@@ -684,12 +684,12 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     });
     const apply = perm.preview && perm.preview.will_change > 0 ? el('button', {
       class: 'adm-btn primary', type: 'button', id: 'permApply', disabled: perm.busy,
-      text: `${t('Uygula')} (${perm.preview.will_change} ${t('eser')})`,
+      text: tn(perm.preview.will_change, 'Uygula ({n} eser)'),
       onclick: async () => {
         perm.busy = true; perm.error = ''; render();
         try {
           const done = await send(true);
-          toast(`${done.changed} ${t('eserin izin ayarı güncellendi.')}`);
+          toast(tn(done.changed, '{n} eserin izin ayarı güncellendi.'));
           state.selected = new Set();
           state.perm = null;
           await load(true);
@@ -725,7 +725,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       scopeBanner(),
       warningBanner(),
       state.selected.size ? permPanel(`works:${[...state.selected].sort().join(',')}`, { work_ids: [...state.selected] },
-        `${state.selected.size} ${t('eser seçili: izinleri toplu ayarla')}`) : null,
+        tn(state.selected.size, '{n} eser seçili: izinleri toplu ayarla')) : null,
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-toolbar' },
           el('label', { class: 'adm-search' },

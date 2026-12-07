@@ -602,20 +602,21 @@ const DICT = {
   'Salt okunur: koleksiyon oluşturma ve eser ekleme/çıkarma API’si henüz yok.': 'Read-only: the collection create/add/remove API does not exist yet.',
   'Yazma API’si yok': 'No write API',
   'Eser ekle': 'Add work',
-  'eser kapsamda': 'works in scope',
-  'eserin ayarı değişecek': 'works will change',
+  '{n} eser kapsamda': '{n} works in scope',
+  '{n} eserin ayarı değişecek': '{n} works will change',
+  '{n} ortak katalog kaydı atlanacak (kuruma ait değil, değiştirilemez).': '{n} shared-catalogue records will be skipped (not owned by this institution, cannot be changed).',
+  '{n} eser bulunamadı veya kaldırılmış, atlanacak.': '{n} works not found or withdrawn will be skipped.',
+  '{n} eserin izin ayarı güncellendi.': '{n} works updated.',
+  '{n} eser seçili: izinleri toplu ayarla': '{n} works selected: set access in bulk',
+  'Uygula ({n} eser)': 'Apply ({n} works)',
   'izin verilecek': 'will be allowed',
   'kapatılacak': 'will be turned off',
-  'ortak katalog kaydı atlanacak (kuruma ait değil, değiştirilemez).': 'shared-catalogue records will be skipped (not owned by this institution, cannot be changed).',
-  'eser bulunamadı veya kaldırılmış, atlanacak.': 'works not found or withdrawn will be skipped.',
   'Bu seçimde değişecek bir ayar yok.': 'Nothing would change for this selection.',
   'Değiştirme': 'Leave unchanged',
   'İzin ver': 'Allow',
   'Özeti göster': 'Show summary',
-  'eserin izin ayarı güncellendi.': 'works updated.',
   'Her ayar için “Değiştirme” seçilirse o ayara dokunulmaz. Önce özet gösterilir, onaylayınca uygulanır ve denetim kaydına yazılır.': 'Choosing “Leave unchanged” keeps that setting as it is. A summary is shown first; it is applied only when you confirm, and it is written to the audit log.',
   'Görünen tüm eserleri seç': 'Select all listed works',
-  'eser seçili: izinleri toplu ayarla': 'works selected: set access in bulk',
   'Koleksiyondaki tüm eserlerin izinleri': 'Access settings for all works in the collection',
   'Seçimi temizle': 'Clear selection',
   'Seç': 'Select',
@@ -1267,6 +1268,25 @@ export function t(value, params = null) {
     }
   }
   return text;
+}
+
+// English needs a singular for a count of one; Turkish does not. The keys are the Turkish sentences
+// (with {n}), and this table holds the English singular of each one that has a count.
+const PLURAL_ONE = {
+  '{n} eser kapsamda': '{n} work in scope',
+  '{n} eserin ayarı değişecek': '{n} work will change',
+  '{n} ortak katalog kaydı atlanacak (kuruma ait değil, değiştirilemez).': '{n} shared-catalogue record will be skipped (not owned by this institution, cannot be changed).',
+  '{n} eser bulunamadı veya kaldırılmış, atlanacak.': '{n} work was not found or is withdrawn and will be skipped.',
+  '{n} eserin izin ayarı güncellendi.': '{n} work updated.',
+  '{n} eser seçili: izinleri toplu ayarla': '{n} work selected: set access in bulk',
+  'Uygula ({n} eser)': 'Apply ({n} work)',
+};
+
+// A counted sentence: tn(1, '{n} eser kapsamda') is "1 work in scope" in English, tn(2, …) "2 works in scope".
+export function tn(count, key, language = lang) {
+  const one = language === 'en' && Number(count) === 1 ? PLURAL_ONE[key] : null;
+  const text = one || translateString(key, language);
+  return text.split('{n}').join(String(count));
 }
 
 export function translateDom(root = document.body) {

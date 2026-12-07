@@ -142,6 +142,43 @@ try {
   check(members.length >= 1 && members.every((id) => afterCollection[id].allow_copy === false), 'every work in the collection has copying turned off');
   check(ids.filter((id) => !members.includes(id)).every((id) => afterCollection[id].allow_copy === true), 'works outside the collection are untouched');
 
+  // English: singular for one, plural for the rest, mixed in one sentence
+  await page.goto(base + '/admin/works?lang=en', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.work-select');
+  await page.locator('.work-select').nth(0).check();
+  await page.waitForSelector('#permPanel');
+  check((await page.locator('#permPanel h2').innerText()).startsWith('1 work selected: set access in bulk'), 'EN: one selected work is singular: ' + await page.locator('#permPanel h2').innerText());
+  await page.locator('#permPanel select[name=watermark]').selectOption('off');
+  await page.locator('#permPreview').click();
+  await page.waitForSelector('#permSummary');
+  const enOne = await page.locator('#permSummary').innerText();
+  check(enOne.includes('1 work in scope · 1 work will change.'), 'EN: summary for one work: ' + enOne);
+  check(!/\b1 works\b/.test(enOne), 'EN: no "1 works": ' + enOne);
+  check((await page.locator('#permApply').innerText()).trim() === 'Apply (1 work)', 'EN: apply button for one work: ' + await page.locator('#permApply').innerText());
+  await page.locator('#permApply').click();
+  await page.waitForFunction(() => !document.getElementById('permPanel'), null, { timeout: 10000 });
+  check((await page.locator('body').innerText()).includes('1 work updated.'), 'EN: the confirmation says "1 work updated."');
+  await page.locator('.work-select').nth(0).check();
+  await page.locator('.work-select').nth(1).check();
+  await page.waitForFunction(() => document.querySelector('#permPanel h2')?.textContent.startsWith('2 works selected'), null, { timeout: 5000 });
+  check((await page.locator('#permPanel h2').innerText()).startsWith('2 works selected: set access in bulk'), 'EN: two selected works are plural');
+  await page.locator('#permPanel select[name=watermark]').selectOption('off');
+  await page.locator('#permPreview').click();
+  await page.waitForSelector('#permSummary');
+  const enMixed = await page.locator('#permSummary').innerText();
+  check(enMixed.includes('2 works in scope · 1 work will change.'), 'EN: plural and singular in one sentence: ' + enMixed);
+  check((await page.locator('#permApply').innerText()).trim() === 'Apply (1 work)', 'EN: apply button counts the works that change');
+  await page.locator('#permClear').click();
+
+  // a body over the limit is 413 and malformed JSON is 400, neither is a 500
+  const raw = (text) => page.evaluate(async (payload) => {
+    const response = await fetch('/api/admin/works/permissions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload });
+    return { status: response.status, body: await response.json().catch(() => ({})) };
+  }, text);
+  same((await raw(JSON.stringify({ work_ids: [], set: { allow_print: true }, pad: 'x'.repeat(150000) }))).status, 413, 'a body over 100 KB is 413');
+  same((await raw('{"set":')).status, 400, 'malformed JSON is 400');
+  same((await post({ work_ids: [ids[0]], set: { allow_print: true } })).status, 200, 'a normal request still works after the rejected ones');
+
   check(errors.length === 0, 'no page errors: ' + errors.join('|'));
   console.log(JSON.stringify({ passed: true, checks }));
 } catch (error) {
