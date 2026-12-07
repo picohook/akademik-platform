@@ -110,6 +110,53 @@ test('an explicitly allowed remote voice is used, and consent is scoped to that 
   assert.equal(speech.spoken.at(-1).options.voice.voiceURI, 'tr-local', 'the second remote voice was not approved');
 });
 
+test('choosing a voice without restart keeps the sentence and applies from the next one', async () => {
+  const speech = fakeSpeech();
+  const player = createReadAloud({
+    speech, source: fakeSource([['Birinci cümle.', 'İkinci cümle.']], { lang: 'tr' }), initial: { voiceURI: 'tr-local' },
+    allowRemote: () => true,
+  });
+  await player.start(); await settle();
+  assert.equal(speech.spoken.length, 1);
+  assert.equal(speech.spoken[0].options.voice.voiceURI, 'tr-local');
+  player.setVoice('tr-natural', { restart: false }); await settle();
+  assert.equal(speech.spoken.length, 1, 'the sentence being read was not started over');
+  assert.equal(speech.spoken[0].cancelled, false, 'the sentence being read was not cancelled');
+  speech.end(0); await settle();
+  assert.equal(speech.spoken.length, 2);
+  assert.equal(speech.spoken[1].text, 'İkinci cümle.');
+  assert.equal(speech.spoken[1].options.voice.voiceURI, 'tr-natural', 'the next sentence uses the new voice');
+});
+
+test('stepping to the next or previous sentence after a voice change uses the new voice', async () => {
+  const speech = fakeSpeech();
+  const player = createReadAloud({
+    speech, source: fakeSource([['Birinci cümle.', 'İkinci cümle.', 'Üçüncü cümle.']], { lang: 'tr' }), initial: { voiceURI: 'tr-local' },
+    allowRemote: () => true,
+  });
+  await player.start(); await settle();
+  player.setVoice('tr-natural', { restart: false }); await settle();
+  await player.next(); await settle();
+  assert.equal(speech.spoken.at(-1).text, 'İkinci cümle.');
+  assert.equal(speech.spoken.at(-1).options.voice.voiceURI, 'tr-natural', 'next uses the new voice');
+  await player.prev(); await settle();
+  assert.equal(speech.spoken.at(-1).text, 'Birinci cümle.');
+  assert.equal(speech.spoken.at(-1).options.voice.voiceURI, 'tr-natural', 'previous uses the new voice');
+});
+
+test('setVoice still restarts the sentence by default (consent withdrawn must stop an online voice at once)', async () => {
+  const speech = fakeSpeech();
+  const player = createReadAloud({
+    speech, source: fakeSource([['Birinci cümle.', 'İkinci cümle.']], { lang: 'tr' }), initial: { voiceURI: 'tr-local' },
+    allowRemote: () => true,
+  });
+  await player.start(); await settle();
+  player.setVoice('tr-natural'); await settle();
+  assert.equal(speech.spoken[0].cancelled, true);
+  assert.equal(speech.spoken.at(-1).text, 'Birinci cümle.');
+  assert.equal(speech.spoken.at(-1).options.voice.voiceURI, 'tr-natural');
+});
+
 test('withdrawing consent blocks that remote voice but keeps the local fallback', async () => {
   const speech = fakeSpeech();
   let allowed = true;

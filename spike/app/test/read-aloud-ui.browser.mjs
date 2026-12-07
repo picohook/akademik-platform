@@ -185,26 +185,40 @@ try {
   same((await spoken(page))[0], 'Opening Title.', 'it starts with the title of the page: the running header above it is skipped');
   await waitSpoken(page, 2);
   same((await spoken(page))[1], PDF_PAGES[0][0], 'then the first sentence of the page, whole');
-  const lastMark = (name) => page.evaluate((n) => { const hit = window.__hl.filter(([k]) => k === n); return hit.length ? hit[hit.length - 1][1] : null; }, name);
   await page.waitForFunction(() => window.__hl.some(([name, text]) => name === 'ra-sentence' && text.includes('first page opens')));
   same(await page.evaluate(() => CSS.highlights.has('ra-sentence')), true, 'the sentence being read is marked in the page');
   same(await page.locator('#textLayer .ra-active').count(), 0, 'the Highlight API is used, so no class was put on the PDF text layer');
   same(await page.locator('#raPlay').getAttribute('aria-label'), 'Duraklat', 'play button offers Pause while reading');
   same(await page.locator('#raBtn').getAttribute('aria-pressed'), 'true', 'toolbar button reflects the open player');
+  const playerIcons = () => page.evaluate(() => {
+    const play = document.querySelector('#raPlay');
+    const shown = [...play.querySelectorAll('svg')].filter((svg) => getComputedStyle(svg).display !== 'none').map((svg) => (svg.classList.contains('ra-ic-pause') ? 'pause' : 'play'));
+    const sizes = ['#raPrev', '#raPlay', '#raNext', '#raClose'].map((sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return Math.round(Math.min(r.width, r.height)); });
+    const glyphs = /[\u23EE\u23ED\u23F8\u25B6\u2715]/.test(document.querySelector('#raPlayer .ra-row').textContent);
+    return { shown: shown.join(), state: play.dataset.state, sizes, glyphs, prevSvg: document.querySelectorAll('#raPrev svg, #raNext svg, #raClose svg').length };
+  });
+  const icons = await playerIcons();
+  check(icons.shown === 'pause' && icons.state === 'pause', 'the play button shows the drawn pause icon while reading: ' + JSON.stringify(icons));
+  check(icons.sizes.every((size) => size >= 44) && icons.prevSvg === 3 && !icons.glyphs, 'player buttons are drawn icons, at least 44 px: ' + JSON.stringify(icons));
   await shoot(page, 'pdf-reading');
 
   // one sentence at a time is lit, the next one takes over
   await waitSpoken(page, 3);
   await shoot(page, 'pdf-word');
   await page.waitForFunction(() => window.__hl.some(([name, text]) => name === 'ra-sentence' && text.includes('second sentence')));
-  const nowMarked = await lastMark('ra-sentence');
-  check(nowMarked && nowMarked.includes('second sentence') && !nowMarked.includes('first page opens'), 'the mark moved on with the voice: ' + nowMarked);
+  // the mark list is a history: on a slow machine the voice may already be past the second sentence, so check the order marks were set in, not only the last one
+  const sentenceMarksSeen = await page.evaluate(() => window.__hl.filter(([name]) => name === 'ra-sentence').map(([, text]) => text));
+  const firstAt = sentenceMarksSeen.findIndex((text) => text.includes('first page opens'));
+  const secondAt = sentenceMarksSeen.findIndex((text) => text.includes('second sentence'));
+  check(firstAt >= 0 && secondAt > firstAt, 'the mark moved on with the voice: ' + JSON.stringify(sentenceMarksSeen));
 
   // pause / resume repeats the same sentence
   await page.locator('#raPlay').click();
   await page.waitForFunction(() => true);
   const pausedAt = (await spoken(page)).length;
   same(await status(page), 'Duraklatıldı', 'status says paused');
+  const pausedIcons = await playerIcons();
+  check(pausedIcons.shown === 'play' && pausedIcons.state === 'play', 'the play button shows the drawn play icon while paused');
   await page.waitForTimeout(500);
   same((await spoken(page)).length, pausedAt, 'nothing is spoken while paused');
   await page.locator('#raPlay').click();
@@ -227,15 +241,35 @@ try {
   // voice choice: a device voice is picked by default, a chosen one is used
   await page.locator('#raMoreLabel').click();
   same(await page.locator('#raVoice option').allInnerTexts(), ['Otomatik (cihaz sesi)', 'Test Natural English (çevrimiçi)', 'Test Plain English'], 'only voices of the book language are offered, with online voices marked');
+  // Make the sentence under test long enough that it cannot end by itself during the check: the length
+  // is read when a sentence starts, so step back one sentence and wait for that new, long one to begin.
+  await page.evaluate(() => { window.__speechMs = 3000; });
+  const startedAt = await page.evaluate(() => window.__spoken.length);
+  await page.locator('#raPrev').click();
+  await page.waitForFunction((n) => window.__spoken.length > n, startedAt);
+  const beforeVoice = await page.evaluate(() => window.__spoken.map((item) => item.text));
   await page.selectOption('#raVoice', 'en-plain');
-  await page.waitForFunction(() => window.__spoken.at(-1).voice === 'en-plain');
-  same(await page.evaluate(() => window.__spoken.at(-1).voice), 'en-plain', 'the chosen voice is used');
+  await page.waitForTimeout(400);
+  same(await page.evaluate(() => window.__spoken.length), beforeVoice.length, 'choosing a voice does not start the sentence being read over');
+  await page.waitForFunction((n) => window.__spoken.length > n, beforeVoice.length);
+  same(await page.evaluate(() => window.__spoken.at(-1).voice), 'en-plain', 'the chosen voice is used from the next sentence');
+  const afterVoice = await page.evaluate(() => window.__spoken.map((item) => item.text));
+  check(afterVoice.length > beforeVoice.length && afterVoice[beforeVoice.length] !== beforeVoice[beforeVoice.length - 1], 'the next sentence follows, the same one is not repeated: ' + JSON.stringify(afterVoice.slice(beforeVoice.length - 1)));
 
   // an online voice needs a clear confirmation, and consent can be withdrawn
   const dialogs = [];
   page.on('dialog', async (dialog) => { dialogs.push(dialog.message()); await dialog.accept(); });
+  await page.evaluate(() => { window.__speechMs = 3000; });
+  const startedNatural = await page.evaluate(() => window.__spoken.length);
+  await page.locator('#raPrev').click();
+  await page.waitForFunction((n) => window.__spoken.length > n, startedNatural);
+  const beforeNatural = await page.evaluate(() => window.__spoken.map((item) => item.text));
   await page.selectOption('#raVoice', 'en-natural');
+  await page.waitForTimeout(400);
+  same(await page.evaluate(() => window.__spoken.length), beforeNatural.length, 'switching to the online voice does not start the sentence over either');
   await page.waitForFunction(() => window.__spoken.at(-1).voice === 'en-natural');
+  const afterNatural = await page.evaluate(() => window.__spoken.map((item) => item.text));
+  check(afterNatural[beforeNatural.length] !== beforeNatural[beforeNatural.length - 1], 'the online voice takes over with the next sentence, not a repeat of the current one');
   check(dialogs.length === 1 && /sağlayıcı/.test(dialogs[0]), 'selecting an online voice asks for consent: ' + dialogs.join(' | '));
   check(await page.locator('#raConsentRow').isVisible(), 'the consent control is visible for an online voice');
   check(await page.locator('#raConsent').isChecked(), 'an accepted online voice is checked');

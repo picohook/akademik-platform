@@ -88,7 +88,9 @@
 // v67: Belgelerim toolbar/row/continue-card polish, a one-line phone reader toolbar and a wider reader side rail so
 // English labels such as "Bookmarks" stay on one line (shell.css, styles.css, documents-page.mjs, i18n.mjs): a cached
 // v66 shell would pair the new page script with the old rules.
-const CACHE = 'akademik-shell-v67';
+// v68: read-aloud player draws its buttons as SVG icons and a voice change no longer restarts the sentence
+// (app.js, index.html, read-aloud.mjs, styles.css): a cached v67 shell would pair the new script with glyph buttons.
+const CACHE = 'akademik-shell-v68';
 const SHELL = [
   '/',
   '/styles.css',
