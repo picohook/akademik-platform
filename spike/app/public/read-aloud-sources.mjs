@@ -102,16 +102,28 @@ function leafSpans(layer) {
 // plain one, another hyphen-like mark, or a soft hyphen, and the line may carry a space after it or the next
 // line a space before it; none of that is read out.
 const HYPHEN_AT_END = /\p{L}[-\u2010\u2011\u2012\u2212]\s*$/u;
+const BARE_HYPHEN = /^\s*[-\u2010\u2011\u2012\u2212]\s*$/u;
 export function textFromSpans(spans) {
   let text = '';
   const map = [];
   let softEnd = false;
-  for (const el of spans) {
+  const kept = [...spans].filter((el) => (el.textContent || '').replace(/\u00ad/g, '').trim());
+  for (let index = 0; index < kept.length; index += 1) {
+    const el = kept[index];
     const raw = el.textContent || '';
     const piece = raw.replace(/\u00ad/g, '');
-    if (!piece.trim()) continue;
     let body = piece;
     let lead = 0;
+    // Some PDFs set the line-end hyphen as a text item of its own: "dayana" "-" (next line) "gı". When the word
+    // before it is not followed by a space and a lower-case word follows, it is the same split as "dayana-".
+    const bareHyphen = BARE_HYPHEN.test(piece) && piece === piece.trim() && /\p{L}$/u.test(text) && index + 1 < kept.length && isLower(kept[index + 1].textContent || '');
+    if (bareHyphen) {
+      const start = text.length;
+      text += piece.trim();
+      map.push({ el, start, end: text.length, raw: raw === piece ? null : raw, lead: 0 });
+      softEnd = false;
+      continue;
+    }
     if (text) {
       const hyphenEnd = HYPHEN_AT_END.test(text);
       if ((hyphenEnd || softEnd) && isLower(piece)) {
