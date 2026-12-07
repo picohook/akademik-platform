@@ -3438,6 +3438,18 @@ function stopScrollMode(renderAfter = true) {
   }
 }
 
+// The text layer's box. pdf.js words are positioned (in percent) on the unrotated page, so the layer is given the
+// unrotated size and turned with the page by CSS ([data-main-rotation] in styles.css); otherwise the layer has
+// the size of the page as shown.
+function setTextLayerFrame(layer, viewport, turned) {
+  const turn = ((Math.round(viewport.rotation) % 360) + 360) % 360;
+  const sideways = turned && (turn === 90 || turn === 270);
+  layer.style.width = `${Math.floor(sideways ? viewport.height : viewport.width)}px`;
+  layer.style.height = `${Math.floor(sideways ? viewport.width : viewport.height)}px`;
+  if (turned && turn) layer.setAttribute('data-main-rotation', String(turn));
+  else layer.removeAttribute('data-main-rotation');
+}
+
 async function renderPagePane(pageNumber, pane, scale, rotationOffset, isPrimary) {
   const pdf = state.pdf;
   const renderToken = Symbol();
@@ -3456,8 +3468,7 @@ async function renderPagePane(pageNumber, pane, scale, rotationOffset, isPrimary
   pane.canvas.style.height = `${Math.floor(viewport.height)}px`;
   pane.pageWrap.style.width = `${Math.floor(viewport.width)}px`;
   pane.pageWrap.style.height = `${Math.floor(viewport.height)}px`;
-  pane.textLayer.style.width = `${Math.floor(viewport.width)}px`;
-  pane.textLayer.style.height = `${Math.floor(viewport.height)}px`;
+  setTextLayerFrame(pane.textLayer, viewport, false);
   pane.textLayer.style.setProperty('--scale-factor', String(viewport.scale));
   pane.textLayer.style.setProperty('--total-scale-factor', String(viewport.scale));
 
@@ -3514,6 +3525,9 @@ async function renderPagePane(pageNumber, pane, scale, rotationOffset, isPrimary
   }
   if (!isCurrent()) return null;
   pane.pageWrap.querySelector('.pdf-structure')?.remove();
+  // pdf.js lays its words out on the page as it is stored and relies on the layer being turned with the page.
+  // The hOCR words are placed on the turned page already, so that layer stays as it is.
+  setTextLayerFrame(pane.textLayer, viewport, !usedOcr);
   const textFragment = document.createDocumentFragment();
   while (textContainer.firstChild) textFragment.append(textContainer.firstChild);
   pane.textLayer.replaceChildren(textFragment);
