@@ -63,7 +63,7 @@ try {
   const textBefore = await page.locator('#textLayer').innerText();
   const pageBefore = await page.locator('#pageInput').inputValue();
   const countBefore = await page.locator('#noteCount').textContent();
-  await page.locator('#readerLangBtn').click();
+  await page.evaluate(() => { document.getElementById('moreMenuBtn').closest('details').open = true; }); await page.locator('#readerLangBtn').click();
   await page.waitForTimeout(300);
   const themeText = (await page.locator('#themeBtn').textContent()).trim();
   check(themeText === 'Appearance', 'reader control switches to English: ' + themeText);
@@ -72,7 +72,7 @@ try {
   same(await page.locator('#textLayer').innerText(), textBefore, 'local PDF text is not translated');
   same(await page.locator('#pageInput').inputValue(), pageBefore, 'local PDF position survives EN');
   same(await page.locator('#noteCount').textContent(), countBefore, 'saved local note remains');
-  await page.locator('#readerLangBtn').click();
+  await page.evaluate(() => { document.getElementById('moreMenuBtn').closest('details').open = true; }); await page.locator('#readerLangBtn').click();
   await page.waitForTimeout(250);
   check((await page.locator('#themeBtn').textContent()).trim() === 'Görünüm', 'reader control returns to Turkish');
   same(await page.locator('#hlNote').inputValue(), 'Birleşik taslak', 'local PDF draft survives TR');
@@ -99,14 +99,14 @@ try {
   const epubTitle = await page.locator('#readerTitle').textContent();
   const epubText = await frame.locator('body').innerText();
   const epubLabel = await page.locator('#pageLabel').textContent();
-  await page.locator('#readerLangBtn').click();
+  await page.evaluate(() => { document.getElementById('moreMenuBtn').closest('details').open = true; }); await page.locator('#readerLangBtn').click();
   await page.waitForTimeout(300);
   check((await page.locator('#themeBtn').textContent()).trim() === 'Appearance', 'EPUB control switches to English');
   same(await page.locator('#readerTitle').textContent(), epubTitle, 'local EPUB title and format survive EN');
   same(await page.locator('#hlNote').inputValue(), 'EPUB taslağı', 'local EPUB draft survives EN');
   same(await frame.locator('body').innerText(), epubText, 'local EPUB text is not translated');
   same(await page.locator('#pageLabel').textContent(), epubLabel, 'local EPUB position survives EN');
-  await page.locator('#readerLangBtn').click();
+  await page.evaluate(() => { document.getElementById('moreMenuBtn').closest('details').open = true; }); await page.locator('#readerLangBtn').click();
   same(await page.locator('#hlNote').inputValue(), 'EPUB taslağı', 'local EPUB draft survives TR');
 
   await page.locator('#toggleNotes').click();

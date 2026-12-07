@@ -4,7 +4,7 @@
 
 import { findFuzzyWord, foldChars } from './search.mjs?v=1';
 import { bindEpubLinks, safeBookUrl } from './book-links.mjs';
-import { t } from './i18n.mjs?v=27';
+import { t } from './i18n.mjs?v=28';
 
 const THEMES = {
   light: { body: { background: '#ffffff', color: '#222222' } },

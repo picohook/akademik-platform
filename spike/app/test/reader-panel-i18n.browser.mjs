@@ -55,13 +55,13 @@ async function reader(page, design, size, format) {
     check(await page.locator('#tocPanel').isHidden(), `${design}/${size}/${format}: closes panel`);
     check(await toggle.getAttribute('aria-expanded') === 'false', `${design}/${size}/${format}: expanded false`);
   }
-  await page.locator('#readerLangBtn').click();
+  await page.evaluate(() => { document.getElementById('moreMenuBtn').closest('details').open = true; }); await page.locator('#readerLangBtn').click();
   await page.waitForTimeout(250);
   check((await toggle.innerText()).includes('Show panel'), `${design}/${size}/${format}: panel EN`);
   check(await toggle.getAttribute('title') === 'Show panel', `${design}/${size}/${format}: tooltip EN`);
   check((await page.locator('#hlTranslate').innerText()) === 'Translate', `${design}/${size}/${format}: Translate EN`);
   check(await page.evaluate(() => window.__designLangMarker === 1), `${design}/${size}/${format}: no reload`);
-  await page.locator('#readerLangBtn').click();
+  await page.evaluate(() => { document.getElementById('moreMenuBtn').closest('details').open = true; }); await page.locator('#readerLangBtn').click();
   await page.waitForTimeout(250);
   check((await toggle.innerText()).includes('Paneli göster'), `${design}/${size}/${format}: panel TR`);
   await page.locator('#closeReader').click();

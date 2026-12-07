@@ -360,8 +360,13 @@
         <div id="readerVariants" hidden></div>
       </div>
       <div class="reader-actions">
-        <button class="ghost-btn" id="readerLangBtn" data-reader-lang-toggle type="button" aria-label="Switch to English">EN</button>
-        <details class="reader-menu"><summary id="themeBtn">Görünüm</summary><div class="reader-menu-panel">
+        <button class="ghost-btn tb-btn tb-add-note" id="stickyAddBtn" type="button" aria-pressed="false" aria-label="Not bırak" title="Not bırak"><span class="tb-ico" aria-hidden="true">＋</span><span class="tb-label">Not</span></button>
+        <div class="tb-notes-group" role="group" aria-label="Notlar">
+          <button class="ghost-btn tb-btn" id="toggleNotes" type="button" aria-controls="notesPanel" aria-expanded="false" title="Notlar"><span class="tb-ico" aria-hidden="true"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M4 3h9l3 3v11H4z"/><path d="M7 9h6M7 12.5h4" stroke-linecap="round"/></svg></span><span class="tb-label">Notlar</span> <span id="noteCount" class="tb-count">0</span></button>
+          <button class="ghost-btn tb-btn tb-eye" id="stickyToggleBtn" type="button" aria-label="Notları gizle" title="Yapışkan notları gizle"><span class="tb-ico" aria-hidden="true"></span></button>
+        </div>
+        <button class="ghost-btn tb-btn" id="raBtn" type="button" aria-pressed="false" aria-controls="raPlayer" aria-keyshortcuts="Alt+Shift+L" hidden></button>
+        <details class="reader-menu"><summary id="themeBtn" class="tb-btn tb-appearance"><span class="tb-ico" aria-hidden="true"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 6h9M15 6h2M3 14h2M8 14h9"/><circle cx="13.5" cy="6" r="1.8"/><circle cx="6.5" cy="14" r="1.8"/></svg></span><span class="tb-label">Görünüm</span></summary><div class="reader-menu-panel">
           <div class="swatch-field">
             <span id="themeSwatchLabel">Tema</span>
             <div class="swatches" id="themeSwatches" role="radiogroup" aria-labelledby="themeSwatchLabel">
@@ -387,20 +392,31 @@
             <button class="ghost-btn" id="epubTypeReset" type="button">Yazı ayarlarını sıfırla</button>
           </fieldset>
         </div></details>
-        <button class="ghost-btn" id="raBtn" type="button" aria-pressed="false" aria-controls="raPlayer" aria-keyshortcuts="Alt+Shift+L" hidden></button>
-        <button class="ghost-btn" id="stickyAddBtn" type="button" aria-pressed="false">Not bırak</button>
-        <button class="ghost-btn" id="stickyToggleBtn" type="button">Notları gizle</button>
-        <button class="ghost-btn" id="toggleNotes" type="button" aria-controls="notesPanel" aria-expanded="false">Notlar <span id="noteCount">0</span></button>
-        <details class="reader-menu"><summary id="moreMenuBtn" aria-label="Diğer">Diğer</summary><div class="reader-menu-panel">
-          <button class="ghost-btn" id="bookInfoBtn" type="button">Kitap bilgileri</button>
-          <button class="ghost-btn" id="exportBtn" type="button">Dışa aktar</button>
-          <button class="ghost-btn" id="citeBook" type="button" title="Atıf">Atıf</button>
-          <button class="ghost-btn" id="downloadBtn" type="button" title="PDF indir" hidden>İndir</button>
-          <button class="ghost-btn" id="selectionTools" type="button" title="Seçim araçları (Alt+Shift+H)" aria-keyshortcuts="Alt+Shift+H">Seçim araçları</button>
-          <button class="ghost-btn" id="rotateBtn" type="button" aria-label="Döndür" title="Döndür">⟳ Döndür</button>
-          <button class="ghost-btn" id="fullscreenBtn" type="button" aria-label="Tam ekran" title="Tam ekran">⛶ Tam ekran</button>
-          <button class="ghost-btn" id="shortcutsBtn" type="button">Klavye kısayolları</button>
-          <label class="shortcut-setting"><input type="checkbox" data-single-key-shortcuts checked /><span>Tek tuş kısayolları</span></label>
+        <details class="reader-menu reader-more"><summary id="moreMenuBtn" class="tb-btn" aria-label="Diğer" title="Diğer"><span class="tb-ico" aria-hidden="true"><svg viewBox="0 0 20 20" width="18" height="18" fill="currentColor"><circle cx="4.5" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="15.5" cy="10" r="1.6"/></svg></span></summary><div class="reader-menu-panel more-panel">
+          <div class="menu-group phone-only">
+            <button class="ghost-btn menu-row" id="phoneAppearanceBtn" type="button" aria-haspopup="true">Görünüm</button>
+            <button class="ghost-btn menu-row" id="phoneAddNoteBtn" type="button">Not bırak</button>
+            <button class="ghost-btn menu-row" id="phoneToggleNotesBtn" type="button">Notları gizle</button>
+          </div>
+          <div class="menu-group" role="group" aria-labelledby="menuHeadBook">
+            <span class="menu-heading" id="menuHeadBook">Kitap</span>
+            <button class="ghost-btn menu-row" id="bookInfoBtn" type="button">Kitap bilgileri</button>
+            <button class="ghost-btn menu-row" id="citeBook" type="button" title="Atıf">Atıf</button>
+            <button class="ghost-btn menu-row" id="exportBtn" type="button">Dışa aktar</button>
+            <button class="ghost-btn menu-row" id="downloadBtn" type="button" title="PDF indir" hidden>İndir</button>
+          </div>
+          <div class="menu-group" role="group" aria-labelledby="menuHeadTools">
+            <span class="menu-heading" id="menuHeadTools">Araçlar</span>
+            <button class="ghost-btn menu-row" id="selectionTools" type="button" title="Seçim araçları (Alt+Shift+H)" aria-keyshortcuts="Alt+Shift+H">Seçim araçları</button>
+            <button class="ghost-btn menu-row" id="rotateBtn" type="button" aria-label="Döndür" title="Döndür">⟳ Döndür</button>
+            <button class="ghost-btn menu-row" id="fullscreenBtn" type="button" aria-label="Tam ekran" title="Tam ekran">⛶ Tam ekran</button>
+          </div>
+          <div class="menu-group" role="group" aria-labelledby="menuHeadSettings">
+            <span class="menu-heading" id="menuHeadSettings">Ayarlar</span>
+            <div class="menu-row menu-lang"><span id="readerLangLabel" lang="en">Dil / Language</span><button class="ghost-btn" id="readerLangBtn" data-reader-lang-toggle type="button" aria-label="Switch to English">EN</button></div>
+            <button class="ghost-btn menu-row" id="shortcutsBtn" type="button">Klavye kısayolları</button>
+            <label class="shortcut-setting"><input type="checkbox" data-single-key-shortcuts checked /><span>Tek tuş kısayolları</span></label>
+          </div>
         </div></details>
       </div>
     </div>

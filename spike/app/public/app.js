@@ -12,7 +12,7 @@ import { buildPdfStructure } from '/pdf-structure.mjs';
 import { renderHocrText } from '/ocr-layer.mjs';
 import { formatCitation, normalizePdfPageLabels, pdfPageLabel, pdfPageDescription, pdfCitationPage, formatCopiedSelection } from '/citations.mjs';
 import { EpubEngine } from '/epub-engine.mjs';
-import { initializeLanguage, setLanguage, t, translateDom, getLang, libraryText } from '/i18n.mjs?v=27';
+import { initializeLanguage, setLanguage, t, translateDom, getLang, libraryText } from '/i18n.mjs?v=28';
 import { fetchDownloadBlob, saveOfflineDownload } from '/downloads.mjs';
 import { startRouter, parseRoute } from '/router.mjs';
 import { createAdminPanel } from '/admin-panel.mjs';
@@ -1233,6 +1233,23 @@ const RA_WORDS = {
 const raWord = (key) => RA_WORDS[key][getLang() === 'en' ? 1 : 0];
 const raSpeech = createBrowserSpeech(window);
 const raPlayer = $('raPlayer');
+// Top-bar buttons are an icon plus a label. The label stays in the accessible name when a narrow bar shows only the icon.
+const TB_ICONS = {
+  speaker: '<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8v4h3l4 3.5v-11L6 8z"/><path d="M13 7.5a3.5 3.5 0 0 1 0 5M15.2 5.3a6.5 6.5 0 0 1 0 9.4"/></svg>',
+  eye: '<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M1.8 10S5 4.5 10 4.5 18.2 10 18.2 10 15 15.5 10 15.5 1.8 10 1.8 10z"/><circle cx="10" cy="10" r="2.4"/></svg>',
+  eyeOff: '<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M1.8 10S5 4.5 10 4.5 18.2 10 18.2 10 15 15.5 10 15.5 1.8 10 1.8 10z" opacity=".45"/><path d="M3.5 16.5l13-13"/></svg>',
+};
+function setToolbarButton(button, iconMarkup, label) {
+  const icon = document.createElement('span');
+  icon.className = 'tb-ico';
+  icon.setAttribute('aria-hidden', 'true');
+  icon.innerHTML = iconMarkup;
+  const text = document.createElement('span');
+  text.className = 'tb-label';
+  text.textContent = label;
+  button.replaceChildren(icon, text);
+}
+
 const raBtn = $('raBtn');
 const raPlay = $('raPlay');
 const raVoice = $('raVoice');
@@ -1442,7 +1459,7 @@ function raFillLangs() {
 }
 
 function raLabels() {
-  raBtn.textContent = raWord('listen');
+  setToolbarButton(raBtn, TB_ICONS.speaker, raWord('listen'));
   raBtn.title = raWord('listen');
   raBtn.hidden = !raSpeech.supported;
   hlListen.textContent = raWord('listenFromHere');
@@ -1752,6 +1769,7 @@ async function saveEdit(event) {
       const selected = state.books.find(book => book.asset_id === state.book.asset_id);
       if (selected) state.book = selected;
       readerTitle.textContent = readerHeading(state.book);
+      readerTitle.title = readerTitle.textContent;
       readerMeta.textContent = `${state.book.publisher || ''}${state.book.publication_year ? ` · ${state.book.publication_year}` : ''}`;
       renderReaderVariants(state.book);
     }
@@ -2227,7 +2245,7 @@ function applyTheme(theme) {
     document.getElementById('readerWorkspace').value = reader.dataset.workspace;
     syncSwatches('workspaceSwatches', reader.dataset.workspace);
   } catch {}
-  themeBtn.textContent = t('Görünüm');
+  themeBtn.querySelector('.tb-label').textContent = t('Görünüm');
   const picker = document.getElementById('readerTheme');
   if (picker) picker.value = preference;
   syncSwatches('themeSwatches', preference);
@@ -2243,7 +2261,7 @@ function applyTheme(theme) {
 }
 
 function refreshReaderLanguage() {
-  themeBtn.textContent = t('Görünüm');
+  themeBtn.querySelector('.tb-label').textContent = t('Görünüm');
   raLabels();
   updateCopyControls();
   updateBookmarkUi();
@@ -3795,8 +3813,14 @@ function resetStickyDrags() {
 }
 function updateStickyToggle() {
   if (!stickyToggleBtn) return;
-  stickyToggleBtn.textContent = t(stickyVisible() ? 'Notları gizle' : 'Notları göster');
-  stickyToggleBtn.title = t(stickyVisible() ? 'Yapışkan notları gizle' : 'Yapışkan notları göster');
+  const visible = stickyVisible();
+  const name = t(visible ? 'Notları gizle' : 'Notları göster');
+  // The eye is an icon button: its name says what pressing it does, not what state it is in.
+  stickyToggleBtn.setAttribute('aria-label', name);
+  stickyToggleBtn.title = t(visible ? 'Yapışkan notları gizle' : 'Yapışkan notları göster');
+  stickyToggleBtn.querySelector('.tb-ico').innerHTML = visible ? TB_ICONS.eye : TB_ICONS.eyeOff;
+  const phoneRow = document.getElementById('phoneToggleNotesBtn');
+  if (phoneRow) phoneRow.textContent = name;
 }
 function setStickyHidden(hidden, { persist = true } = {}) {
   state.stickyHidden = Boolean(hidden);
@@ -4953,6 +4977,7 @@ async function openEpubBook(book, options = {}) {
   syncPanelA11y();
   document.body.style.overflow = 'hidden';
   readerTitle.textContent = readerHeading(book, 'epub');
+  readerTitle.title = readerTitle.textContent;
   readerMeta.textContent = `${book.publisher || ''}${book.publication_year ? ` · ${book.publication_year}` : ''}`;
   downloadBtn.hidden = book.allow_download === false;
   document.body.classList.toggle('print-blocked', book.allow_print === false);
@@ -5174,6 +5199,7 @@ async function openBook(book, options = {}) {
   setAppInert(true);
   document.body.style.overflow = 'hidden';
   readerTitle.textContent = readerHeading(book, 'pdf');
+  readerTitle.title = readerTitle.textContent;
   readerMeta.textContent = `${book.publisher || ''}${book.publication_year ? ` · ${book.publication_year}` : ''}`;
   downloadBtn.hidden = book.allow_download === false;
   document.body.classList.toggle('print-blocked', book.allow_print === false);
@@ -6145,9 +6171,17 @@ $('citeBook').addEventListener('click', () => { closeReaderMenus(); openCite(); 
 // that is on screen. `focus: false` closes without touching focus (a click elsewhere, another book).
 function closeReaderMenus({ focus = true } = {}) {
   document.querySelectorAll('.reader-menu[open]').forEach((menu) => {
-    if (focus && menu.contains(document.activeElement)) menu.querySelector('summary')?.focus();
+    if (focus && menu.contains(document.activeElement)) menuOpener(menu)?.focus();
     menu.open = false;
   });
+}
+
+// The button a menu opens from. On a phone Görünüm has no button of its own in the bar (its row lives in Diğer),
+// so focus goes back to the Diğer button instead of to a control that is not on screen.
+function menuOpener(menu) {
+  const summary = menu.querySelector(':scope > summary');
+  if (summary && summary.getClientRects().length) return summary;
+  return $('moreMenuBtn');
 }
 
 // Escape: an open menu is the top layer of the reader. It takes the key, so the reader behind it stays,
@@ -6156,7 +6190,7 @@ function escapeReaderMenu() {
   const menu = document.querySelector('.reader-menu[open]');
   if (!menu) return false;
   menu.open = false;
-  menu.querySelector(':scope > summary')?.focus();
+  menuOpener(menu)?.focus();
   return true;
 }
 
@@ -6491,6 +6525,22 @@ stickyAddBtn?.addEventListener('click', (event) => {
   else beginStickyPlacement();
 });
 stickyToggleBtn?.addEventListener('click', () => setStickyHidden(!state.stickyHidden));
+// On a phone these three live in the Diğer menu; they do what the bar buttons do.
+$('phoneAddNoteBtn')?.addEventListener('click', (event) => {
+  closeReaderMenus({ focus: false });
+  if (event.detail === 0) placeStickyAtCenter();
+  else beginStickyPlacement();
+});
+$('phoneToggleNotesBtn')?.addEventListener('click', () => {
+  closeReaderMenus();
+  setStickyHidden(!state.stickyHidden);
+});
+$('phoneAppearanceBtn')?.addEventListener('click', () => {
+  const menu = themeBtn.closest('details');
+  closeReaderMenus({ focus: false });
+  menu.open = true;
+  menu.querySelector('[role="radio"][aria-checked="true"], [role="radio"]')?.focus();
+});
 stickySave.addEventListener('click', saveStickyEditor);
 $('stickyCancel').addEventListener('click', () => closeStickyEditor());
 stickyDelete.addEventListener('click', deleteStickyEditor);
@@ -6911,6 +6961,8 @@ function startShell() {
     // draft and selected passage in place.
     event.stopPropagation();
     toggleReaderLanguage();
+    // The switch is in the Diğer menu: fold it away and give focus back to its button. Nothing else moves.
+    closeReaderMenus();
   });
   // The footer panel button owns the reader's navigation panel, not the catalogue sidebar.
   $('readerPanelToggle').addEventListener('click', () => {

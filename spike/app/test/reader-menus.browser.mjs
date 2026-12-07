@@ -149,7 +149,7 @@ try {
     // the note toggle names its action; it is not also a pressed toggle
     const stickyToggle = () => page.evaluate(() => {
       const button = document.getElementById('stickyToggleBtn');
-      return { name: button.textContent.trim(), pressed: button.hasAttribute('aria-pressed') };
+      return { name: button.getAttribute('aria-label'), pressed: button.hasAttribute('aria-pressed') };
     });
     let toggle = await stickyToggle();
     same(toggle, { name: 'Notları gizle', pressed: false }, `${label}: the note toggle names its action and is not a pressed toggle`);

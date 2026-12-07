@@ -60,7 +60,7 @@ try {
   await page.locator('#hlNote').fill('Kullanıcı notu — draft');
   const pageBefore = await page.locator('#pageInput').inputValue();
   const textBefore = await page.locator('#textLayer').innerText();
-  await page.locator('#readerLangBtn').click();
+  await page.evaluate(() => { document.getElementById('moreMenuBtn').closest('details').open = true; }); await page.locator('#readerLangBtn').click();
   await page.waitForTimeout(300);
   check((await page.locator('#themeBtn').textContent()).trim() === 'Appearance', 'appearance control switches to English');
   check((await page.locator('#readerLangBtn').textContent()).trim() === 'TR', 'reader language button offers Turkish');
@@ -78,7 +78,7 @@ try {
   check(!visibleControls.some(text => turkishControlText.test(text)), 'visible reader controls are English after toggle: ' + JSON.stringify(visibleControls));
   const aria = await page.locator('#closeReader').getAttribute('aria-label');
   check(aria && !/Kütüphane|dön/.test(aria), 'control aria-label switches to English');
-  await page.locator('#readerLangBtn').click();
+  await page.evaluate(() => { document.getElementById('moreMenuBtn').closest('details').open = true; }); await page.locator('#readerLangBtn').click();
   await page.waitForTimeout(250);
   check((await page.locator('#themeBtn').textContent()).trim() === 'Görünüm', 'appearance returns to Turkish');
   same(await page.locator('#hlNote').inputValue(), 'Kullanıcı notu — draft', 'draft survives the return to Turkish');
@@ -94,7 +94,7 @@ try {
   await page.waitForTimeout(350);
   const epubTextBefore = await page.locator('#epubView iframe').first().contentFrame().locator('body').innerText();
   const epubLabelBefore = await page.locator('#pageLabel').textContent();
-  await page.locator('#readerLangBtn').click();
+  await page.evaluate(() => { document.getElementById('moreMenuBtn').closest('details').open = true; }); await page.locator('#readerLangBtn').click();
   await page.waitForTimeout(300);
   check((await page.locator('#themeBtn').textContent()).trim() === 'Appearance', 'EPUB appearance control switches to English');
   check((await page.locator('#readerTitle').textContent()).includes('Language EPUB · EPUB'), 'EPUB format stays in the heading');
