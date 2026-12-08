@@ -85,7 +85,11 @@ try {
     await shot(page, 'wide-pdf-off');
     const boxed = (sel) => page.evaluate((q) => { const c = getComputedStyle(document.querySelector(q)); return c.borderTopColor !== 'rgba(0, 0, 0, 0)' && parseFloat(c.borderTopWidth) > 0; }, sel);
     check(!(await boxed('#toggleNotes')) && !(await boxed('#themeBtn')), 'off: the top bar buttons have no box');
-    check(await boxed('#zoomOut'), 'off: the old bottom bar keeps its boxes');
+    check(!(await boxed('#zoomOut')) && !(await boxed('#prevPage')) && !(await boxed('#nextPage')) && !(await boxed('#readerPanelToggle')) && !(await boxed('#fitToggle')) && !(await boxed('#spreadBtn')) && !(await boxed('#scrollBtn')), 'off: the old bottom bar buttons have no box either');
+    check(await boxed('#pageInput'), 'off: the page number field keeps its box');
+    check(await page.evaluate(() => ['#closeReader span', '#readerPanelToggle span'].every((q) => [...document.querySelectorAll(q)].every((e) => getComputedStyle(e).backgroundColor === 'rgba(0, 0, 0, 0)'))), 'off: no pill behind the label of Kütüphane and Kitap araçları');
+    await page.hover('#zoomOut');
+    check(await page.evaluate(() => getComputedStyle(document.getElementById('zoomOut')).backgroundColor !== 'rgba(0, 0, 0, 0)'), 'off: a bottom bar button shows a background under the pointer');
 
     // on
     await setNewFooter(page, true);

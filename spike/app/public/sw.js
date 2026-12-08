@@ -129,7 +129,8 @@
 // v84: no stale reading marks on a page that is drawn again, and two fingers anywhere in the reader (bars, rail, panels,
 // the book's own frame) no longer zoom the window (app.js, read-aloud-sources.mjs, epub-engine.mjs, styles.css): a cached
 // v83 shell would keep both.
-const CACHE = 'akademik-shell-v84';
+// v85: the old (default) bottom bar loses its button boxes too, like the top bar (styles.css): a cached v84 stylesheet would keep them.
+const CACHE = 'akademik-shell-v85';
 const SHELL = [
   '/',
   '/styles.css',
