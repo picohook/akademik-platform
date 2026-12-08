@@ -120,7 +120,9 @@
 // that import it): a cached v78 shell would pair the old markup with the new script.
 // v80: the read-aloud settings panel is anchored to the whole strip on a phone (styles.css): a cached v79 stylesheet would
 // keep it running off the left side of the screen.
-const CACHE = 'akademik-shell-v80';
+// v81: the phone read-aloud strip is one row (index.html, app.js, styles.css): a shell cached as v80 (settings-panel fix only)
+// would pair the old two-row markup and script with the new stylesheet rules, or the reverse.
+const CACHE = 'akademik-shell-v81';
 const SHELL = [
   '/',
   '/styles.css',
