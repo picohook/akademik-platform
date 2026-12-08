@@ -1209,3 +1209,30 @@ body.sticky-editor-open { overflow: hidden; }
 
 /* PDF: one finger scrolls, two fingers are the reader's own pinch zoom (app.js). The EPUB keeps the browser's behaviour. */
 .reader:not(.epub-mode) .page-area { touch-action: pan-x pan-y; }
+/* Bottom bar, new view ("Yeni alt çubuk", opt-in). Without data-footer="new" the bar is unchanged. */
+.reader:not([data-footer="new"]) .footer-layout,
+.reader:not([data-footer="new"]) .page-printed,
+.reader:not([data-footer="new"]) .page-pdf-word { display: none; }
+.reader[data-footer="new"] #footerAppearance,
+.reader[data-footer="new"] #fitToggle,
+.reader[data-footer="new"] #spreadBtn,
+.reader[data-footer="new"] #scrollBtn,
+.reader.epub-mode .footer-layout,
+.reader.epub-mode .page-printed,
+.reader.epub-mode .page-pdf-word { display: none; }
+.page-printed { font-size: 12px; font-weight: 600; color: var(--ink); white-space: nowrap; }
+.page-printed[hidden] { display: none; }
+.page-pdf-word { font-size: 11.5px; color: var(--muted); }
+.page-jump { flex-wrap: nowrap; }
+.footer-layout summary { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; min-width: 36px; box-sizing: border-box; justify-content: center; background: var(--paper); color: var(--ink); }
+.footer-layout summary::after { content: none; }
+.footer-layout .layout-caret { font-size: 11px; color: var(--muted); }
+.footer-layout .reader-menu-panel { position: absolute; max-height: none; top: auto; bottom: calc(100% + 8px); right: 0; width: 220px; padding: 8px; gap: 2px; }
+.layout-panel .menu-row::before { content: ''; flex: 0 0 1.1em; }
+.layout-panel .menu-row[aria-checked="true"]::before { content: '✓'; content: '✓' / ''; color: var(--accent); font-weight: 700; }
+.layout-panel .menu-row[aria-checked="true"] { font-weight: 600; }
+.footer-layout summary:focus-visible, .layout-panel .menu-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (pointer: coarse) {
+  .reader-footer .footer-layout summary { min-height: 44px; min-width: 44px; }
+  .reader-footer .layout-panel .menu-row { min-height: 44px; }
+}

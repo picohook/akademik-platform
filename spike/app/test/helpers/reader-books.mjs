@@ -1,14 +1,19 @@
 // Two small books for the reader tests: a PDF and an EPUB, served to the demo server through page.route.
 import JSZip from 'jszip';
-import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { PDFDocument, PDFName, StandardFonts } from 'pdf-lib';
 
-export async function makePdf(pages = 3) {
+// printedFrom: physical page (1-based) where the printed numbering 1, 2, 3… starts; the pages before it get roman numerals.
+export async function makePdf(pages = 3, { printedFrom = 0 } = {}) {
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   for (let i = 0; i < pages; i += 1) {
     const page = pdf.addPage([595, 842]);
     page.drawText('Reader menus test, page ' + (i + 1), { x: 50, y: 760, size: 18, font });
     page.drawText('A line of body text on page ' + (i + 1) + '.', { x: 50, y: 700, size: 14, font });
+  }
+  if (printedFrom > 1) {
+    const { context } = pdf;
+    pdf.catalog.set(PDFName.of('PageLabels'), context.obj({ Nums: [0, { S: 'r' }, printedFrom - 1, { S: 'D', St: 1 }] }));
   }
   return Buffer.from(await pdf.save());
 }
