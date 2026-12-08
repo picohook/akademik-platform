@@ -423,14 +423,14 @@
     <button id="leaveFocus" class="ghost-btn" type="button">Odak modundan çık</button>
     <div class="reader-body">
       <nav class="tool-rail" aria-label="Kitap araçları">
-        <button class="rail-btn" id="toggleToc" type="button" title="İçindekiler" aria-label="İçindekiler" aria-controls="tocPanel" aria-expanded="false">☰<span>İçindekiler</span></button>
-        <button class="rail-btn" id="railSearch" type="button" title="Kitapta ara (Ctrl+K)" aria-label="Kitapta ara" aria-controls="tocPanel">⌕<span>Ara</span></button>
-        <button class="rail-btn" id="railBookmarks" type="button" title="Yer imleri" aria-label="Yer imleri" aria-controls="tocPanel">⚑<span>Yer imleri</span></button>
-        <button class="rail-btn" id="railPages" type="button" title="Sayfalar" aria-label="Sayfalar" aria-controls="tocPanel">▤<span>Sayfalar</span></button>
+        <button class="rail-btn" id="toggleToc" type="button" title="İçindekiler" aria-label="İçindekiler" aria-controls="tocPanel" aria-expanded="false"><svg class="rail-ico" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>İçindekiler</span></button>
+        <button class="rail-btn" id="railSearch" type="button" title="Kitapta ara (Ctrl+K)" aria-label="Kitapta ara" aria-controls="tocPanel"><svg class="rail-ico" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><span>Ara</span></button>
+        <button class="rail-btn" id="railBookmarks" type="button" title="Yer imleri" aria-label="Yer imleri" aria-controls="tocPanel"><svg class="rail-ico" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 4h10v16l-5-3.5L7 20z"/></svg><span>Yer imleri</span></button>
+        <button class="rail-btn" id="railPages" type="button" title="Sayfalar" aria-label="Sayfalar" aria-controls="tocPanel"><svg class="rail-ico" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg><span>Sayfalar</span></button>
       </nav>
       <aside class="toc" id="tocPanel" aria-label="Gezinme paneli" tabindex="0" hidden>
         <div class="toc-head">
-          <strong>Gezinme</strong>
+          <strong id="tocPanelTitle">İçindekiler</strong>
           <button class="icon-btn" id="closeToc" type="button" aria-label="Kapat">✕</button>
         </div>
         <div class="toc-tabs" role="tablist" aria-label="Okuyucu panelleri">
@@ -576,7 +576,7 @@
       </div>
     </div>
     <footer class="reader-footer" id="readerFooter">
-      <div class="footer-left"><button class="ghost-btn reader-panel-toggle" id="readerPanelToggle" type="button" aria-controls="tocPanel" aria-expanded="false" title="Paneli göster" data-no-i18n><span aria-hidden="true">☰</span><span id="readerPanelToggleText">Paneli göster</span></button><button class="ghost-btn" id="bookmarkBtn" type="button" title="Yer imi" aria-label="Yer imi" aria-pressed="false">☆</button></div>
+      <div class="footer-left"><button class="ghost-btn reader-panel-toggle" id="readerPanelToggle" type="button" aria-controls="tocPanel" aria-expanded="false" title="Kitap araçları" data-no-i18n><span aria-hidden="true">☰</span><span id="readerPanelToggleText">Kitap araçları</span></button><button class="ghost-btn" id="bookmarkBtn" type="button" title="Yer imi" aria-label="Yer imi" aria-pressed="false">☆</button></div>
       <div class="footer-pager" role="group" aria-label="Sayfa gezinme">
         <button class="ghost-btn nav-btn" id="prevPage" type="button" aria-label="Önceki sayfa">‹</button>
         <div class="page-jump">

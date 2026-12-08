@@ -44,26 +44,27 @@ try {
       await page.locator('#localDocsOpen').click();
       await page.locator('#epubView iframe').first().waitFor({ timeout: 20_000 });
       await page.waitForTimeout(350);
-      const toggle = page.locator('#readerPanelToggle');
+      // wide: the left rail opens the panel; narrow: the footer's "Kitap araçları" does
+      const wide = size.name === 'desktop';
+      const toggle = page.locator(wide ? '#toggleToc' : '#readerPanelToggle');
       const bookmark = page.locator('#bookmarkBtn');
-      const boxes = async () => {
+      const overlap = async () => {
         const a = await toggle.boundingBox(); const b = await bookmark.boundingBox();
         return Boolean(a && b && a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y);
       };
       check(await page.locator('html').getAttribute('data-design') === design, `${design}/${size.name}: design applied`);
       check(await toggle.isVisible(), `${design}/${size.name}: toggle visible`);
+      check((await page.locator(wide ? '#readerPanelToggle' : '#toggleToc').isVisible()) === false, `${design}/${size.name}: and only that one`);
       check(await bookmark.isVisible(), `${design}/${size.name}: bookmark visible`);
-      check(!(await boxes()), `${design}/${size.name}: no overlap`);
+      check(!(await overlap()), `${design}/${size.name}: no overlap`);
       await toggle.click();
       await page.waitForTimeout(200);
       check(await page.locator('#tocPanel').isVisible(), `${design}/${size.name}: opens`);
       check(await toggle.getAttribute('aria-expanded') === 'true', `${design}/${size.name}: expanded after open`);
-      check((await toggle.getAttribute('aria-label')).includes('gizle'), `${design}/${size.name}: close label TR`);
-      await toggle.click();
+      if (wide) await toggle.click(); else await page.locator('#closeToc').click();
       await page.waitForTimeout(200);
       check(await page.locator('#tocPanel').isHidden(), `${design}/${size.name}: closes`);
       check(await toggle.getAttribute('aria-expanded') === 'false', `${design}/${size.name}: collapsed after close`);
-      check((await toggle.innerText()).includes('göster'), `${design}/${size.name}: open label TR`);
       await toggle.click();
       await page.waitForTimeout(200);
       check(await page.locator('#tocPanel').isVisible(), `${design}/${size.name}: reopens`);

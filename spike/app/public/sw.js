@@ -115,7 +115,10 @@
 // v78: the reader's top bar is simplified: icon+label buttons, Notlar and the eye grouped, the language switch and
 // the grouped Diğer menu (index.html, styles.css, app.js, i18n.mjs?v=28 and the files that import it): a cached v77
 // shell would pair the old markup with the new script.
-const CACHE = 'akademik-shell-v78';
+// v79: the reader's left rail has icons and shows the open tool; the panel's repeated tabs are hidden beside the
+// rail and the narrow footer button is "Kitap araçları" (index.html, styles.css, app.js, i18n.mjs?v=29 and the files
+// that import it): a cached v78 shell would pair the old markup with the new script.
+const CACHE = 'akademik-shell-v79';
 const SHELL = [
   '/',
   '/styles.css',

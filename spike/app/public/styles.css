@@ -372,9 +372,6 @@ main { max-width: 1180px; margin: 0 auto; padding: 34px 28px 80px; }
 .reader-footer .ghost-btn, .reader-footer .icon-btn { min-height: 36px; min-width: 36px; }
 .reader.reading-focus .reader-footer, .reader.reading-focus .tool-rail { display: none; }
 @media (max-width: 720px) {
-  .tool-rail { width: 44px; padding: 6px 2px; }
-  .rail-btn { min-height: 44px; }
-  .rail-btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .reader-footer { padding: 6px 8px; }
   .footer-left { flex: 0 0 auto; }
   .footer-view { flex: 1 1 100%; justify-content: center; order: 3; }
@@ -1179,4 +1176,17 @@ body.sticky-editor-open { overflow: hidden; }
 }
 @media (max-width: 359px) {
   #raBtn .tb-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+
+/* Left rail and navigation panel. Rail from 900 px up; below that the footer's "Kitap araçları" opens the panel. */
+.rail-btn { gap: 4px; }
+.rail-btn .rail-ico { display: block; flex: 0 0 auto; }
+.rail-btn.active span { font-weight: 700; }
+.rail-btn.active { background: var(--bg); color: var(--ink); box-shadow: inset 3px 0 0 var(--accent); }
+@media (min-width: 900px) {
+  .toc-tabs { display: none; }
+  .reader-panel-toggle { display: none; }
+}
+@media (max-width: 899px) {
+  .tool-rail { display: none; }
 }

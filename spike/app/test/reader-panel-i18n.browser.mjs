@@ -39,31 +39,46 @@ async function reader(page, design, size, format) {
   await page.evaluate(() => { window.__designLangMarker = 1; });
   if (format.endsWith('pdf')) await page.locator('#textLayer span').first().waitFor({ timeout: 20_000 });
   else await page.locator('#epubView iframe').first().waitFor({ timeout: 20_000 });
+  await page.waitForTimeout(800); // the reader finishes opening (it folds the panel once more) shortly after the page shows
   const toggle = page.locator('#readerPanelToggle');
-  check(await toggle.isVisible(), `${design}/${size}/${format}: panel visible`);
-  check(!(await boxes(page)).overlap, `${design}/${size}/${format}: no bookmark overlap`);
-  check(await toggle.getAttribute('aria-controls') === 'tocPanel', `${design}/${size}/${format}: controls reader panel`);
-  check(await toggle.getAttribute('aria-expanded') === 'false', `${design}/${size}/${format}: starts collapsed`);
-  if (format !== 'local-epub') {
+  const wide = size === 'desktop';
+  const railShown = await page.locator('#toggleToc').isVisible();
+  check(railShown === wide, `${design}/${size}/${format}: the left rail is shown only on a wide window`);
+  check((await toggle.isVisible()) === !wide, `${design}/${size}/${format}: the Kitap araçları button is shown only on a narrow window`);
+  if (wide) {
+    if (format !== 'local-epub') {
+      await page.locator('#railSearch').click();
+      await page.waitForTimeout(250);
+      check(await page.locator('#tocPanel').isVisible(), `${design}/${size}/${format}: the rail opens the panel`);
+      check(await page.locator('.toc-tabs').isHidden(), `${design}/${size}/${format}: and its four tabs are not repeated inside`);
+      check((await page.locator('#tocPanelTitle').innerText()) === 'Ara', `${design}/${size}/${format}: the panel is titled with the open tool`);
+      await page.locator('#railSearch').click();
+      await page.waitForTimeout(200);
+      check(await page.locator('#tocPanel').isHidden(), `${design}/${size}/${format}: the same rail button closes it`);
+    }
+  } else {
+    check(!(await boxes(page)).overlap, `${design}/${size}/${format}: no bookmark overlap`);
+    check(await toggle.getAttribute('aria-controls') === 'tocPanel', `${design}/${size}/${format}: controls reader panel`);
+    check(await toggle.getAttribute('aria-expanded') === 'false', `${design}/${size}/${format}: starts collapsed`);
     await toggle.click();
     await page.waitForTimeout(250);
     check(await page.locator('#tocPanel').isVisible(), `${design}/${size}/${format}: opens panel`);
+    check(await page.locator('.toc-tabs').isVisible(), `${design}/${size}/${format}: the four tabs are the way between tools on a narrow window`);
     check(await toggle.getAttribute('aria-expanded') === 'true', `${design}/${size}/${format}: expanded true`);
-    check(await toggle.getAttribute('aria-label') === 'Paneli gizle', `${design}/${size}/${format}: TR label open`);
-    await toggle.click({ force: true });
+    check(await toggle.getAttribute('aria-label') === 'Kitap araçları', `${design}/${size}/${format}: TR name`);
+    await page.locator('#closeToc').click();
     await page.waitForTimeout(200);
     check(await page.locator('#tocPanel').isHidden(), `${design}/${size}/${format}: closes panel`);
     check(await toggle.getAttribute('aria-expanded') === 'false', `${design}/${size}/${format}: expanded false`);
   }
   await page.evaluate(() => { document.getElementById('moreMenuBtn').closest('details').open = true; }); await page.locator('#readerLangBtn').click();
   await page.waitForTimeout(250);
-  check((await toggle.innerText()).includes('Show panel'), `${design}/${size}/${format}: panel EN`);
-  check(await toggle.getAttribute('title') === 'Show panel', `${design}/${size}/${format}: tooltip EN`);
+  check(await toggle.getAttribute('aria-label') === 'Book tools', `${design}/${size}/${format}: name EN`);
   check((await page.locator('#hlTranslate').innerText()) === 'Translate', `${design}/${size}/${format}: Translate EN`);
   check(await page.evaluate(() => window.__designLangMarker === 1), `${design}/${size}/${format}: no reload`);
   await page.evaluate(() => { document.getElementById('moreMenuBtn').closest('details').open = true; }); await page.locator('#readerLangBtn').click();
   await page.waitForTimeout(250);
-  check((await toggle.innerText()).includes('Paneli göster'), `${design}/${size}/${format}: panel TR`);
+  check(await toggle.getAttribute('aria-label') === 'Kitap araçları', `${design}/${size}/${format}: name TR`);
   await page.locator('#closeReader').click();
 }
 try {
