@@ -492,7 +492,10 @@ try {
       await tp.mouse.up();
       await grip.focus();
       await tp.keyboard.press('ArrowLeft');
-      await tp.waitForTimeout(3500);
+      // Each PATCH is held for 600 ms on purpose: wait for both to arrive (up to 12 s) instead of a fixed pause,
+      // so a slow or busy machine cannot turn a slow second request into a failure.
+      for (let waited = 0; seen.length < 2 && waited < 12000; waited += 200) await tp.waitForTimeout(200);
+      await tp.waitForTimeout(900);
       await tp.unroute('**/api/annotations/**');
       check(seen.length === 2, `drag+keyboard PATCHes were serialized ${JSON.stringify(seen)}`);
       check(seen.every((item) => item.status === 200) && seen[1].version === seen[0].version + 1, 'drag+keyboard used consecutive versions');
@@ -864,6 +867,41 @@ try {
     same(guard.frameOne, false, 'one finger inside the book frame is left alone');
     same(guard.outerTwo, true, 'two fingers on the frame around the book are cancelled');
     same(guard.outerOne, false, 'one finger on the frame around the book is left alone');
+    // A note made in the middle of the chapter shows on exactly one page, before and after the pages are cut again
+    // (font size): never on none, never on two.
+    const onPages = async () => {
+      for (let i = 0; i < 30; i += 1) await pg.locator('#prevPage').click({ delay: 20 }).then(() => pg.waitForTimeout(120));
+      await pg.waitForTimeout(500);
+      let seen = 0;
+      let pages = 0;
+      for (let i = 0; i < 30; i += 1) {
+        const cards = await pg.locator('#stickyLayer .sticky-note', { hasText: 'Boundary note.' }).count();
+        if (cards) seen += 1;
+        pages += 1;
+        await pg.locator('#nextPage').click({ delay: 20 });
+        await pg.waitForTimeout(160);
+      }
+      return { seen, pages };
+    };
+    await pg.locator('#epubSize').evaluate((el) => { el.value = '100'; el.dispatchEvent(new Event('change', { bubbles: true })); });
+    await pg.waitForTimeout(700);
+    for (let i = 0; i < 30; i += 1) await pg.locator('#prevPage').click({ delay: 20 }).then(() => pg.waitForTimeout(100));
+    for (let i = 0; i < 3; i += 1) await pg.locator('#nextPage').click({ delay: 20 }).then(() => pg.waitForTimeout(250));
+    await pg.waitForTimeout(500);
+    await pg.locator('#stickyAddBtn').click();
+    const viewBox = await pg.locator('#epubView').boundingBox();
+    await pg.mouse.click(viewBox.x + viewBox.width / 2, viewBox.y + viewBox.height / 2);
+    await pg.locator('#stickyEditorBackdrop').waitFor({ state: 'visible' });
+    await pg.fill('#stickyText', 'Boundary note.');
+    await pg.locator('#stickySave').click();
+    await pg.waitForTimeout(500);
+    same(await pg.locator('#stickyLayer .sticky-note', { hasText: 'Boundary note.' }).count(), 1, 'a note made on page 4 shows where it was made');
+    const first = await onPages();
+    same(first.seen, 1, `the mid-chapter note shows on exactly one page ${JSON.stringify(first)}`);
+    await pg.locator('#epubSize').evaluate((el) => { el.value = '140'; el.dispatchEvent(new Event('change', { bubbles: true })); });
+    await pg.waitForTimeout(900);
+    const second = await onPages();
+    same(second.seen, 1, `after the pages are cut again the note still shows on exactly one page ${JSON.stringify(second)}`);
     same(ep.errors, [], 'no page errors in the EPUB page-bound flow');
     await ep.context.close();
   }
