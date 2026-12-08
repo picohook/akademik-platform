@@ -5910,8 +5910,71 @@ pageArea.addEventListener('touchend', (event) => {
   const dx = event.changedTouches[0].clientX - readerSwipe.x;
   const dy = event.changedTouches[0].clientY - readerSwipe.y;
   readerSwipe = null;
+  // a zoomed page wider than the window is panned sideways; only a page that fits turns on a sideways swipe
+  if (pageArea.scrollWidth > pageArea.clientWidth + 2) return;
   if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4) changePage(dx < 0 ? 1 : -1);
 }, { passive: true });
+
+// Pinch to zoom the document (PDF). Two fingers scale the page live with a CSS transform; on release the page is
+// drawn again at the new size so the text stays sharp, and the spot between the fingers stays where it was.
+// Without this the browser zooms the whole window and springs back (iPad) or does nothing (phone: touch-action).
+const PINCH_MIN = 0.5;
+const PINCH_MAX = 3;
+const pinch = { start: null, k: 1 };
+const pinchTargets = () => [pageWrap, pageWrap2, scrollPages].filter((el) => el && !el.hidden);
+const touchDistance = (touches) => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+const clearPinchTransform = () => {
+  for (const el of [pageWrap, pageWrap2, scrollPages]) { el.style.transform = ''; el.style.transformOrigin = ''; }
+  stickyLayer.style.visibility = '';
+};
+function pinchScaleNow() {
+  return state.scale > 0 ? state.scale : (parseInt(zoomLabel.textContent, 10) || 100) / 100;
+}
+pageArea.addEventListener('touchstart', (event) => {
+  if (reader.hidden || state.epubMode || !state.pdf || event.touches.length !== 2
+    || event.target.closest?.('.sticky-note, .sticky-editor')) return;
+  readerSwipe = null;
+  const cx = (event.touches[0].clientX + event.touches[1].clientX) / 2;
+  const cy = (event.touches[0].clientY + event.touches[1].clientY) / 2;
+  pinch.start = { dist: touchDistance(event.touches), scale: pinchScaleNow(), cx, cy };
+  pinch.k = 1;
+  for (const el of pinchTargets()) {
+    const box = el.getBoundingClientRect();
+    el.style.transformOrigin = `${cx - box.left}px ${cy - box.top}px`;
+  }
+  stickyLayer.style.visibility = 'hidden';
+}, { passive: true });
+pageArea.addEventListener('touchmove', (event) => {
+  if (!pinch.start || event.touches.length < 2) return;
+  if (event.cancelable) event.preventDefault();
+  const raw = touchDistance(event.touches) / pinch.start.dist;
+  pinch.k = Math.min(PINCH_MAX / pinch.start.scale, Math.max(PINCH_MIN / pinch.start.scale, raw));
+  for (const el of pinchTargets()) el.style.transform = `scale(${pinch.k})`;
+}, { passive: false });
+async function finishPinch() {
+  const start = pinch.start;
+  pinch.start = null;
+  if (!start) return;
+  clearPinchTransform();
+  const next = Math.round(Math.min(PINCH_MAX, Math.max(PINCH_MIN, start.scale * pinch.k)) * 20) / 20;
+  if (Math.abs(next - start.scale) < 0.025) return;
+  const box = pageArea.getBoundingClientRect();
+  const ratio = next / start.scale;
+  const focusX = pageArea.scrollLeft + start.cx - box.left;
+  const focusY = pageArea.scrollTop + start.cy - box.top;
+  state.initialFit = false;
+  state.scale = next;
+  updateZoomLabel();
+  if (state.scrollMode) await rebuildScrollMode();
+  else await renderPage();
+  pageArea.scrollLeft = focusX * ratio - (start.cx - box.left);
+  if (!state.scrollMode) pageArea.scrollTop = focusY * ratio - (start.cy - box.top);
+}
+const endPinch = (event) => { if (pinch.start && event.touches.length < 2) finishPinch().catch((error) => console.error(error)); };
+pageArea.addEventListener('touchend', endPinch, { passive: true });
+pageArea.addEventListener('touchcancel', endPinch, { passive: true });
+// Safari's own pinch gesture would still zoom the window; the page area is ours
+pageArea.addEventListener('gesturestart', (event) => { if (!state.epubMode) event.preventDefault(); });
 
 search.addEventListener('input', () => {
   const query = search.value.trim();
