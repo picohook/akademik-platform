@@ -530,6 +530,20 @@ try {
   check(box.x >= 0 && box.x + box.width <= 390 + 1, 'the player fits inside a 390px screen');
   same(await phone.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'no sideways page scroll with the player open');
   await shoot(phone.page, 'phone-player');
+  // phone: one row of controls; the everyday status stays for screen readers only, an ending is shown above the buttons
+  const strip = await phone.page.evaluate(() => {
+    const centre = (id) => { const r = document.querySelector(id).getBoundingClientRect(); return r.top + r.height / 2; };
+    const st = document.getElementById('raStatus').getBoundingClientRect();
+    const more = document.getElementById('raMoreLabel').getBoundingClientRect();
+    return { rows: ['#raPrev', '#raPlay', '#raNext', '#raRate', '#raMoreLabel', '#raClose'].map(centre), status: [st.width, st.height], more: [more.width, more.height], text: document.getElementById('raStatus').textContent, name: document.getElementById('raMoreLabel').textContent.trim() };
+  });
+  check(Math.max(...strip.rows) - Math.min(...strip.rows) < 6, `the strip is one row ${JSON.stringify(strip.rows)}`);
+  check(strip.status[0] <= 2 && strip.status[1] <= 2 && strip.text.length > 0, `reading is not shown as text but is still in the page for screen readers ${JSON.stringify(strip)}`);
+  check(strip.more[0] >= 44 && strip.more[1] >= 44 && strip.name.length > 3, `the settings button is an icon, 44 px, still named "${strip.name}"`);
+  await phone.page.waitForFunction(() => document.querySelector('#raStatus').textContent === 'Reading finished.' || document.querySelector('#raStatus').classList.contains('ra-notice'), null, { timeout: 20000 });
+  const notice = await phone.page.evaluate(() => { const st = document.getElementById('raStatus').getBoundingClientRect(); const play = document.getElementById('raPlay').getBoundingClientRect(); return { w: st.width, above: st.bottom <= play.top + 1, text: document.getElementById('raStatus').textContent }; });
+  check(notice.w > 100 && notice.above, `an ending is shown in full above the buttons ${JSON.stringify(notice)}`);
+  await shoot(phone.page, 'phone-player-done');
   // the settings panel stays on the screen at phone width, wherever the button sits in the wrapped row
   await phone.page.locator('#raMoreLabel').click();
   const panel = await phone.page.locator('.ra-more-panel').boundingBox();
