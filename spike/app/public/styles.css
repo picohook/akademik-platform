@@ -1209,3 +1209,65 @@ body.sticky-editor-open { overflow: hidden; }
 
 /* PDF: one finger scrolls, two fingers are the reader's own pinch zoom (app.js). The EPUB keeps the browser's behaviour. */
 .reader:not(.epub-mode) .page-area { touch-action: pan-x pan-y; }
+/* Bottom bar, new view ("Yeni alt çubuk", opt-in). Without data-footer="new" the bar is unchanged. */
+.reader:not([data-footer="new"]) .footer-layout,
+.reader:not([data-footer="new"]) .page-printed,
+.reader:not([data-footer="new"]) .page-pdf-word { display: none; }
+.reader[data-footer="new"] #footerAppearance,
+.reader[data-footer="new"] #fitToggle,
+.reader[data-footer="new"] #spreadBtn,
+.reader[data-footer="new"] #scrollBtn,
+.reader.epub-mode .footer-layout,
+.reader.epub-mode .page-printed,
+.reader.epub-mode .page-pdf-word { display: none; }
+.page-printed { font-size: 12px; font-weight: 600; color: var(--ink); white-space: nowrap; }
+.page-printed[hidden] { display: none; }
+.page-pdf-word { font-size: 11.5px; color: var(--muted); }
+.page-jump { flex-wrap: nowrap; }
+.footer-layout summary { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; min-width: 36px; box-sizing: border-box; justify-content: center; background: var(--paper); color: var(--ink); }
+.footer-layout summary::after { content: none; }
+.footer-layout .layout-caret { font-size: 11px; color: var(--muted); }
+.footer-layout .reader-menu-panel { position: absolute; max-height: none; top: auto; bottom: calc(100% + 8px); right: 0; width: 220px; padding: 8px; gap: 2px; }
+.layout-panel .menu-row::before { content: ''; flex: 0 0 1.1em; }
+.layout-panel .menu-row[aria-checked="true"]::before { content: '✓'; content: '✓' / ''; color: var(--accent); font-weight: 700; }
+.layout-panel .menu-row[aria-checked="true"] { font-weight: 600; }
+.footer-layout summary:focus-visible, .layout-panel .menu-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (pointer: coarse) {
+  .reader-footer .footer-layout summary { min-height: 44px; min-width: 44px; }
+  .reader-footer .layout-panel .menu-row { min-height: 44px; }
+}
+
+/* Phone, PDF, new bar: one row. The zoom buttons move into the Sayfa düzeni menu (which keeps using them). */
+.layout-zoom { display: none; justify-content: space-between; align-items: center; }
+.reader-footer .layout-zoom button { min-width: 44px; min-height: 44px; text-align: center; justify-content: center; }
+.layout-zoom span { color: var(--muted); font-size: 13px; }
+@media (max-width: 720px) {
+  .reader[data-footer="new"]:not(.epub-mode) .layout-zoom { display: flex; }
+  .reader[data-footer="new"]:not(.epub-mode) #zoomOut,
+  .reader[data-footer="new"]:not(.epub-mode) #zoomIn,
+  .reader[data-footer="new"]:not(.epub-mode) #zoomLabel { display: none; }
+  .reader[data-footer="new"] .reader-footer { flex-wrap: nowrap; }
+  .reader[data-footer="new"] .footer-pager { flex: 1 1 auto; justify-content: center; min-width: 0; }
+  .reader[data-footer="new"] .footer-view { flex: 0 0 auto; order: 0; }
+}
+
+/* Flat reader bars: buttons have no box until they are hovered, pressed or focused (the page-number field keeps its box).
+   Top bar: */
+.reader-top .tb-btn, .reader-top .reader-menu summary.tb-btn, .reader-top .back-btn { border-color: transparent; background: transparent; }
+.reader-top .tb-btn:hover, .reader-top .reader-menu summary.tb-btn:hover, .reader-top .back-btn:hover,
+.reader-top .reader-menu[open] > summary.tb-btn { background: var(--bg); }
+.tb-notes-group .tb-btn:first-child, .tb-notes-group .tb-eye { border-radius: 8px; }
+.tb-notes-group .tb-eye { margin-left: 0; }
+/* Bottom bar, new view: */
+.reader[data-footer="new"] .reader-footer .ghost-btn, .reader[data-footer="new"] .reader-footer .icon-btn,
+.reader[data-footer="new"] .reader-footer .footer-layout summary { border-color: transparent; background: transparent; }
+.reader[data-footer="new"] .reader-footer .ghost-btn:hover, .reader[data-footer="new"] .reader-footer .icon-btn:hover,
+.reader[data-footer="new"] .reader-footer .footer-layout summary:hover,
+.reader[data-footer="new"] .reader-footer .footer-layout[open] > summary { background: var(--bg); }
+.reader[data-footer="new"] .reader-footer .ghost-btn.active { background: var(--accent); color: #fff; }
+/* Thin dividers between groups: after the notes group (top bar, not on a phone) and before the page-layout menu (bottom bar, new view). */
+@media (min-width: 760px) {
+  .reader-top .tb-notes-group::after { content: ''; align-self: center; flex: 0 0 auto; width: 1px; height: 22px; margin-left: 10px; background: var(--line); }
+}
+.reader[data-footer="new"] .footer-layout { position: relative; }
+.reader[data-footer="new"] .footer-layout::before { content: ''; position: absolute; left: -5px; top: 50%; width: 1px; height: 22px; transform: translateY(-50%); background: var(--line); pointer-events: none; }

@@ -253,6 +253,8 @@ const DICT = {
   'Dışa aktar': 'Export',
   'Not': 'Note',
   'Kitap araçları': 'Book tools',
+  'Sayfa düzeni': 'Page layout',
+  'Yeni alt çubuk (deneme)': 'New bottom bar (trial)',
   'Döndür': 'Rotate',
   'Tam ekran': 'Fullscreen',
   'Tema': 'Theme',

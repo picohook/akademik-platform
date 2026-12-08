@@ -12,7 +12,7 @@ import { buildPdfStructure } from '/pdf-structure.mjs';
 import { renderHocrText } from '/ocr-layer.mjs';
 import { formatCitation, normalizePdfPageLabels, pdfPageLabel, pdfPageDescription, pdfCitationPage, formatCopiedSelection } from '/citations.mjs';
 import { EpubEngine } from '/epub-engine.mjs';
-import { initializeLanguage, setLanguage, t, translateDom, getLang, libraryText } from '/i18n.mjs?v=29';
+import { initializeLanguage, setLanguage, t, translateDom, getLang, libraryText } from '/i18n.mjs?v=30';
 import { fetchDownloadBlob, saveOfflineDownload } from '/downloads.mjs';
 import { startRouter, parseRoute } from '/router.mjs';
 import { createAdminPanel } from '/admin-panel.mjs';
@@ -2247,6 +2247,7 @@ function applyTheme(theme) {
     reader.dataset.workspace = ['auto','gray','cream','slate'].includes(workspace) ? workspace : 'auto';
     document.getElementById('readerWorkspace').value = reader.dataset.workspace;
     syncSwatches('workspaceSwatches', reader.dataset.workspace);
+    setNewFooter(localStorage.getItem(`readerNewFooter:${storageUserKey()}`) === '1');
   } catch {}
   themeBtn.querySelector('.tb-label').textContent = t('Görünüm');
   const picker = document.getElementById('readerTheme');
@@ -2606,6 +2607,33 @@ function pdfPageText(page) {
   return pdfPageDescription(state.pdfPageLabels, Number(page), getLang());
 }
 
+// The new footer says "Sayfa 68 · PDF [78] / 228": the printed page when the PDF has one, then the file's own
+// position. The number box stays the jump control, so nothing about going to a page changes.
+function updateFooterPrinted() {
+  const printed = $('footerPrinted');
+  const label = state.epubMode ? null : pdfPageLabel(state.pdfPageLabels, Number(state.page));
+  printed.hidden = !label;
+  printed.textContent = label ? `${getLang() === 'en' ? 'Page' : 'Sayfa'} ${label} ·` : '';
+}
+
+// "Yeni alt çubuk" is an opt-in while the new bottom bar is being tried out; off keeps the bar as it was.
+function setNewFooter(on, { persist = false } = {}) {
+  reader.dataset.footer = on ? 'new' : 'classic';
+  $('readerNewFooter').checked = on;
+  if (!on) $('footerLayoutMenu').open = false;
+  if (persist) { try { localStorage.setItem(`readerNewFooter:${storageUserKey()}`, on ? '1' : '0'); } catch {} }
+}
+
+// The Sayfa düzeni rows mirror the three view buttons (which keep doing the work and stay the source of truth).
+function syncLayoutMenu() {
+  for (const row of document.querySelectorAll('#footerLayoutMenu [data-layout-for]')) {
+    const source = $(row.dataset.layoutFor);
+    const pressed = source.getAttribute('aria-pressed') === 'true';
+    // fitToggle is pressed when the whole page fits; the row says "Genişliğe sığdır", which is the other state
+    row.setAttribute('aria-checked', String(row.dataset.layoutFor === 'fitToggle' ? !pressed : pressed));
+  }
+}
+
 function updatePageUi() {
   if (state.epubMode) {
     pageInput.hidden = true;
@@ -2626,6 +2654,7 @@ function updatePageUi() {
   pageTotal.textContent = `/ ${state.numPages || 1}`;
   pageWrap.setAttribute('aria-label', pdfPageText(state.page));
   pageWrap2.setAttribute('aria-label', pdfPageText(state.secondPage || state.page + 1));
+  updateFooterPrinted();
   pageLabel.textContent = (state.twoPage && state.secondPage
     ? `${pdfPageText(state.page)} – ${pdfPageText(state.secondPage)}`
     : pdfPageText(state.page)) + ` / ${state.numPages}`;
@@ -6548,6 +6577,22 @@ scrollBtn.addEventListener('click', () => {
     toast('Sürekli kaydırma açılamadı');
   });
 });
+$('readerNewFooter').addEventListener('change', (event) => setNewFooter(event.target.checked, { persist: true }));
+const layoutObserver = new MutationObserver(syncLayoutMenu);
+for (const id of ['fitToggle', 'spreadBtn', 'scrollBtn']) layoutObserver.observe($(id), { attributes: true, attributeFilter: ['aria-pressed'] });
+$('footerLayoutMenu').addEventListener('toggle', syncLayoutMenu);
+// On a phone the PDF's zoom moves into this menu so the bar is one row; it keeps using the bar's own buttons.
+$('layoutZoomOut').addEventListener('click', () => $('zoomOut').click());
+$('layoutZoomIn').addEventListener('click', () => $('zoomIn').click());
+new MutationObserver(() => { $('layoutZoomLabel').textContent = zoomLabel.textContent; }).observe(zoomLabel, { childList: true, characterData: true, subtree: true });
+$('layoutZoomLabel').textContent = zoomLabel.textContent;
+for (const row of document.querySelectorAll('#footerLayoutMenu [data-layout-for]')) {
+  row.addEventListener('click', () => {
+    $(row.dataset.layoutFor).click();
+    syncLayoutMenu();
+    closeReaderMenus();
+  });
+}
 $('toggleNotes').addEventListener('click', () => {
   setNotesOpen(notesPanel.hidden);
 });

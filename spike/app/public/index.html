@@ -382,6 +382,7 @@
             <select id="readerWorkspace" hidden aria-hidden="true" tabindex="-1"><option value="auto">Temaya uygun</option><option value="gray">Açık gri</option><option value="cream">Sıcak krem</option><option value="slate">Koyu gri</option></select>
           </div>
           <label><input type="checkbox" id="readerFocus"> Odak modu</label>
+          <label><input type="checkbox" id="readerNewFooter"> Yeni alt çubuk (deneme)</label>
           <fieldset class="epub-type" id="epubType">
             <legend>Metin</legend>
             <label>Yazı tipi<select id="epubFont"><option value="default">Kitabın kendisi</option><option value="serif">Kitap · Georgia</option><option value="sans">Sade · Arial</option></select></label>
@@ -580,6 +581,8 @@
       <div class="footer-pager" role="group" aria-label="Sayfa gezinme">
         <button class="ghost-btn nav-btn" id="prevPage" type="button" aria-label="Önceki sayfa">‹</button>
         <div class="page-jump">
+          <span class="page-printed" id="footerPrinted" aria-hidden="true" hidden></span>
+          <span class="page-pdf-word" aria-hidden="true">PDF</span>
           <input id="pageInput" type="number" min="1" value="1" aria-label="PDF sayfa numarası" title="PDF dosyasındaki sıra numarası" />
           <span id="pageTotal">/ 1</span>
         </div>
@@ -588,6 +591,14 @@
       </div>
       <div class="footer-view" role="group" aria-label="Sayfa görünümü">
         <button class="icon-btn" id="zoomOut" type="button" aria-label="Uzaklaştır">−</button><span class="zoom" id="zoomLabel">100%</span><button class="icon-btn" id="zoomIn" type="button" aria-label="Yakınlaştır">+</button>
+        <details class="reader-menu footer-layout" id="footerLayoutMenu"><summary id="footerLayoutBtn" class="ghost-btn" aria-label="Sayfa düzeni" title="Sayfa düzeni"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="3.5" width="6" height="13" rx="1"/><rect x="11" y="3.5" width="6" height="13" rx="1"/></svg><span aria-hidden="true" class="layout-caret">▾</span></summary>
+          <div class="reader-menu-panel layout-panel">
+            <button class="ghost-btn menu-row" type="button" role="switch" aria-checked="false" data-layout-for="fitToggle">Genişliğe sığdır</button>
+            <button class="ghost-btn menu-row" type="button" role="switch" aria-checked="false" data-layout-for="spreadBtn">Çift sayfa</button>
+            <button class="ghost-btn menu-row" type="button" role="switch" aria-checked="false" data-layout-for="scrollBtn">Sürekli kaydırma</button>
+            <div class="menu-row layout-zoom" role="group" aria-label="Yakınlaştırma"><button class="ghost-btn" id="layoutZoomOut" type="button" aria-label="Uzaklaştır">−</button><span id="layoutZoomLabel" aria-live="off">100%</span><button class="ghost-btn" id="layoutZoomIn" type="button" aria-label="Yakınlaştır">+</button></div>
+          </div>
+        </details>
         <button class="ghost-btn" id="footerAppearance" type="button" aria-label="Yazı ayarları" title="Yazı ayarları">Aa</button>
         <button class="ghost-btn" id="fitToggle" type="button" aria-label="Genişliğe sığdır" title="Genişliğe sığdır" aria-pressed="false">↔</button>
         <button class="ghost-btn" id="spreadBtn" type="button" aria-label="Çift sayfa" title="Çift sayfa" aria-pressed="false">▥</button>

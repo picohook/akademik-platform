@@ -13,7 +13,7 @@
 // read by design-init.js before first paint). A browser that cannot store anything simply starts in the default
 // design every time.
 
-import { getLang, t } from '/i18n.mjs?v=29';
+import { getLang, t } from '/i18n.mjs?v=30';
 
 const DESIGNS = ['classic', 'light', 'salon'];
 const DEFAULT_DESIGN = 'light';
