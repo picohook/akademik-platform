@@ -893,6 +893,9 @@ body.ra-open .reader:not(.epub-mode) .page-area { padding-bottom: 72px; }
 .ra-hint:empty { display: none; }
 body.ra-open .ai-panel { bottom: 108px; }
 @media (max-width: 560px) { .ra-player { left: 8px; right: 8px; width: auto; } body.ra-open .ai-panel { bottom: 150px; } }
+/* On a phone the settings panel hangs from the whole strip, not from its own button: the button can sit anywhere in a wrapped row
+   and a 300px panel pinned to its right edge ran off the left side of the screen. */
+@media (max-width: 560px) { .ra-more { position: static; } .ra-more-panel { left: 8px; right: 8px; width: auto; max-height: 60vh; overflow: auto; } }
 
 /* The selection bar, compact: one quiet row of text buttons with small icons, the passage under it, the palette
    and the note editor only on request. This block is last on purpose; it replaces the earlier looks of the bar. */
