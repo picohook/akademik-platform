@@ -1250,3 +1250,24 @@ body.sticky-editor-open { overflow: hidden; }
   .reader[data-footer="new"] .footer-pager { flex: 1 1 auto; justify-content: center; min-width: 0; }
   .reader[data-footer="new"] .footer-view { flex: 0 0 auto; order: 0; }
 }
+
+/* Flat reader bars: buttons have no box until they are hovered, pressed or focused (the page-number field keeps its box).
+   Top bar: */
+.reader-top .tb-btn, .reader-top .reader-menu summary.tb-btn, .reader-top .back-btn { border-color: transparent; background: transparent; }
+.reader-top .tb-btn:hover, .reader-top .reader-menu summary.tb-btn:hover, .reader-top .back-btn:hover,
+.reader-top .reader-menu[open] > summary.tb-btn { background: var(--bg); }
+.tb-notes-group .tb-btn:first-child, .tb-notes-group .tb-eye { border-radius: 8px; }
+.tb-notes-group .tb-eye { margin-left: 0; }
+/* Bottom bar, new view: */
+.reader[data-footer="new"] .reader-footer .ghost-btn, .reader[data-footer="new"] .reader-footer .icon-btn,
+.reader[data-footer="new"] .reader-footer .footer-layout summary { border-color: transparent; background: transparent; }
+.reader[data-footer="new"] .reader-footer .ghost-btn:hover, .reader[data-footer="new"] .reader-footer .icon-btn:hover,
+.reader[data-footer="new"] .reader-footer .footer-layout summary:hover,
+.reader[data-footer="new"] .reader-footer .footer-layout[open] > summary { background: var(--bg); }
+.reader[data-footer="new"] .reader-footer .ghost-btn.active { background: var(--accent); color: #fff; }
+/* Thin dividers between groups: after the notes group (top bar, not on a phone) and before the page-layout menu (bottom bar, new view). */
+@media (min-width: 760px) {
+  .reader-top .tb-notes-group::after { content: ''; align-self: center; flex: 0 0 auto; width: 1px; height: 22px; margin-left: 10px; background: var(--line); }
+}
+.reader[data-footer="new"] .footer-layout { position: relative; }
+.reader[data-footer="new"] .footer-layout::before { content: ''; position: absolute; left: -5px; top: 50%; width: 1px; height: 22px; transform: translateY(-50%); background: var(--line); pointer-events: none; }

@@ -83,6 +83,9 @@ try {
     check(!(await vis(page, '#footerLayoutMenu')), 'off: no Sayfa düzeni menu');
     check(!(await vis(page, '.page-pdf-word')) && !(await vis(page, '#footerPrinted')), 'off: the page box reads as before');
     await shot(page, 'wide-pdf-off');
+    const boxed = (sel) => page.evaluate((q) => { const c = getComputedStyle(document.querySelector(q)); return c.borderTopColor !== 'rgba(0, 0, 0, 0)' && parseFloat(c.borderTopWidth) > 0; }, sel);
+    check(!(await boxed('#toggleNotes')) && !(await boxed('#themeBtn')), 'off: the top bar buttons have no box');
+    check(await boxed('#zoomOut'), 'off: the old bottom bar keeps its boxes');
 
     // on
     await setNewFooter(page, true);
@@ -100,6 +103,10 @@ try {
     const bar = await page.evaluate(() => { const f = document.getElementById('readerFooter'); return { sw: f.scrollWidth, cw: f.clientWidth }; });
     check(bar.sw <= bar.cw, `on: the bar does not overflow ${JSON.stringify(bar)}`);
     await shot(page, 'wide-pdf-on');
+    check(!(await boxed('#zoomOut')) && !(await boxed('#footerLayoutBtn')) && !(await boxed('#prevPage')), 'on: bottom bar buttons have no box');
+    check(await boxed('#pageInput'), 'on: the page number field keeps its box');
+    check(await page.evaluate(() => getComputedStyle(document.querySelector('.tb-notes-group'), '::after').content !== 'none'), 'on: a thin divider follows the notes group');
+    check(await page.evaluate(() => getComputedStyle(document.querySelector('.footer-layout'), '::before').content !== 'none'), 'on: a thin divider comes before Sayfa düzeni');
 
     // menu rows
     await page.click('#footerLayoutBtn');

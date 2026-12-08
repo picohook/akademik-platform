@@ -123,7 +123,10 @@
 // v81: the phone read-aloud strip is one row (index.html, app.js, styles.css): a shell cached as v80 (settings-panel fix only)
 // would pair the old two-row markup and script with the new stylesheet rules, or the reverse.
 // v82: two-finger pinch zoom on a PDF (app.js, styles.css): a cached v81 shell would keep the page-area touch rule that blocks it.
-const CACHE = 'akademik-shell-v82';
+// v83: the bottom bar has a new view behind "Yeni alt çubuk" (index.html, styles.css, app.js, i18n.mjs?v=30 and the files that
+// import it) and the reader's top and bottom bars lose their button boxes (styles.css): a cached v82 shell would pair the old
+// markup with the new script, or keep the boxed buttons.
+const CACHE = 'akademik-shell-v83';
 const SHELL = [
   '/',
   '/styles.css',
