@@ -1071,6 +1071,13 @@ html[data-edition="institution"][data-design="classic"] .lr-endorsement.lr-insti
 .sticky-resize { position: absolute; right: 0; bottom: 0; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 0 0 9px 0; background: transparent; cursor: nwse-resize; touch-action: none; }
 .sticky-resize::before { content: ''; position: absolute; right: 5px; bottom: 5px; width: 11px; height: 11px; border-right: 2px solid #74664e; border-bottom: 2px solid #74664e; border-radius: 0 0 3px 0; pointer-events: none; }
 .sticky-note.resizing .sticky-resize { cursor: grabbing; }
+/* A finger needs a bigger corner than a mouse pointer. */
+@media (pointer: coarse) {
+  .sticky-resize { width: 44px; height: 44px; }
+  .sticky-resize::before { right: 7px; bottom: 7px; width: 18px; height: 18px; border-right-width: 3px; border-bottom-width: 3px; }
+  .sticky-note::after { width: 26px; height: 26px; }
+  .sticky-body { padding-right: 40px; }
+}
 .sticky-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 6px 30px 6px 10px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.32; }
 .sticky-body:empty::before { content: attr(data-empty); color: #786c52; }
 .sticky-pin { position: absolute; right: 7px; top: 4px; font-size: 16px; line-height: 1; pointer-events: none; filter: drop-shadow(0 1px 1px #0003); }

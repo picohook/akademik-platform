@@ -130,7 +130,10 @@
 // the book's own frame) no longer zoom the window (app.js, read-aloud-sources.mjs, epub-engine.mjs, styles.css): a cached
 // v83 shell would keep both.
 // v85: the old (default) bottom bar loses its button boxes too, like the top bar (styles.css): a cached v84 stylesheet would keep them.
-const CACHE = 'akademik-shell-v85';
+// v86: an EPUB sticky note shows only on the page it was made on, the jump-to-note badge no longer prints the raw position code,
+// the note's resize corner is bigger on a touch screen, and two fingers no longer move the EPUB frame (app.js, epub-engine.mjs,
+// styles.css, i18n.mjs?v=31 and the files that import it): a cached v85 shell would keep the old behavior.
+const CACHE = 'akademik-shell-v86';
 const SHELL = [
   '/',
   '/styles.css',
