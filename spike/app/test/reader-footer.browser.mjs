@@ -230,8 +230,8 @@ try {
       const out = [];
       for (const el of f.querySelectorAll('button, summary, input')) {
         const r = el.getBoundingClientRect();
-        if (!r.width) continue;
-        out.push({ id: el.id, l: r.left, r: r.right, w: r.width, h: r.height });
+        if (!r.width || !el.checkVisibility({ checkVisibilityCSS: true, contentVisibilityAuto: true })) continue;
+        out.push({ id: el.id, l: r.left, r: r.right, w: r.width, h: r.height, t: r.top });
       }
       return { sw: f.scrollWidth, cw: f.clientWidth, out };
     });
@@ -239,10 +239,19 @@ try {
     for (const item of fit.out) check(item.l >= 0 && item.r <= width, `${width}: ${item.id} is on screen ${JSON.stringify(item)}`);
     const layout = fit.out.find((item) => item.id === 'footerLayoutBtn');
     check(layout && layout.w >= 44 && layout.h >= 44, `${width}: Sayfa düzeni is at least 44 px ${JSON.stringify(layout)}`);
+    const centres = fit.out.map((item) => item.t + item.h / 2);
+    check(Math.max(...centres) - Math.min(...centres) < 6, `${width}: the bar is one row ${JSON.stringify(centres)}`);
     await shot(page, `${width}-pdf-on`);
     await page.tap('#footerLayoutBtn');
     const rows = await page.locator('#footerLayoutMenu [data-layout-for]').evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { h: r.height, l: r.left, r: r.right }; }));
     check(rows.every((r) => r.h >= 44 && r.l >= 0 && r.r <= 390), `${width}: rows are 44 px high and on screen ${JSON.stringify(rows)}`);
+    same(await page.locator('#layoutZoomLabel').textContent(), await page.locator('#zoomLabel').textContent(), `${width}: the menu shows the zoom`);
+    const before = await page.locator('#zoomLabel').textContent();
+    await page.tap('#layoutZoomIn');
+    check(await page.locator('#zoomLabel').textContent() !== before, `${width}: + in the menu zooms`);
+    same(await page.locator('#layoutZoomLabel').textContent(), await page.locator('#zoomLabel').textContent(), `${width}: and the menu follows`);
+    same(await page.locator('#footerLayoutMenu').evaluate((d) => d.open), true, `${width}: the menu stays open while zooming`);
+    check((await page.locator('.layout-zoom button').first().boundingBox()).height >= 44 - 4, `${width}: zoom buttons are finger-sized`);
     await shot(page, `${width}-pdf-menu`);
     await page.tap('#footerLayoutMenu [data-layout-for="spreadBtn"]');
     same(await page.locator('#spreadBtn').getAttribute('aria-pressed'), 'true', `${width}: a tap on a row works`);

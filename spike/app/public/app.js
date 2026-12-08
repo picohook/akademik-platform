@@ -6581,6 +6581,11 @@ $('readerNewFooter').addEventListener('change', (event) => setNewFooter(event.ta
 const layoutObserver = new MutationObserver(syncLayoutMenu);
 for (const id of ['fitToggle', 'spreadBtn', 'scrollBtn']) layoutObserver.observe($(id), { attributes: true, attributeFilter: ['aria-pressed'] });
 $('footerLayoutMenu').addEventListener('toggle', syncLayoutMenu);
+// On a phone the PDF's zoom moves into this menu so the bar is one row; it keeps using the bar's own buttons.
+$('layoutZoomOut').addEventListener('click', () => $('zoomOut').click());
+$('layoutZoomIn').addEventListener('click', () => $('zoomIn').click());
+new MutationObserver(() => { $('layoutZoomLabel').textContent = zoomLabel.textContent; }).observe(zoomLabel, { childList: true, characterData: true, subtree: true });
+$('layoutZoomLabel').textContent = zoomLabel.textContent;
 for (const row of document.querySelectorAll('#footerLayoutMenu [data-layout-for]')) {
   row.addEventListener('click', () => {
     $(row.dataset.layoutFor).click();

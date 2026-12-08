@@ -1236,3 +1236,17 @@ body.sticky-editor-open { overflow: hidden; }
   .reader-footer .footer-layout summary { min-height: 44px; min-width: 44px; }
   .reader-footer .layout-panel .menu-row { min-height: 44px; }
 }
+
+/* Phone, PDF, new bar: one row. The zoom buttons move into the Sayfa düzeni menu (which keeps using them). */
+.layout-zoom { display: none; justify-content: space-between; align-items: center; }
+.reader-footer .layout-zoom button { min-width: 44px; min-height: 44px; text-align: center; justify-content: center; }
+.layout-zoom span { color: var(--muted); font-size: 13px; }
+@media (max-width: 720px) {
+  .reader[data-footer="new"]:not(.epub-mode) .layout-zoom { display: flex; }
+  .reader[data-footer="new"]:not(.epub-mode) #zoomOut,
+  .reader[data-footer="new"]:not(.epub-mode) #zoomIn,
+  .reader[data-footer="new"]:not(.epub-mode) #zoomLabel { display: none; }
+  .reader[data-footer="new"] .reader-footer { flex-wrap: nowrap; }
+  .reader[data-footer="new"] .footer-pager { flex: 1 1 auto; justify-content: center; min-width: 0; }
+  .reader[data-footer="new"] .footer-view { flex: 0 0 auto; order: 0; }
+}
