@@ -1258,13 +1258,13 @@ body.sticky-editor-open { overflow: hidden; }
 .reader-top .reader-menu[open] > summary.tb-btn { background: var(--bg); }
 .tb-notes-group .tb-btn:first-child, .tb-notes-group .tb-eye { border-radius: 8px; }
 .tb-notes-group .tb-eye { margin-left: 0; }
-/* Bottom bar, new view: */
-.reader[data-footer="new"] .reader-footer .ghost-btn, .reader[data-footer="new"] .reader-footer .icon-btn,
-.reader[data-footer="new"] .reader-footer .footer-layout summary { border-color: transparent; background: transparent; }
-.reader[data-footer="new"] .reader-footer .ghost-btn:hover, .reader[data-footer="new"] .reader-footer .icon-btn:hover,
-.reader[data-footer="new"] .reader-footer .footer-layout summary:hover,
-.reader[data-footer="new"] .reader-footer .footer-layout[open] > summary { background: var(--bg); }
-.reader[data-footer="new"] .reader-footer .ghost-btn.active { background: var(--accent); color: #fff; }
+/* Bottom bar, both views (the old one and the new one): */
+.reader .reader-footer .ghost-btn, .reader .reader-footer .icon-btn,
+.reader .reader-footer .footer-layout summary { border-color: transparent; background: transparent; }
+.reader .reader-footer .ghost-btn:hover, .reader .reader-footer .icon-btn:hover,
+.reader .reader-footer .footer-layout summary:hover,
+.reader .reader-footer .footer-layout[open] > summary { background: var(--bg); }
+.reader .reader-footer .ghost-btn.active { background: var(--accent); color: #fff; }
 /* Thin dividers between groups: after the notes group (top bar, not on a phone) and before the page-layout menu (bottom bar, new view). */
 @media (min-width: 760px) {
   .reader-top .tb-notes-group::after { content: ''; align-self: center; flex: 0 0 auto; width: 1px; height: 22px; margin-left: 10px; background: var(--line); }
