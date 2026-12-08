@@ -426,6 +426,7 @@ try {
 
   // keyboard shortcut and leaving the book
   await page.locator('#raClose').click();
+  same(await page.evaluate(() => ['ra-sentence', 'ra-word'].reduce((n, name) => n + (CSS.highlights.get(name)?.size || 0), 0)), 0, 'closing the player leaves no reading mark in the page');
   await page.keyboard.press('Alt+Shift+L');
   await page.locator('#raPlayer').waitFor({ state: 'visible' });
   await page.locator('#closeReader').click();
@@ -433,6 +434,7 @@ try {
   const afterClose = (await spoken(page)).length;
   await page.waitForTimeout(500);
   same((await spoken(page)).length, afterClose, 'closing the book stops the reading for good');
+  same(await page.evaluate(() => ['ra-sentence', 'ra-word'].reduce((n, name) => n + (CSS.highlights.get(name)?.size || 0), 0)), 0, 'closing the book leaves no reading mark in the page');
   same(errors, [], 'no page errors on the PDF path');
 
   // ---- a page drawn again (page layout, zoom): no mark may stay on text elements that are thrown away ----

@@ -1569,6 +1569,8 @@ function raReset() {
     readAloud.dispose();
     readAloud = null;
   }
+  // Closing the player, the book, or opening another book: no reading mark may stay in the registry on text that goes away.
+  dropHighlights();
   raStatusKey = '';
   if (raPlayer) raShow(false);
   raWake(false);
