@@ -1258,6 +1258,8 @@ body.sticky-editor-open { overflow: hidden; }
 .reader-top .reader-menu[open] > summary.tb-btn { background: var(--bg); }
 .tb-notes-group .tb-btn:first-child, .tb-notes-group .tb-eye { border-radius: 8px; }
 .tb-notes-group .tb-eye { margin-left: 0; }
+/* "Kütüphane" and "Kitap araçları" have no count badge: the generic .ghost-btn span pill would show as a box behind their label. */
+.reader .back-btn span, .reader .reader-panel-toggle span { background: transparent; }
 /* Bottom bar, both views (the old one and the new one): */
 .reader .reader-footer .ghost-btn, .reader .reader-footer .icon-btn,
 .reader .reader-footer .footer-layout summary { border-color: transparent; background: transparent; }
