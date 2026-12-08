@@ -98,6 +98,20 @@ try {
       await shot(page, `${label}-toc`);
       await page.click('#closeToc');
       same(await page.locator('#tocPanel').isHidden(), true, `${label}: Kapat closes it`);
+      same(await page.evaluate(() => document.activeElement.id), 'toggleToc', `${label}: Kapat gives focus back to the open tool's rail button`);
+      // Escape from inside the panel (the search box has focus when Ara opens), and from the panel's own content
+      await page.click('#railSearch');
+      await page.locator('#bookSearch').focus();
+      same(await page.evaluate(() => document.activeElement.id), 'bookSearch', `${label}: the cursor is in the search box`);
+      await page.keyboard.press('Escape');
+      same(await page.locator('#tocPanel').isHidden(), true, `${label}: Escape in the search box closes the panel`);
+      same(await page.evaluate(() => document.activeElement.id), 'railSearch', `${label}: and focus is on Ara`);
+      same(await page.evaluate(() => document.getElementById('reader').hidden), false, `${label}: the reader stays open`);
+      await page.click('#railBookmarks');
+      await page.locator('#closeToc').focus();
+      await page.keyboard.press('Escape');
+      same(await page.locator('#tocPanel').isHidden(), true, `${label}: Escape on Kapat closes the panel`);
+      same(await page.evaluate(() => document.activeElement.id), 'railBookmarks', `${label}: and focus is on Yer imleri`);
       await page.evaluate(() => document.getElementById('closeReader').click());
       await page.waitForFunction(() => document.getElementById('reader').hidden);
     }
@@ -144,6 +158,13 @@ try {
       await shot(page, `${label}-drawer`);
       await page.click('#closeToc');
       same(await page.locator('#tocPanel').isHidden(), true, `${label}: Kapat closes the drawer`);
+      same(await page.evaluate(() => document.activeElement.id), 'readerPanelToggle', `${label}: Kapat gives focus back to Kitap araçları`);
+      await toggle.click();
+      await page.locator('#closeToc').focus();
+      await page.keyboard.press('Escape');
+      same(await page.locator('#tocPanel').isHidden(), true, `${label}: Escape closes the drawer`);
+      same(await page.evaluate(() => document.activeElement.id), 'readerPanelToggle', `${label}: and focus is on Kitap araçları`);
+      same(await page.evaluate(() => document.getElementById('reader').hidden), false, `${label}: the reader stays open`);
       await page.evaluate(() => document.getElementById('closeReader').click());
       await page.waitForFunction(() => document.getElementById('reader').hidden);
     }

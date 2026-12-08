@@ -2528,8 +2528,17 @@ function syncRail() {
   }
 }
 
+// Closing the panel must not leave focus in the panel that just disappeared: it goes back to the button that
+// opens it, the open tool's rail button beside the rail, "Kitap araçları" where there is no rail.
+function closeTocAndRestoreFocus(from = document.activeElement) {
+  const opener = railMedia.matches ? $(RAIL_BUTTONS[currentTocTab()]) : $('readerPanelToggle');
+  const hadFocus = !from || from === document.body || tocPanel.contains(from);
+  toggleToc(false);
+  if (hadFocus) opener?.focus();
+}
+
 function openRailTab(tab) {
-  if (!tocPanel.hidden && currentTocTab() === tab) { toggleToc(false); $(RAIL_BUTTONS[tab]).focus(); return; }
+  if (!tocPanel.hidden && currentTocTab() === tab) { closeTocAndRestoreFocus(); return; }
   toggleToc(true);
   showTocTab(tab);
 }
@@ -2943,7 +2952,7 @@ async function focusSearchResult(index) {
   const active = searchResults.querySelector(`.search-item[data-index="${normalized}"]`);
   active?.scrollIntoView({ block: 'nearest' });
   updateSearchNav();
-  if (window.innerWidth < 820) toggleToc(false);
+  if (window.innerWidth < 820) closeTocAndRestoreFocus();
 }
 
 function addSearchResult(pageNumber, text, index, queryLength, query) {
@@ -4665,7 +4674,7 @@ function renderBookmarkList() {
     open.textContent = bookmarkPlace(mark);
     open.addEventListener('click', async () => {
       await goToAnnotation(mark);
-      if (window.innerWidth < 820) toggleToc(false);
+      if (window.innerWidth < 820) closeTocAndRestoreFocus();
     });
     const remove = document.createElement('button');
     remove.type = 'button';
@@ -5992,8 +6001,9 @@ document.addEventListener('keydown', (event) => {
         event.preventDefault();
         setNotesOpen(false);
       } else {
-        event.target.blur();
-        if (!tocPanel.hidden) toggleToc(false);
+        const from = event.target;
+        from.blur();
+        if (!tocPanel.hidden) closeTocAndRestoreFocus(from);
       }
     }
     return;
@@ -6008,7 +6018,7 @@ document.addEventListener('keydown', (event) => {
       // one Escape, one layer: focus mode first (it is what the person sees as "on top"), then the panels,
       // then the reader itself
       if (reader.classList.contains('reading-focus')) { event.preventDefault(); leaveReadingFocus(); }
-      else if (!tocPanel.hidden) toggleToc(false);
+      else if (!tocPanel.hidden) closeTocAndRestoreFocus();
       else if (!notesPanel.hidden) setNotesOpen(false);
       else closeReader();
       break;
@@ -6120,7 +6130,7 @@ $('closeReader').addEventListener('click', closeReader);
 $('toggleToc').addEventListener('click', () => openRailTab('toc'));
 $('railSearch').addEventListener('click', () => openRailTab('search'));
 $('railPages').addEventListener('click', () => openRailTab('pages'));
-$('closeToc').addEventListener('click', () => toggleToc(false));
+$('closeToc').addEventListener('click', () => closeTocAndRestoreFocus());
 tocFilter.addEventListener('input', renderToc);
 tabToc.addEventListener('click', () => showTocTab('toc'));
 tabSearch.addEventListener('click', () => showTocTab('search'));
