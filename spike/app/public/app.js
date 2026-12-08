@@ -3457,6 +3457,7 @@ function buildScrollPanes(width, height) {
 
 async function startScrollMode(forcedScale = null) {
   if (!state.pdf || state.scrollMode) return;
+  dropHighlights();
   const current = await state.pdf.getPage(state.page);
   const base = current.getViewport({ scale: 1, rotation: state.rotation });
   try { current.cleanup(); } catch { /* noop */ }
@@ -3495,6 +3496,7 @@ async function rebuildScrollMode() {
 
 function stopScrollMode(renderAfter = true) {
   if (!state.scrollMode) return;
+  dropHighlights();
   state.scrollMode = false;
   state.scrollToken += 1;
   if (state.scrollObserver) state.scrollObserver.disconnect();

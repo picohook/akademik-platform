@@ -446,17 +446,28 @@ try {
     await sp.evaluate(() => {
       window.__stale = 0;
       const tick = () => {
-        for (const name of ['ra-sentence', 'ra-word']) { const h = CSS.highlights.get(name); if (h) for (const r of h) if (!r.startContainer.isConnected || !r.endContainer.isConnected) window.__stale += 1; }
+        for (const name of ['ra-sentence', 'ra-word']) { const h = CSS.highlights.get(name); if (h) for (const r of h) { const el = r.startContainer.parentElement; if (!r.startContainer.isConnected || !r.endContainer.isConnected || !el || !el.checkVisibility()) window.__stale += 1; } }
         requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
     });
-    for (const id of ['spreadBtn', 'scrollBtn', 'zoomIn', 'fitToggle', 'scrollBtn', 'spreadBtn']) {
+    // the first switch into continuous scroll (the old page is only hidden, not removed), then every other way to redraw
+    for (const id of ['scrollBtn', 'zoomIn', 'fitToggle', 'scrollBtn', 'spreadBtn', 'scrollBtn', 'spreadBtn']) {
       await sp.evaluate((x) => document.getElementById(x).click(), id);
       await sp.waitForTimeout(1300);
     }
-    same(await sp.evaluate(() => window.__stale), 0, 'redrawing the page (layout, zoom) never leaves a reading mark on text that is gone');
-    check(await sp.evaluate(() => CSS.highlights.has('ra-sentence')), 'the sentence mark is back on the new text afterwards');
+    same(await sp.evaluate(() => window.__stale), 0, 'redrawing the page (layout, zoom, switching to or from continuous scroll) never leaves a reading mark on text that is gone or hidden');
+    // The double-page view pauses the reading and draws no mark (also true before this change): go back to the plain
+    // single-page view and resume.
+    for (const id of ['scrollBtn', 'spreadBtn']) {
+      if (await sp.evaluate((x) => document.getElementById(x).getAttribute('aria-pressed') === 'true', id)) {
+        await sp.evaluate((x) => document.getElementById(x).click(), id);
+        await sp.waitForTimeout(800);
+      }
+    }
+    if (await sp.evaluate(() => document.getElementById('raPlay').dataset.state === 'play')) await sp.locator('#raPlay').click();
+    const markBack = await sp.waitForFunction(() => { const h = CSS.highlights.get('ra-sentence'); return Boolean(h && [...h].some((r) => r.startContainer.isConnected && r.toString().length > 0)); }, null, { timeout: 14000 }).then(() => true, () => false);
+    check(markBack, 'the sentence mark is back on the new text afterwards');
     await sp.close();
   }
 
