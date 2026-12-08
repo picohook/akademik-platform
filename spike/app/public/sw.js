@@ -122,7 +122,8 @@
 // keep it running off the left side of the screen.
 // v81: the phone read-aloud strip is one row (index.html, app.js, styles.css): a shell cached as v80 (settings-panel fix only)
 // would pair the old two-row markup and script with the new stylesheet rules, or the reverse.
-const CACHE = 'akademik-shell-v81';
+// v82: two-finger pinch zoom on a PDF (app.js, styles.css): a cached v81 shell would keep the page-area touch rule that blocks it.
+const CACHE = 'akademik-shell-v82';
 const SHELL = [
   '/',
   '/styles.css',
