@@ -118,7 +118,9 @@
 // v79: the reader's left rail has icons and shows the open tool; the panel's repeated tabs are hidden beside the
 // rail and the narrow footer button is "Kitap araçları" (index.html, styles.css, app.js, i18n.mjs?v=29 and the files
 // that import it): a cached v78 shell would pair the old markup with the new script.
-const CACHE = 'akademik-shell-v79';
+// v80: the read-aloud settings panel is anchored to the whole strip on a phone (styles.css): a cached v79 stylesheet would
+// keep it running off the left side of the screen.
+const CACHE = 'akademik-shell-v80';
 const SHELL = [
   '/',
   '/styles.css',

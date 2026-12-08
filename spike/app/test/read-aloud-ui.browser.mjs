@@ -530,6 +530,15 @@ try {
   check(box.x >= 0 && box.x + box.width <= 390 + 1, 'the player fits inside a 390px screen');
   same(await phone.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'no sideways page scroll with the player open');
   await shoot(phone.page, 'phone-player');
+  // the settings panel stays on the screen at phone width, wherever the button sits in the wrapped row
+  await phone.page.locator('#raMoreLabel').click();
+  const panel = await phone.page.locator('.ra-more-panel').boundingBox();
+  check(panel && panel.x >= 0 && panel.x + panel.width <= 390 + 1 && panel.y >= 0, `the settings panel fits inside a 390px screen ${JSON.stringify(panel)}`);
+  for (const id of ['raLang', 'raVoice', 'raSleep']) {
+    const field = await phone.page.locator(`#${id}`).boundingBox();
+    check(field && field.x >= 0 && field.x + field.width <= 390 + 1, `${id} is on the screen ${JSON.stringify(field)}`);
+  }
+  await shoot(phone.page, 'phone-settings');
   await pctx.close();
 
   console.log(JSON.stringify({ passed: true, checks }));
