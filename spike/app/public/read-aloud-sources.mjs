@@ -70,7 +70,15 @@ export function createHighlighter(win, doc) {
       else registry.set(name, new win.Highlight(range));
     }
   };
-  const highlighter = { supported, sentence: (range) => put('ra-sentence', range), word: (range) => put('ra-word', range), pause };
+  // The page is about to be drawn again (zoom, page layout, the screen turned): its old text elements are about to go, so
+  // the marks on them go first. They are put back, on the new elements, once the page is drawn (refresh).
+  const drop = () => {
+    if (!supported) return;
+    held.clear();
+    registry.delete('ra-sentence');
+    registry.delete('ra-word');
+  };
+  const highlighter = { supported, sentence: (range) => put('ra-sentence', range), word: (range) => put('ra-word', range), pause, drop };
   liveHighlighters.add(new WeakRef(highlighter));
   return highlighter;
 }
@@ -84,6 +92,15 @@ export function pauseHighlights(on) {
     const highlighter = ref.deref();
     if (!highlighter) { liveHighlighters.delete(ref); continue; }
     try { highlighter.pause(Boolean(on)); } catch { /* a closed section */ }
+  }
+}
+
+// Called when a PDF page is about to be drawn again, so no mark is left on text elements that are being thrown away.
+export function dropHighlights() {
+  for (const ref of [...liveHighlighters]) {
+    const highlighter = ref.deref();
+    if (!highlighter) { liveHighlighters.delete(ref); continue; }
+    try { highlighter.drop(); } catch { /* a closed section */ }
   }
 }
 
@@ -262,6 +279,8 @@ export function createPdfSource({ lang, onText = () => {}, getPage, getNumPages,
         const a = domPoint(map, from, false);
         const b = domPoint(map, to, true);
         if (!a || !b) return null;
+        // the page may have been drawn again while the voice goes on: words of the old, thrown-away text are not marked
+        if (!a.node.isConnected || !b.node.isConnected) return null;
         const range = doc.createRange();
         range.setStart(a.node, a.offset);
         range.setEnd(b.node, b.offset);

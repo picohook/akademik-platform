@@ -136,7 +136,7 @@ try {
     await page.screenshot({ path: path.join(shotsDir, `${name}.png`) });
   };
 
-  async function open(context, kind, { width = 1280, height = 900, lang } = {}) {
+  async function open(context, kind, { width = 1280, height = 900, lang, login = true } = {}) {
     const page = await context.newPage();
     await page.setViewportSize({ width, height });
     await page.addInitScript(FAKE_SPEECH);
@@ -155,10 +155,12 @@ try {
     await page.route(/\/api\/books\/55555555-5555-5555-5555-555555555555\/file/, (route) => route.fulfill({ status: 200, contentType: 'application/pdf', body: pdfBytes }));
     await page.route(/\/api\/books\/66666666-6666-6666-6666-666666666666\/book\.epub/, (route) => route.fulfill({ status: 200, contentType: 'application/epub+zip', body: epubBytes }));
     await page.goto(base);
-    await page.locator('#adminLogin > summary').click();
-    await page.fill('#loginEmail', 'librarian@example.edu.tr');
-    await page.fill('#loginPassword', 'demo1234');
-    await page.locator('#adminLogin button[type=submit]').click();
+    if (login) {
+      await page.locator('#adminLogin > summary').click();
+      await page.fill('#loginEmail', 'librarian@example.edu.tr');
+      await page.fill('#loginPassword', 'demo1234');
+      await page.locator('#adminLogin button[type=submit]').click();
+    }
     await page.locator('#loginScreen').waitFor({ state: 'hidden' });
     const card = page.locator('.card', { hasText: kind === 'epub' ? 'Read aloud EPUB' : 'Demo PDF' }).first();
     await card.locator('button', { hasText: 'Oku' }).first().click();
@@ -432,6 +434,32 @@ try {
   await page.waitForTimeout(500);
   same((await spoken(page)).length, afterClose, 'closing the book stops the reading for good');
   same(errors, [], 'no page errors on the PDF path');
+
+  // ---- a page drawn again (page layout, zoom): no mark may stay on text elements that are thrown away ----
+  // iPad Safari paints the whole page when the Highlight registry holds a Range whose text is no longer in the page.
+  {
+    const { page: sp } = await open(ctx, 'pdf', { width: 820, height: 1180, login: false });
+    await sp.evaluate(() => { window.__speechMs = 6000; });
+    await sp.locator('#raBtn').click();
+    await sp.locator('#raPlayer').waitFor({ state: 'visible' });
+    await waitSpoken(sp, 2);
+    await sp.evaluate(() => {
+      window.__stale = 0;
+      const tick = () => {
+        for (const name of ['ra-sentence', 'ra-word']) { const h = CSS.highlights.get(name); if (h) for (const r of h) if (!r.startContainer.isConnected || !r.endContainer.isConnected) window.__stale += 1; }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+    for (const id of ['spreadBtn', 'scrollBtn', 'zoomIn', 'fitToggle', 'scrollBtn', 'spreadBtn']) {
+      await sp.evaluate((x) => document.getElementById(x).click(), id);
+      await sp.waitForTimeout(1300);
+    }
+    same(await sp.evaluate(() => window.__stale), 0, 'redrawing the page (layout, zoom) never leaves a reading mark on text that is gone');
+    check(await sp.evaluate(() => CSS.highlights.has('ra-sentence')), 'the sentence mark is back on the new text afterwards');
+    await sp.close();
+  }
+
   await ctx.close();
 
   // =========================== EPUB ===========================

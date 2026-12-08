@@ -254,6 +254,13 @@ export class EpubEngine {
     this.rendition.hooks.content.register((contents) => {
       let start = null;
       const doc = contents.document;
+      // Two fingers on the book zoom the page, not the whole window (iPad): the book keeps its own text-size controls.
+      try {
+        const noZoom = doc.createElement('style');
+        noZoom.textContent = 'html { touch-action: pan-x pan-y; }';
+        (doc.head || doc.documentElement).appendChild(noZoom);
+        for (const type of ['gesturestart', 'gesturechange']) doc.addEventListener(type, (event) => event.preventDefault());
+      } catch { /* a closed section */ }
       const disposeLinks = bindEpubLinks(doc, href => {
         if (!this.disposed) window.open(href, '_blank', 'noopener,noreferrer');
       });

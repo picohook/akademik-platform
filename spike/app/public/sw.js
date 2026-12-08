@@ -126,7 +126,10 @@
 // v83: the bottom bar has a new view behind "Yeni alt çubuk" (index.html, styles.css, app.js, i18n.mjs?v=30 and the files that
 // import it) and the reader's top and bottom bars lose their button boxes (styles.css): a cached v82 shell would pair the old
 // markup with the new script, or keep the boxed buttons.
-const CACHE = 'akademik-shell-v83';
+// v84: no stale reading marks on a page that is drawn again, and two fingers anywhere in the reader (bars, rail, panels,
+// the book's own frame) no longer zoom the window (app.js, read-aloud-sources.mjs, epub-engine.mjs, styles.css): a cached
+// v83 shell would keep both.
+const CACHE = 'akademik-shell-v84';
 const SHELL = [
   '/',
   '/styles.css',
