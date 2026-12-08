@@ -25,7 +25,7 @@ import {
   exportLocalData, importLocalData, hashFile,
 } from '/local-documents.mjs';
 import { RATES, createBrowserSpeech, createReadAloud, detectLanguage, isLocalVoice, readingLanguageKey, usableLangTag, voiceLanguages, voicesFor } from '/read-aloud.mjs';
-import { createEpubSource, createPdfSource, pauseHighlights } from '/read-aloud-sources.mjs';
+import { createEpubSource, createPdfSource, dropHighlights, pauseHighlights } from '/read-aloud-sources.mjs';
 
 // A page whose HTML is older than its scripts heals itself once. The HTML names its build in the script URL
 // (?v=<sha>); the server says which build is running. If the edge cached the HTML from an earlier release the
@@ -1569,6 +1569,8 @@ function raReset() {
     readAloud.dispose();
     readAloud = null;
   }
+  // Closing the player, the book, or opening another book: no reading mark may stay in the registry on text that goes away.
+  dropHighlights();
   raStatusKey = '';
   if (raPlayer) raShow(false);
   raWake(false);
@@ -3457,6 +3459,7 @@ function buildScrollPanes(width, height) {
 
 async function startScrollMode(forcedScale = null) {
   if (!state.pdf || state.scrollMode) return;
+  dropHighlights();
   const current = await state.pdf.getPage(state.page);
   const base = current.getViewport({ scale: 1, rotation: state.rotation });
   try { current.cleanup(); } catch { /* noop */ }
@@ -3484,6 +3487,7 @@ async function startScrollMode(forcedScale = null) {
 
 async function rebuildScrollMode() {
   if (!state.scrollMode || !state.pdf) return;
+  dropHighlights();
   const current = await state.pdf.getPage(state.page);
   const base = current.getViewport({ scale: 1, rotation: state.rotation });
   try { current.cleanup(); } catch { /* noop */ }
@@ -3494,6 +3498,7 @@ async function rebuildScrollMode() {
 
 function stopScrollMode(renderAfter = true) {
   if (!state.scrollMode) return;
+  dropHighlights();
   state.scrollMode = false;
   state.scrollToken += 1;
   if (state.scrollObserver) state.scrollObserver.disconnect();
@@ -3621,6 +3626,7 @@ async function renderPagePane(pageNumber, pane, scale, rotationOffset, isPrimary
 
 async function renderPage() {
   if (!state.pdf || state.scrollMode) return;
+  dropHighlights();
   reader.setAttribute('aria-busy', 'true');
   const perfStart = performance.now();
   const firstRender = !state.perf || state.perf.firstPageMs === null;
@@ -6004,6 +6010,8 @@ pageArea.addEventListener('touchend', endPinch, { passive: true });
 pageArea.addEventListener('touchcancel', endPinch, { passive: true });
 // Safari's own pinch gesture would still zoom the window; the page area is ours
 pageArea.addEventListener('gesturestart', (event) => { if (!state.epubMode) event.preventDefault(); });
+// The rest of the reader (bars, side rail, panels, the book's own frame) is not for zooming the window either.
+for (const type of ['gesturestart', 'gesturechange']) document.addEventListener(type, (event) => { if (!reader.hidden) event.preventDefault(); });
 
 search.addEventListener('input', () => {
   const query = search.value.trim();

@@ -123,9 +123,9 @@ try {
     await context.close();
   }
 
-  // EPUB: the reader's pinch is not used (the book is in a frame); the page area keeps the browser's touch behaviour
+  // Two fingers on the bars, the rail, the panels or the book's own frame must not zoom the window either (iPad).
   {
-    const context = await browser.newContext({ viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+    const context = await browser.newContext({ viewport: { width: 820, height: 1100 }, hasTouch: true, isMobile: true });
     const page = await context.newPage();
     await routeBooks(page, books);
     await page.goto(`${base}/?lang=tr`);
@@ -134,8 +134,29 @@ try {
     await page.fill('#loginPassword', 'demo1234');
     await page.locator('#adminLogin button[type=submit]').click();
     await page.locator('#loginScreen').waitFor({ state: 'hidden' });
+    await open(page, 'pdf');
+    const touch = (selector) => page.evaluate((q) => getComputedStyle(document.querySelector(q)).touchAction, selector);
+    for (const selector of ['#closeReader', '#railSearch', '#zoomIn', '#toolRail', '#tocPanel']) {
+      if (await page.locator(selector).count()) same(await touch(selector), 'pan-x pan-y', `pdf: ${selector} does not let two fingers zoom the window`);
+    }
+    check(await page.locator('#hlBar .hl-grip').count() === 0 || (await touch('#hlBar .hl-grip')) === 'none', 'pdf: the highlight grip keeps its own touch-action');
+    const prevented = (selector) => page.evaluate((q) => { const event = new Event('gesturestart', { bubbles: true, cancelable: true }); document.querySelector(q).dispatchEvent(event); return event.defaultPrevented; }, selector);
+    check(await prevented('#closeReader'), 'pdf: Safari\'s pinch gesture over the top bar is stopped');
+    check(await prevented('#railSearch'), 'pdf: ... and over the side rail');
+    await page.evaluate(() => document.getElementById('closeReader').click());
+    await page.waitForFunction(() => document.getElementById('reader').hidden);
+    check(!(await prevented('body')), 'library: the pinch gesture outside the reader is left alone');
     await open(page, 'epub');
-    check(await page.evaluate(() => getComputedStyle(document.getElementById('pageArea')).touchAction) !== 'pan-x pan-y', 'epub: the browser keeps its own touch behaviour');
+    check(['pan-y', 'pan-x pan-y'].includes(await page.evaluate(() => getComputedStyle(document.getElementById('pageArea')).touchAction)), 'epub: the page area scrolls but does not zoom the window');
+    const frame = () => page.evaluate(() => {
+      const doc = document.querySelector('#epubView iframe').contentDocument;
+      const event = new Event('gesturestart', { bubbles: true, cancelable: true });
+      doc.body.dispatchEvent(event);
+      return { touch: getComputedStyle(doc.documentElement).touchAction, prevented: event.defaultPrevented };
+    });
+    const inside = await frame();
+    same(inside.touch, 'pan-x pan-y', 'epub: two fingers on the book\'s frame do not zoom the window');
+    check(inside.prevented, 'epub: the pinch gesture inside the book\'s frame is stopped');
     await context.close();
   }
 

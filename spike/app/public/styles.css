@@ -1271,3 +1271,7 @@ body.sticky-editor-open { overflow: hidden; }
 }
 .reader[data-footer="new"] .footer-layout { position: relative; }
 .reader[data-footer="new"] .footer-layout::before { content: ''; position: absolute; left: -5px; top: 50%; width: 1px; height: 22px; transform: translateY(-50%); background: var(--line); pointer-events: none; }
+
+/* Two fingers anywhere in the reader (bars, rail, panels) must not zoom the whole window (iPad); it is :where() so every
+   rule that sets its own touch-action (the grips, the page area) still wins. */
+:where(.reader, .reader *) { touch-action: pan-x pan-y; }

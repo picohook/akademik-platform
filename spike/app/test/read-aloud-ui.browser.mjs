@@ -136,7 +136,7 @@ try {
     await page.screenshot({ path: path.join(shotsDir, `${name}.png`) });
   };
 
-  async function open(context, kind, { width = 1280, height = 900, lang } = {}) {
+  async function open(context, kind, { width = 1280, height = 900, lang, login = true } = {}) {
     const page = await context.newPage();
     await page.setViewportSize({ width, height });
     await page.addInitScript(FAKE_SPEECH);
@@ -155,10 +155,12 @@ try {
     await page.route(/\/api\/books\/55555555-5555-5555-5555-555555555555\/file/, (route) => route.fulfill({ status: 200, contentType: 'application/pdf', body: pdfBytes }));
     await page.route(/\/api\/books\/66666666-6666-6666-6666-666666666666\/book\.epub/, (route) => route.fulfill({ status: 200, contentType: 'application/epub+zip', body: epubBytes }));
     await page.goto(base);
-    await page.locator('#adminLogin > summary').click();
-    await page.fill('#loginEmail', 'librarian@example.edu.tr');
-    await page.fill('#loginPassword', 'demo1234');
-    await page.locator('#adminLogin button[type=submit]').click();
+    if (login) {
+      await page.locator('#adminLogin > summary').click();
+      await page.fill('#loginEmail', 'librarian@example.edu.tr');
+      await page.fill('#loginPassword', 'demo1234');
+      await page.locator('#adminLogin button[type=submit]').click();
+    }
     await page.locator('#loginScreen').waitFor({ state: 'hidden' });
     const card = page.locator('.card', { hasText: kind === 'epub' ? 'Read aloud EPUB' : 'Demo PDF' }).first();
     await card.locator('button', { hasText: 'Oku' }).first().click();
@@ -424,6 +426,7 @@ try {
 
   // keyboard shortcut and leaving the book
   await page.locator('#raClose').click();
+  same(await page.evaluate(() => ['ra-sentence', 'ra-word'].reduce((n, name) => n + (CSS.highlights.get(name)?.size || 0), 0)), 0, 'closing the player leaves no reading mark in the page');
   await page.keyboard.press('Alt+Shift+L');
   await page.locator('#raPlayer').waitFor({ state: 'visible' });
   await page.locator('#closeReader').click();
@@ -431,7 +434,45 @@ try {
   const afterClose = (await spoken(page)).length;
   await page.waitForTimeout(500);
   same((await spoken(page)).length, afterClose, 'closing the book stops the reading for good');
+  same(await page.evaluate(() => ['ra-sentence', 'ra-word'].reduce((n, name) => n + (CSS.highlights.get(name)?.size || 0), 0)), 0, 'closing the book leaves no reading mark in the page');
   same(errors, [], 'no page errors on the PDF path');
+
+  // ---- a page drawn again (page layout, zoom): no mark may stay on text elements that are thrown away ----
+  // iPad Safari paints the whole page when the Highlight registry holds a Range whose text is no longer in the page.
+  {
+    const { page: sp } = await open(ctx, 'pdf', { width: 820, height: 1180, login: false });
+    await sp.evaluate(() => { window.__speechMs = 6000; });
+    await sp.locator('#raBtn').click();
+    await sp.locator('#raPlayer').waitFor({ state: 'visible' });
+    await waitSpoken(sp, 2);
+    await sp.evaluate(() => {
+      window.__stale = 0;
+      const tick = () => {
+        for (const name of ['ra-sentence', 'ra-word']) { const h = CSS.highlights.get(name); if (h) for (const r of h) { const el = r.startContainer.parentElement; if (!r.startContainer.isConnected || !r.endContainer.isConnected || !el || !el.checkVisibility()) window.__stale += 1; } }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+    // the first switch into continuous scroll (the old page is only hidden, not removed), then every other way to redraw
+    for (const id of ['scrollBtn', 'zoomIn', 'fitToggle', 'scrollBtn', 'spreadBtn', 'scrollBtn', 'spreadBtn']) {
+      await sp.evaluate((x) => document.getElementById(x).click(), id);
+      await sp.waitForTimeout(1300);
+    }
+    same(await sp.evaluate(() => window.__stale), 0, 'redrawing the page (layout, zoom, switching to or from continuous scroll) never leaves a reading mark on text that is gone or hidden');
+    // The double-page view pauses the reading and draws no mark (also true before this change): go back to the plain
+    // single-page view and resume.
+    for (const id of ['scrollBtn', 'spreadBtn']) {
+      if (await sp.evaluate((x) => document.getElementById(x).getAttribute('aria-pressed') === 'true', id)) {
+        await sp.evaluate((x) => document.getElementById(x).click(), id);
+        await sp.waitForTimeout(800);
+      }
+    }
+    if (await sp.evaluate(() => document.getElementById('raPlay').dataset.state === 'play')) await sp.locator('#raPlay').click();
+    const markBack = await sp.waitForFunction(() => { const h = CSS.highlights.get('ra-sentence'); return Boolean(h && [...h].some((r) => r.startContainer.isConnected && r.toString().length > 0)); }, null, { timeout: 14000 }).then(() => true, () => false);
+    check(markBack, 'the sentence mark is back on the new text afterwards');
+    await sp.close();
+  }
+
   await ctx.close();
 
   // =========================== EPUB ===========================
