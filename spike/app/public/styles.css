@@ -1193,3 +1193,16 @@ body.sticky-editor-open { overflow: hidden; }
 @media (max-width: 899px) {
   .tool-rail { display: none; }
 }
+
+/* Phone: the read-aloud strip is one row (buttons, speed, settings icon, close). The settings icon keeps its words for
+   screen readers; reading/paused/ready are told by the play button and stay in the live region only. */
+.ra-more .ra-gear { display: none; }
+@media (max-width: 560px) {
+  .ra-more > summary { width: 44px; min-height: 44px; padding: 0; justify-content: center; box-sizing: border-box; }
+  .ra-more > summary::after { content: none; }
+  .ra-more .ra-gear { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; color: var(--ink); }
+  .ra-more .ra-more-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .ra-status:not(.ra-notice) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); flex: none; }
+  .ra-status.ra-notice { flex: 1 1 100%; order: -1; text-align: center; font-size: 12.5px; padding-bottom: 2px; }
+  .ra-row { flex-wrap: wrap; justify-content: center; }
+}

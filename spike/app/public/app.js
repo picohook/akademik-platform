@@ -1475,7 +1475,7 @@ function raLabels() {
   $('raVoiceLabel').textContent = raWord('voice');
   if ($('raLangLabel')) $('raLangLabel').textContent = raWord('language');
   $('raSleepLabel').textContent = raWord('sleep');
-  $('raMoreLabel').textContent = raWord('more');
+  $('raMoreLabel').querySelector('.ra-more-text').textContent = raWord('more');
   $('raSkipLabel').textContent = raWord('skip');
   $('raSkip').checked = raSkipChrome();
   raRate.replaceChildren(...RATES.map((rate) => new Option(rate + '×', String(rate))));
@@ -1521,6 +1521,9 @@ function raRender(s) {
     const errors = { no_text: 'Burada okunabilir metin bulunamadı.', no_voice: raWord('noVoice'), speech_failed: 'Ses motoru yanıt vermedi. Tarayıcının ses ayarlarını kontrol edin.', speech_stalled: 'Ses motoru yanıt vermedi. Tarayıcının ses ayarlarını kontrol edin.' };
     $('raStatus').textContent = s.error ? t(errors[s.error] || errors.speech_failed)
       : (s.finished ? raWord('done') : raWord(s.status === 'playing' ? 'reading' : (s.status === 'paused' ? 'paused' : (s.status === 'loading' ? 'loading' : 'ready'))));
+    // On a phone the strip is one row: the everyday states (reading, paused, ready) are told by the play button and
+    // stay only for screen readers; an error or "finished" is shown in full above the buttons (styles.css).
+    $('raStatus').classList.toggle('ra-notice', Boolean(s.error || s.finished));
   }
   if (s.sleepAt === 0 && raSleep.value !== '0') raSleep.value = '0';
   raBtn.setAttribute('aria-pressed', String(!raPlayer.hidden));
