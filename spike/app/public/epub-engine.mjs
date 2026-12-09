@@ -267,7 +267,7 @@ export class EpubEngine {
         const targets = [['doc', doc], ['win', contents.window]];
         for (const [label, target] of targets) {
           if (!target) continue;
-          ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'pointerdown', 'pointerup', 'pointercancel', 'gesturestart', 'gesturechange', 'gestureend'].forEach((type) => {
+          ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'pointerdown', 'pointerup', 'pointercancel', 'gesturestart', 'gesturechange', 'gestureend', 'mousedown', 'click', 'contextmenu', 'selectionchange', 'scroll'].forEach((type) => {
             target.addEventListener(type, (event) => log(`frame-${label}`, type, event), { passive: true, capture: true });
           });
         }

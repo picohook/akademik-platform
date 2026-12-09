@@ -138,7 +138,7 @@
 // extra language row for two-language books (app.js, epub-engine.mjs, index.html, styles.css): a cached v86 shell would keep the old ones.
 // v88: an opt-in touch diagnostic for the iPad (?touchdebug=1 shows which touch events arrive; off by default) in app.js and
 // epub-engine.mjs: a cached v87 shell would not have it.
-const CACHE = 'akademik-shell-v90';
+const CACHE = 'akademik-shell-v91';
 const SHELL = [
   '/',
   '/styles.css',

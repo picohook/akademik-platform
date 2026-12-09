@@ -5958,7 +5958,7 @@ function touchDebugNote(text) {
   touchDebugLog('note', text, {});
 }
 function touchDebugLog(where, type, event) {
-  if (type === 'touchmove' || type === 'pointermove' || type === 'gesturechange' || type.startsWith('PINCH move')) {
+  if (type === 'touchmove' || type === 'pointermove' || type === 'gesturechange' || type === 'scroll' || type === 'selectionchange' || type.startsWith('PINCH move')) {
     const now = Date.now();
     if (now - touchDebugState.moveAt < 250) { touchDebugState.counts[`${where} ${type}`] = (touchDebugState.counts[`${where} ${type}`] || 0) + 1; return; }
     touchDebugState.moveAt = now;
@@ -5972,7 +5972,8 @@ function touchDebugLog(where, type, event) {
   }
   const n = event.touches ? event.touches.length : '-';
   const t = event.touches && event.touches[0] ? `${Math.round(event.touches[0].clientX)},${Math.round(event.touches[0].clientY)}` : '';
-  touchDebugState.lines.push(`${where} ${type} n=${n} ${t}${event.cancelable === false ? ' (not cancelable)' : ''}`);
+  const target = where === 'app' && event.target?.tagName ? ` <${event.target.tagName.toLowerCase()}${event.target.id ? '#' + event.target.id : ''}>` : '';
+  touchDebugState.lines.push(`${where} ${type} n=${n} ${t}${target}${event.cancelable === false ? ' (not cancelable)' : ''}`);
   if (touchDebugState.lines.length > 14) touchDebugState.lines.shift();
   touchDebugState.box.textContent = touchDebugState.lines.join('\n');
 }
