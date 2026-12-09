@@ -6,6 +6,53 @@ import { findFuzzyWord, foldChars } from './search.mjs?v=1';
 import { bindEpubLinks, safeBookUrl } from './book-links.mjs';
 import { t } from './i18n.mjs?v=31';
 
+// The chapter frame is sandboxed without scripts today, which is why WebKit does not deliver
+// touch events to listeners the parent installs inside it. The opt-in bridge keeps the sandbox,
+// enables script execution only so those listeners receive events, and blocks every script with CSP.
+const EPUB_TOUCH_CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src * data: blob:; style-src 'unsafe-inline' *; font-src * data:; media-src * data: blob:; script-src 'none'; object-src 'none'; frame-src 'none';">`;
+
+let bridgeUsers = 0;
+let bridgeSrcdocDescriptor = null;
+
+function hardenEpubSrcdoc(value) {
+  let html = String(value || '');
+  // Defense in depth: the CSP is authoritative, but publisher scripts and inline handlers
+  // are removed before the frame sees the document too.
+  html = html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '');
+  html = html.replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  const injection = EPUB_TOUCH_CSP;
+  if (/<head\b[^>]*>/i.test(html)) return html.replace(/<head\b[^>]*>/i, (tag) => tag + injection);
+  if (/<html\b[^>]*>/i.test(html)) return html.replace(/<html\b[^>]*>/i, (tag) => `${tag}<head>${injection}</head>`);
+  return injection + html;
+}
+
+function installEpubBridge() {
+  const proto = globalThis.HTMLIFrameElement?.prototype;
+  const descriptor = proto && Object.getOwnPropertyDescriptor(proto, 'srcdoc');
+  if (!descriptor?.get || !descriptor?.set) return false;
+  if (bridgeUsers === 0) {
+    bridgeSrcdocDescriptor = descriptor;
+    Object.defineProperty(proto, 'srcdoc', {
+      ...descriptor,
+      set(value) {
+        if (this.getAttribute?.('enable-annotation') === 'true') value = hardenEpubSrcdoc(value);
+        descriptor.set.call(this, value);
+      },
+    });
+  }
+  bridgeUsers += 1;
+  return true;
+}
+
+function uninstallEpubBridge() {
+  if (bridgeUsers === 0) return;
+  bridgeUsers -= 1;
+  if (bridgeUsers === 0 && bridgeSrcdocDescriptor) {
+    Object.defineProperty(globalThis.HTMLIFrameElement.prototype, 'srcdoc', bridgeSrcdocDescriptor);
+    bridgeSrcdocDescriptor = null;
+  }
+}
+
 const THEMES = {
   light: { body: { background: '#ffffff', color: '#222222' } },
   sepia: { body: { background: '#f3ead7', color: '#3b3225' } },
@@ -181,7 +228,7 @@ export function bindEpubCopyPolicy(doc, {
 }
 
 export class EpubEngine {
-  constructor(container, { onRelocated, onRendered, onSelected, onDeselected, onSwipe, canCopy, onCopyBlocked, onSelectionTools, onEscape } = {}) {
+  constructor(container, { onRelocated, onRendered, onSelected, onDeselected, onSwipe, onPinch, canCopy, onCopyBlocked, onSelectionTools, onEscape, touchBridge = false } = {}) {
     this.container = container;
     this.onRelocated = onRelocated || (() => {});
     this.onRendered = onRendered || (() => {});
@@ -190,8 +237,11 @@ export class EpubEngine {
     this.onSelectionTools = onSelectionTools || (() => {});
     this.onEscape = onEscape || (() => {});
     this.onSwipe = onSwipe || (() => {});
+    this.onPinch = onPinch || (() => {});
     this.canCopy = canCopy || (() => true);
     this.onCopyBlocked = onCopyBlocked || (() => {});
+    this.touchBridge = Boolean(touchBridge) && installEpubBridge();
+    this.disposePinch = null;
     this.copyPolicyDisposers = new Set();
     this.book = null;
     this.rendition = null;
@@ -224,7 +274,7 @@ export class EpubEngine {
       height,
       flow: 'paginated',
       spread: 'none',
-      allowScriptedContent: false,
+      allowScriptedContent: this.touchBridge,
     });
     this.resizeHandler = () => {
       this.resize();
@@ -234,9 +284,12 @@ export class EpubEngine {
       ? new ResizeObserver(() => this.resize())
       : null;
     this.resizeObserver?.observe(this.container);
-    // The frame around the book must not follow two fingers either (the same guard sits inside the chapter).
-    this.twoFingerGuard = (event) => { if (event.touches.length > 1 && event.cancelable) event.preventDefault(); };
-    this.container.addEventListener?.('touchmove', this.twoFingerGuard, { passive: false });
+    // In bridge mode a parent-installed pinch listener owns two fingers; without it v186's guard does.
+    if (this.touchBridge) this.disposePinch = this.bindPinch(this.container);
+    else {
+      this.twoFingerGuard = (event) => { if (event.touches.length > 1 && event.cancelable) event.preventDefault(); };
+      this.container.addEventListener?.('touchmove', this.twoFingerGuard, { passive: false });
+    }
     this.rendition.on('relocated', (location) => {
       this.currentCfi = location?.start?.cfi || this.currentCfi;
       this.currentHref = location?.start?.href || this.currentHref;
@@ -317,8 +370,9 @@ export class EpubEngine {
         },
       });
       this.copyPolicyDisposers.add(dispose);
-      // Two fingers never move the page frame: the book is turned by one-finger swipes and the buttons only.
-      doc.addEventListener('touchmove', (event) => {
+      // In bridge mode two fingers are the app's text-size pinch; otherwise keep v186's guard.
+      if (this.touchBridge) this.bindPinch(doc, () => { start = null; });
+      else doc.addEventListener('touchmove', (event) => {
         if (event.touches.length > 1 && event.cancelable) event.preventDefault();
       }, { passive: false });
       doc.addEventListener('touchstart', (event) => {
@@ -365,7 +419,10 @@ export class EpubEngine {
     for (const dispose of this.copyPolicyDisposers) dispose();
     if (this.resizeObserver) this.resizeObserver.disconnect();
     if (this.resizeHandler) window.removeEventListener('resize', this.resizeHandler);
+    if (this.disposePinch) this.disposePinch();
     if (this.twoFingerGuard) this.container.removeEventListener?.('touchmove', this.twoFingerGuard);
+    if (this.touchBridge) uninstallEpubBridge();
+    this.touchBridge = false;
     try { this.rendition?.destroy(); } catch { /* noop */ }
     try { this.book?.destroy(); } catch { /* noop */ }
     this.rendition = null;
@@ -454,6 +511,39 @@ export class EpubEngine {
 
   getCurrentCfi() {
     return this.currentCfi;
+  }
+
+  // Two fingers on `target` pinch the text size. The browser's own pan/zoom is cancelled from the first extra finger.
+  bindPinch(target, onBegin = () => {}) {
+    const span = (touches) => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+    let pinching = false;
+    const cancel = (event) => { if (event.cancelable) event.preventDefault(); };
+    const down = (event) => {
+      if (event.touches.length < 2) return;
+      cancel(event);
+      onBegin();
+      if (!pinching) { pinching = true; this.onPinch({ phase: 'start', span: span(event.touches) }); }
+    };
+    const move = (event) => {
+      if (event.touches.length < 2) return;
+      cancel(event);
+      if (pinching) this.onPinch({ phase: 'move', span: span(event.touches) });
+    };
+    const up = (event) => {
+      if (!pinching || event.touches.length >= 2) return;
+      pinching = false;
+      this.onPinch({ phase: 'end' });
+    };
+    target.addEventListener('touchstart', down, { passive: false });
+    target.addEventListener('touchmove', move, { passive: false });
+    target.addEventListener('touchend', up, { passive: true });
+    target.addEventListener('touchcancel', up, { passive: true });
+    return () => {
+      target.removeEventListener('touchstart', down);
+      target.removeEventListener('touchmove', move);
+      target.removeEventListener('touchend', up);
+      target.removeEventListener('touchcancel', up);
+    };
   }
 
   getCurrentRange() {

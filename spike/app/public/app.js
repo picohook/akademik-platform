@@ -5092,6 +5092,8 @@ async function openEpubBook(book, options = {}) {
         hlBar.hidden = true;
       },
       onSwipe: (delta) => changePage(delta),
+      onPinch: (event) => epubPinch(event),
+      touchBridge: epubBridgeOn(),
     });
     state.epubEngine = engine;
     let source = offlineBlob ? await offlineBlob.arrayBuffer() : `/api/books/${encodeURIComponent(bookRequestId(book))}/book.epub`;
@@ -5332,6 +5334,10 @@ async function openBook(book, options = {}) {
 async function closeReader() {
   closeReaderMenus({ focus: false });
   resetStickyDrags();
+  // A pinch that never ended (the reader closed mid-gesture) must not leave the book scaled or the notes hidden.
+  epubPinchState.k = 1;
+  if (epubView) { epubView.style.transform = ''; epubView.style.transformOrigin = ''; }
+  stickyLayer.style.visibility = '';
   stickyConfirmed.clear();
   resetTranslationPanel({ close: true });
   closeAiPanel();
@@ -5902,6 +5908,43 @@ function changePage(delta) {
     return;
   }
   goToPage(state.page + delta * (state.scrollMode ? 1 : state.twoPage ? 2 : 1));
+}
+
+// The EPUB touch bridge is opt-in while it is validated on a real iPad: ?epubbridge=1 turns it on,
+// ?epubbridge=0 turns it off; otherwise the v186 one-finger fallback is used.
+function epubBridgeOn() {
+  try {
+    const query = new URLSearchParams(location.search).get('epubbridge');
+    if (query === '1') localStorage.setItem('lr-epub-bridge', '1');
+    if (query === '0') localStorage.removeItem('lr-epub-bridge');
+    return localStorage.getItem('lr-epub-bridge') === '1';
+  } catch { return false; }
+}
+
+// Two fingers on an EPUB pinch the text size, the way they pinch the page in a PDF; the app itself never moves.
+// While the fingers are down the book scales live; on release the text is set again at the new size (steps of 10 %).
+const epubPinchState = { span: 0, size: 100, k: 1 };
+function epubPinch(event) {
+  if (event.phase === 'start') {
+    epubPinchState.span = event.span || 1;
+    epubPinchState.size = state.epubFontSize;
+    epubPinchState.k = 1;
+    stickyLayer.style.visibility = 'hidden';
+    return;
+  }
+  if (event.phase === 'move') {
+    const raw = event.span / (epubPinchState.span || 1);
+    epubPinchState.k = Math.min(200 / epubPinchState.size, Math.max(70 / epubPinchState.size, raw));
+    epubView.style.transformOrigin = '50% 50%';
+    epubView.style.transform = `scale(${epubPinchState.k})`;
+    return;
+  }
+  epubView.style.transform = '';
+  epubView.style.transformOrigin = '';
+  stickyLayer.style.visibility = '';
+  const next = Math.min(200, Math.max(70, Math.round(epubPinchState.size * epubPinchState.k / 10) * 10));
+  epubPinchState.k = 1;
+  if (next !== state.epubFontSize) { applyEpubFontSize(next); }
 }
 
 // The margins around the book: two fingers there must not move the app either.

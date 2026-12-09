@@ -27,7 +27,8 @@ const variants = [
   { id: 'same-origin-none', label: 'sandbox allow-same-origin · none', sandbox: 'allow-same-origin', touch: 'none', scripts: false, csp: false },
   { id: 'scripts-auto', label: 'sandbox allow-same-origin allow-scripts · auto · bridge', sandbox: 'allow-same-origin allow-scripts', touch: 'auto', scripts: true, csp: false },
   { id: 'scripts-pan', label: 'sandbox allow-same-origin allow-scripts · pan-x pan-y · bridge', sandbox: 'allow-same-origin allow-scripts', touch: 'pan-x pan-y', scripts: true, csp: false },
-  { id: 'scripts-csp', label: 'sandbox allow-same-origin allow-scripts · auto · CSP nonce bridge', sandbox: 'allow-same-origin allow-scripts', touch: 'auto', scripts: true, csp: true },
+  { id: 'scripts-csp', label: 'sandbox allow-same-origin allow-scripts · auto · CSP nonce bridge', sandbox: 'allow-same-origin allow-scripts', touch: 'auto', scripts: true, csp: 'nonce' },
+  { id: 'scripts-csp-parent', label: 'sandbox allow-same-origin allow-scripts · CSP script-src none · only parent listeners', sandbox: 'allow-same-origin allow-scripts', touch: 'auto', scripts: false, csp: 'none' },
 ];
 
 const page = `<!doctype html>
@@ -68,7 +69,8 @@ Aşağıdaki kutuda parent ve iframe tarafının gördüğü olaylar yazılır.<
   };
   const frameContent = (v) => {
     const csp = v.csp
-      ? '<meta http-equiv="Content-Security-Policy" content="default-src \\'none\\'; style-src \\'unsafe-inline\\'; script-src \\'nonce-${NONCE}\\'">'
+      ? '<meta http-equiv="Content-Security-Policy" content="default-src \\'none\\'; style-src \\'unsafe-inline\\'; script-src ' +
+        (v.csp === 'none' ? "\\'none\\'" : "\\'nonce-${NONCE}\\\'") + ';">'
       : '';
     const bridge = v.scripts
       ? '<script nonce="${NONCE}">' +
