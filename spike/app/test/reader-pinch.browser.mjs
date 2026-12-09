@@ -157,6 +157,18 @@ try {
     const inside = await frame();
     same(inside.touch, 'none', 'epub: the book\'s frame owns the two-finger gesture (app pinch, not window zoom/move)');
     check(inside.prevented, 'epub: the pinch gesture inside the book\'s frame is stopped');
+    // The iPad diagnostic (?touchdebug=1) is off unless asked for; when on it shows the events without changing them.
+    const shown = async () => {
+      const b = await page.locator('#epubView').boundingBox();
+      await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+      await page.waitForTimeout(300);
+      return page.evaluate(() => [...document.querySelectorAll('pre[aria-hidden="true"]')].map((el) => el.textContent).join('\n'));
+    };
+    same(await shown(), '', 'touchdebug off: no box on the screen');
+    await page.evaluate(() => { localStorage.setItem('lr-touchdebug', '1'); document.getElementById('closeReader').click(); });
+    await page.waitForFunction(() => document.getElementById('reader').hidden);
+    await open(page, 'epub');
+    check(/frame touchstart/.test(await shown()), 'touchdebug on: the box shows the touch inside the book');
     await context.close();
   }
 

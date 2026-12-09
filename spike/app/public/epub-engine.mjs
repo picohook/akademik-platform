@@ -181,7 +181,7 @@ export function bindEpubCopyPolicy(doc, {
 }
 
 export class EpubEngine {
-  constructor(container, { onRelocated, onRendered, onSelected, onDeselected, onSwipe, onPinch, canCopy, onCopyBlocked, onSelectionTools, onEscape } = {}) {
+  constructor(container, { onRelocated, onRendered, onSelected, onDeselected, onSwipe, onPinch, onTouchLog, canCopy, onCopyBlocked, onSelectionTools, onEscape } = {}) {
     this.container = container;
     this.onRelocated = onRelocated || (() => {});
     this.onRendered = onRendered || (() => {});
@@ -191,6 +191,7 @@ export class EpubEngine {
     this.onEscape = onEscape || (() => {});
     this.onSwipe = onSwipe || (() => {});
     this.onPinch = onPinch || (() => {});
+    this.onTouchLog = onTouchLog || null;
     this.canCopy = canCopy || (() => true);
     this.onCopyBlocked = onCopyBlocked || (() => {});
     this.copyPolicyDisposers = new Set();
@@ -320,6 +321,16 @@ export class EpubEngine {
       // Two fingers never move the page frame or the app: they pinch the text size, as they pinch the page in a PDF.
       // The browser gets no say (touch-action: none here and on the frame), so the gesture is ours from the first finger.
       this.bindPinch(doc, () => { start = null; });
+      // Diagnostic only (?touchdebug=1): what the page inside the frame receives from the finger(s).
+      if (this.onTouchLog) {
+        const log = this.onTouchLog;
+        ['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach((type) => {
+          doc.addEventListener(type, (event) => log('frame', type, event), { passive: true, capture: true });
+        });
+        ['pointerdown', 'pointerup', 'pointercancel'].forEach((type) => {
+          doc.addEventListener(type, (event) => log('frame', type, event), { passive: true, capture: true });
+        });
+      }
       doc.addEventListener('touchstart', (event) => {
         if (event.touches.length !== 1 || event.target.closest('a, button, input, select, textarea')) {
           start = null;
@@ -332,7 +343,7 @@ export class EpubEngine {
         const dx = event.changedTouches[0].clientX - start.x;
         const dy = event.changedTouches[0].clientY - start.y;
         start = null;
-        if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4) this.onSwipe(dx < 0 ? 1 : -1);
+        if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4) { this.onTouchLog?.('frame', `SWIPE ${dx < 0 ? 'next' : 'back'}`, {}); this.onSwipe(dx < 0 ? 1 : -1); }
       }, { passive: true });
     });
     await this.rendition.display(initialCfi || undefined);

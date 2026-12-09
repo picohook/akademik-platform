@@ -5093,6 +5093,7 @@ async function openEpubBook(book, options = {}) {
       },
       onSwipe: (delta) => changePage(delta),
       onPinch: (event) => epubPinch(event),
+      onTouchLog: touchDebugOn() ? touchDebugLog : null,
     });
     state.epubEngine = engine;
     let source = offlineBlob ? await offlineBlob.arrayBuffer() : `/api/books/${encodeURIComponent(bookRequestId(book))}/book.epub`;
@@ -5911,8 +5912,47 @@ function changePage(delta) {
 
 // Two fingers on an EPUB pinch the text size, the way they pinch the page in a PDF; the app itself never moves.
 // While the fingers are down the book scales live; on release the text is set again at the new size (steps of 10 %).
+// Diagnostic for the iPad (?touchdebug=1 turns it on and stays on; ?touchdebug=0 turns it off): a small box on the screen
+// that shows which touch events arrive, and where (frame = inside the book, app = outside it). It changes nothing else.
+function touchDebugOn() {
+  try {
+    const flag = new URLSearchParams(location.search).get('touchdebug');
+    if (flag === '1') localStorage.setItem('lr-touchdebug', '1');
+    if (flag === '0') localStorage.removeItem('lr-touchdebug');
+    return localStorage.getItem('lr-touchdebug') === '1';
+  } catch { return false; }
+}
+const touchDebugState = { box: null, lines: [], counts: {}, moveAt: 0 };
+function touchDebugLog(where, type, event) {
+  if (type === 'touchmove' || type === 'pointermove') {
+    const now = Date.now();
+    if (now - touchDebugState.moveAt < 250) { touchDebugState.counts[`${where} ${type}`] = (touchDebugState.counts[`${where} ${type}`] || 0) + 1; return; }
+    touchDebugState.moveAt = now;
+  }
+  if (!touchDebugState.box) {
+    const box = document.createElement('pre');
+    box.setAttribute('aria-hidden', 'true');
+    box.style.cssText = 'position:fixed;left:4px;bottom:4px;z-index:99999;margin:0;padding:4px 6px;max-width:92vw;max-height:38vh;overflow:hidden;font:10px/1.25 monospace;color:#0f0;background:rgba(0,0,0,.78);pointer-events:none;white-space:pre-wrap';
+    document.body.appendChild(box);
+    touchDebugState.box = box;
+  }
+  const n = event.touches ? event.touches.length : '-';
+  const t = event.touches && event.touches[0] ? `${Math.round(event.touches[0].clientX)},${Math.round(event.touches[0].clientY)}` : '';
+  touchDebugState.lines.push(`${where} ${type} n=${n} ${t}${event.cancelable === false ? ' (not cancelable)' : ''}`);
+  if (touchDebugState.lines.length > 14) touchDebugState.lines.shift();
+  touchDebugState.box.textContent = touchDebugState.lines.join('\n');
+}
+if (touchDebugOn()) {
+  ['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach((type) => {
+    document.addEventListener(type, (event) => touchDebugLog('app', type, event), { passive: true, capture: true });
+  });
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach((type) => {
+    document.addEventListener(type, (event) => touchDebugLog('app', type, event), { passive: true, capture: true });
+  });
+}
 const epubPinchState = { span: 0, size: 100, k: 1 };
 function epubPinch(event) {
+  if (event.phase !== 'move' && touchDebugOn()) touchDebugLog('pinch', event.phase, {});
   if (event.phase === 'start') {
     epubPinchState.span = event.span || 1;
     epubPinchState.size = state.epubFontSize;

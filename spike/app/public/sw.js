@@ -136,7 +136,9 @@
 // v87: a sticky note looks like a real paper note (folded corner, pin, soft shadow, no divider line or black corner mark),
 // two fingers on an EPUB pinch the text size like a PDF page instead of moving the app, and the reader no longer shows the
 // extra language row for two-language books (app.js, epub-engine.mjs, index.html, styles.css): a cached v86 shell would keep the old ones.
-const CACHE = 'akademik-shell-v87';
+// v88: an opt-in touch diagnostic for the iPad (?touchdebug=1 shows which touch events arrive; off by default) in app.js and
+// epub-engine.mjs: a cached v87 shell would not have it.
+const CACHE = 'akademik-shell-v88';
 const SHELL = [
   '/',
   '/styles.css',
