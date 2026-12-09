@@ -478,33 +478,56 @@ export class EpubEngine {
   // Two fingers on `target` pinch the text size. The browser's own pan/zoom is cancelled from the first extra finger.
   bindPinch(target, onBegin = () => {}) {
     const span = (touches) => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
-    let pinching = false;
+    let mode = '';   // 'touch' while two fingers are tracked by touch events, 'gesture' while Safari's own pinch events drive it
     const cancel = (event) => { if (event.cancelable) event.preventDefault(); };
     const down = (event) => {
       if (event.touches.length < 2) return;
       cancel(event);
       onBegin();
-      if (!pinching) { pinching = true; this.onPinch({ phase: 'start', span: span(event.touches) }); }
+      if (!mode) { mode = 'touch'; this.onPinch({ phase: 'start', span: span(event.touches) }); }
     };
     const move = (event) => {
       if (event.touches.length < 2) return;
       cancel(event);
-      if (pinching) this.onPinch({ phase: 'move', span: span(event.touches) });
+      if (mode === 'touch') this.onPinch({ phase: 'move', span: span(event.touches) });
     };
     const up = (event) => {
-      if (!pinching || event.touches.length >= 2) return;
-      pinching = false;
+      if (mode !== 'touch' || event.touches.length >= 2) return;
+      mode = '';
+      this.onPinch({ phase: 'end' });
+    };
+    // On the iPad Safari can take a two-finger pinch for itself and send no touch events for it, only these gesture events
+    // (with the size change as `scale`). Whichever of the two arrives first drives the pinch; the other is ignored.
+    const gestureStart = (event) => {
+      cancel(event);
+      onBegin();
+      if (!mode) { mode = 'gesture'; this.onPinch({ phase: 'start', span: 100 }); }
+    };
+    const gestureChange = (event) => {
+      cancel(event);
+      if (mode === 'gesture' && Number.isFinite(event.scale)) this.onPinch({ phase: 'move', span: 100 * event.scale });
+    };
+    const gestureEnd = (event) => {
+      cancel(event);
+      if (mode !== 'gesture') return;
+      mode = '';
       this.onPinch({ phase: 'end' });
     };
     target.addEventListener('touchstart', down, { passive: false });
     target.addEventListener('touchmove', move, { passive: false });
     target.addEventListener('touchend', up, { passive: true });
     target.addEventListener('touchcancel', up, { passive: true });
+    target.addEventListener('gesturestart', gestureStart, { passive: false });
+    target.addEventListener('gesturechange', gestureChange, { passive: false });
+    target.addEventListener('gestureend', gestureEnd, { passive: false });
     return () => {
       target.removeEventListener('touchstart', down);
       target.removeEventListener('touchmove', move);
       target.removeEventListener('touchend', up);
       target.removeEventListener('touchcancel', up);
+      target.removeEventListener('gesturestart', gestureStart);
+      target.removeEventListener('gesturechange', gestureChange);
+      target.removeEventListener('gestureend', gestureEnd);
     };
   }
 

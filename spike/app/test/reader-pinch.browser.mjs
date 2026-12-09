@@ -157,6 +157,29 @@ try {
     const inside = await frame();
     same(inside.touch, 'none', 'epub: the book\'s frame owns the two-finger gesture (app pinch, not window zoom/move)');
     check(inside.prevented, 'epub: the pinch gesture inside the book\'s frame is stopped');
+    // Safari's own pinch events (the iPad can send these instead of touch events): they drive the same text-size pinch.
+    const label = async () => parseInt(await page.locator('#zoomLabel').textContent(), 10);
+    const gesture = (type, scale) => page.evaluate(([t, k]) => {
+      const doc = document.querySelector('#epubView iframe').contentDocument;
+      const event = Object.assign(new Event(t, { bubbles: true, cancelable: true }), { scale: k });
+      doc.body.dispatchEvent(event);
+      return event.defaultPrevented;
+    }, [type, scale]);
+    const before = await label();
+    check(await gesture('gesturestart', 1), 'epub: Safari\'s pinch gesture start is taken over by the reader');
+    await gesture('gesturechange', 1.6);
+    check(await page.evaluate(() => /scale\(/.test(document.getElementById('epubView').style.transform)), 'epub: the book follows the gesture while the fingers move');
+    await gesture('gestureend', 1.6);
+    await page.waitForTimeout(400);
+    const grown = await label();
+    check(grown > before, `epub: a Safari spread makes the text bigger (${before}% -> ${grown}%)`);
+    await gesture('gesturestart', 1);
+    await gesture('gesturechange', 0.5);
+    await gesture('gestureend', 0.5);
+    await page.waitForTimeout(400);
+    const shrunk = await label();
+    check(shrunk < grown, `epub: a Safari pinch-in makes it smaller (${grown}% -> ${shrunk}%)`);
+    check(await page.evaluate(() => document.getElementById('epubView').style.transform === ''), 'epub: the book is back to normal after the gesture');
     // The iPad diagnostic (?touchdebug=1) is off unless asked for; when on it shows the events without changing them.
     const shown = async () => {
       const b = await page.locator('#epubView').boundingBox();
