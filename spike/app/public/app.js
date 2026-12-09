@@ -5094,6 +5094,7 @@ async function openEpubBook(book, options = {}) {
       onSwipe: (delta) => changePage(delta),
       onPinch: (event) => epubPinch(event),
       onTouchLog: touchDebugOn() ? touchDebugLog : null,
+      touchAction: touchActionChoice(),
     });
     state.epubEngine = engine;
     let source = offlineBlob ? await offlineBlob.arrayBuffer() : `/api/books/${encodeURIComponent(bookRequestId(book))}/book.epub`;
@@ -5921,6 +5922,24 @@ function touchDebugOn() {
     if (flag === '0') localStorage.removeItem('lr-touchdebug');
     return localStorage.getItem('lr-touchdebug') === '1';
   } catch { return false; }
+}
+// Diagnostic only (needs ?touchdebug=1): ?ta=pan | manip | auto | none tries another touch-action on the book to see which one the iPad
+// lets through; it stays until ?ta=none. Without the diagnostic the book always uses none.
+function touchActionChoice() {
+  if (!touchDebugOn()) return 'none';
+  let choice = 'none';
+  try {
+    const q = new URLSearchParams(location.search).get('ta');
+    if (q) localStorage.setItem('lr-ta', q);
+    choice = localStorage.getItem('lr-ta') || 'none';
+  } catch { /* private mode */ }
+  const value = { pan: 'pan-x pan-y', manip: 'manipulation', auto: 'auto' }[choice] || 'none';
+  if (value !== 'none') {
+    let style = document.getElementById('lrTouchActionTest');
+    if (!style) { style = document.createElement('style'); style.id = 'lrTouchActionTest'; document.head.appendChild(style); }
+    style.textContent = `.epub-view, .epub-view * { touch-action: ${value} !important; }`;
+  }
+  return value;
 }
 const touchDebugState = { box: null, lines: [], counts: {}, moveAt: 0 };
 function touchDebugNote(text) {

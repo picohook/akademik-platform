@@ -181,7 +181,7 @@ export function bindEpubCopyPolicy(doc, {
 }
 
 export class EpubEngine {
-  constructor(container, { onRelocated, onRendered, onSelected, onDeselected, onSwipe, onPinch, onTouchLog, canCopy, onCopyBlocked, onSelectionTools, onEscape } = {}) {
+  constructor(container, { onRelocated, onRendered, onSelected, onDeselected, onSwipe, onPinch, onTouchLog, touchAction, canCopy, onCopyBlocked, onSelectionTools, onEscape } = {}) {
     this.container = container;
     this.onRelocated = onRelocated || (() => {});
     this.onRendered = onRendered || (() => {});
@@ -192,6 +192,7 @@ export class EpubEngine {
     this.onSwipe = onSwipe || (() => {});
     this.onPinch = onPinch || (() => {});
     this.onTouchLog = onTouchLog || null;
+    this.touchAction = touchAction || 'none';
     this.canCopy = canCopy || (() => true);
     this.onCopyBlocked = onCopyBlocked || (() => {});
     this.copyPolicyDisposers = new Set();
@@ -258,79 +259,84 @@ export class EpubEngine {
     this.rendition.hooks.content.register((contents) => {
       let start = null;
       const doc = contents.document;
+      // Diagnostic only (?touchdebug=1): registered before anything else so a later failure cannot hide what the frame receives.
+      const note = (text) => { try { this.onTouchLog?.('note', text, {}); } catch { /* diagnostic only */ } };
+      if (this.onTouchLog) {
+        const log = this.onTouchLog;
+        const targets = [['doc', doc], ['win', contents.window]];
+        for (const [label, target] of targets) {
+          if (!target) continue;
+          ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'pointerdown', 'pointerup', 'pointercancel', 'gesturestart', 'gesturechange', 'gestureend'].forEach((type) => {
+            target.addEventListener(type, (event) => log(`frame-${label}`, type, event), { passive: true, capture: true });
+          });
+        }
+        note(`HOOK ${doc?.readyState || '?'} iframes=${this.container.querySelectorAll('iframe').length}`);
+      }
       // Two fingers on the book zoom the page, not the whole window (iPad): the book keeps its own text-size controls.
       try {
         const noZoom = doc.createElement('style');
-        noZoom.textContent = 'html, body { touch-action: none; }';
+        noZoom.textContent = `html, body { touch-action: ${this.touchAction}; }`;
         (doc.head || doc.documentElement).appendChild(noZoom);
         for (const type of ['gesturestart', 'gesturechange']) doc.addEventListener(type, (event) => event.preventDefault());
       } catch { /* a closed section */ }
-      const disposeLinks = bindEpubLinks(doc, href => {
-        if (!this.disposed) window.open(href, '_blank', 'noopener,noreferrer');
-      });
-      const handleSelectionTools = event => {
-        // A key pressed while the book's own frame has focus never reaches the reader's document;
-        // Escape is handed up so it closes the same layers it closes over a PDF.
-        if (event.key === 'Escape' && !event.altKey && !event.ctrlKey && !event.metaKey) {
-          this.onEscape();
-          return;
-        }
-        if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey
-            && (event.code === 'KeyH' || event.key?.toLowerCase() === 'h')) {
-          event.preventDefault();
-          this.onSelectionTools();
-        }
-      };
-      doc.addEventListener('keydown', handleSelectionTools);
-      // epub.js rewrites this tag on pagination/resize. Keep its dimensions,
-      // but never let a publisher or the pagination engine disable text zoom.
-      const allowZoom = () => {
-        const viewport = doc.querySelector('meta[name="viewport"]');
-        if (!viewport) return;
-        const content = viewport.content.split(',').map(part => part.trim())
-          .filter(part => !/^(user-scalable|maximum-scale|minimum-scale)\s*=/i.test(part)).join(', ');
-        if (viewport.content !== content) viewport.content = content;
-      };
-      const viewportObserver = new MutationObserver(allowZoom);
-      viewportObserver.observe(doc.head, { childList: true, subtree: true, attributes: true, attributeFilter: ['content'] });
-      allowZoom();
-      // epub.js assigns srcdoc again on every pagination/resize, which throws the
-      // rewritten chapter away. Re-applying after each batch makes the cards
-      // survive that, and normalizeExternalEmbeds() is idempotent so re-running it
-      // over an already-normalized document costs nothing.
-      normalizeExternalEmbeds(doc);
-      // A chapter is served as srcdoc and epub.js replaces the whole body on every
-      // pagination/resize, so only the body it hands over now can be watched. When
-      // the reference moves, the next contents event observes the new one.
-      const body = contents.body || doc.body;
-      const embedObserver = body ? new MutationObserver(() => normalizeExternalEmbeds(doc)) : null;
-      embedObserver?.observe(body, { childList: true, subtree: true });
-      const dispose = bindEpubCopyPolicy(doc, {
-        canCopy: () => this.canCopy(),
-        onCopyBlocked: (event) => this.onCopyBlocked(event),
-        onDeselected: (event) => this.onDeselected(event),
-        onDispose: () => {
-          disposeLinks();
-          viewportObserver.disconnect();
-          embedObserver?.disconnect();
-          doc.removeEventListener('keydown', handleSelectionTools);
-          this.copyPolicyDisposers.delete(dispose);
-        },
-      });
-      this.copyPolicyDisposers.add(dispose);
+      try {
+        const disposeLinks = bindEpubLinks(doc, href => {
+          if (!this.disposed) window.open(href, '_blank', 'noopener,noreferrer');
+        });
+        const handleSelectionTools = event => {
+          // A key pressed while the book's own frame has focus never reaches the reader's document;
+          // Escape is handed up so it closes the same layers it closes over a PDF.
+          if (event.key === 'Escape' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+            this.onEscape();
+            return;
+          }
+          if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey
+              && (event.code === 'KeyH' || event.key?.toLowerCase() === 'h')) {
+            event.preventDefault();
+            this.onSelectionTools();
+          }
+        };
+        doc.addEventListener('keydown', handleSelectionTools);
+        // epub.js rewrites this tag on pagination/resize. Keep its dimensions,
+        // but never let a publisher or the pagination engine disable text zoom.
+        const allowZoom = () => {
+          const viewport = doc.querySelector('meta[name="viewport"]');
+          if (!viewport) return;
+          const content = viewport.content.split(',').map(part => part.trim())
+            .filter(part => !/^(user-scalable|maximum-scale|minimum-scale)\s*=/i.test(part)).join(', ');
+          if (viewport.content !== content) viewport.content = content;
+        };
+        const viewportObserver = new MutationObserver(allowZoom);
+        viewportObserver.observe(doc.head, { childList: true, subtree: true, attributes: true, attributeFilter: ['content'] });
+        allowZoom();
+        // epub.js assigns srcdoc again on every pagination/resize, which throws the
+        // rewritten chapter away. Re-applying after each batch makes the cards
+        // survive that, and normalizeExternalEmbeds() is idempotent so re-running it
+        // over an already-normalized document costs nothing.
+        normalizeExternalEmbeds(doc);
+        // A chapter is served as srcdoc and epub.js replaces the whole body on every
+        // pagination/resize, so only the body it hands over now can be watched. When
+        // the reference moves, the next contents event observes the new one.
+        const body = contents.body || doc.body;
+        const embedObserver = body ? new MutationObserver(() => normalizeExternalEmbeds(doc)) : null;
+        embedObserver?.observe(body, { childList: true, subtree: true });
+        const dispose = bindEpubCopyPolicy(doc, {
+          canCopy: () => this.canCopy(),
+          onCopyBlocked: (event) => this.onCopyBlocked(event),
+          onDeselected: (event) => this.onDeselected(event),
+          onDispose: () => {
+            disposeLinks();
+            viewportObserver.disconnect();
+            embedObserver?.disconnect();
+            doc.removeEventListener('keydown', handleSelectionTools);
+            this.copyPolicyDisposers.delete(dispose);
+          },
+        });
+        this.copyPolicyDisposers.add(dispose);
+      } catch (error) { note(`HOOK ERR setup: ${error?.message || error}`); }
       // Two fingers never move the page frame or the app: they pinch the text size, as they pinch the page in a PDF.
       // The browser gets no say (touch-action: none here and on the frame), so the gesture is ours from the first finger.
-      this.bindPinch(doc, () => { start = null; });
-      // Diagnostic only (?touchdebug=1): what the page inside the frame receives from the finger(s).
-      if (this.onTouchLog) {
-        const log = this.onTouchLog;
-        ['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach((type) => {
-          doc.addEventListener(type, (event) => log('frame', type, event), { passive: true, capture: true });
-        });
-        ['pointerdown', 'pointerup', 'pointercancel'].forEach((type) => {
-          doc.addEventListener(type, (event) => log('frame', type, event), { passive: true, capture: true });
-        });
-      }
+      try { this.bindPinch(doc, () => { start = null; }); note('HOOK pinch bound'); } catch (error) { note(`HOOK ERR pinch: ${error?.message || error}`); }
       doc.addEventListener('touchstart', (event) => {
         if (event.touches.length !== 1 || event.target.closest('a, button, input, select, textarea')) {
           start = null;

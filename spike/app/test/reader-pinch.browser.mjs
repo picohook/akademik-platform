@@ -191,7 +191,10 @@ try {
     await page.evaluate(() => { localStorage.setItem('lr-touchdebug', '1'); document.getElementById('closeReader').click(); });
     await page.waitForFunction(() => document.getElementById('reader').hidden);
     await open(page, 'epub');
-    check(/frame touchstart/.test(await shown()), 'touchdebug on: the box shows the touch inside the book');
+    const box = await shown();
+    check(/frame-doc touchstart/.test(box), 'touchdebug on: the box shows the touch inside the book');
+    check(/HOOK .*pinch bound/.test(box) || /HOOK \w+ iframes=/.test(box), 'touchdebug on: the box says the book frame was hooked');
+    check(!/HOOK ERR/.test(box), 'touchdebug on: no hook step failed');
     await context.close();
   }
 
