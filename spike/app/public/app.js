@@ -5095,6 +5095,7 @@ async function openEpubBook(book, options = {}) {
       onPinch: (event) => epubPinch(event),
       onTouchLog: touchDebugOn() ? touchDebugLog : null,
       touchAction: touchActionChoice(),
+      allowScripts: touchScriptsChoice(),
     });
     state.epubEngine = engine;
     let source = offlineBlob ? await offlineBlob.arrayBuffer() : `/api/books/${encodeURIComponent(bookRequestId(book))}/book.epub`;
@@ -5940,6 +5941,17 @@ function touchActionChoice() {
     style.textContent = `.epub-view, .epub-view * { touch-action: ${value} !important; }`;
   }
   return value;
+}
+// Diagnostic only (needs ?touchdebug=1): ?sb=1 lets the demo book's frame run scripts (sandbox allow-scripts) to see whether iOS only
+// delivers touches into such frames; ?sb=0 turns it off again. Without the diagnostic the frame never runs book scripts.
+function touchScriptsChoice() {
+  if (!touchDebugOn()) return false;
+  try {
+    const q = new URLSearchParams(location.search).get('sb');
+    if (q === '1') localStorage.setItem('lr-sb', '1');
+    if (q === '0') localStorage.removeItem('lr-sb');
+    return localStorage.getItem('lr-sb') === '1';
+  } catch { return false; }
 }
 const touchDebugState = { box: null, lines: [], counts: {}, moveAt: 0 };
 function touchDebugNote(text) {

@@ -181,7 +181,7 @@ export function bindEpubCopyPolicy(doc, {
 }
 
 export class EpubEngine {
-  constructor(container, { onRelocated, onRendered, onSelected, onDeselected, onSwipe, onPinch, onTouchLog, touchAction, canCopy, onCopyBlocked, onSelectionTools, onEscape } = {}) {
+  constructor(container, { onRelocated, onRendered, onSelected, onDeselected, onSwipe, onPinch, onTouchLog, touchAction, allowScripts, canCopy, onCopyBlocked, onSelectionTools, onEscape } = {}) {
     this.container = container;
     this.onRelocated = onRelocated || (() => {});
     this.onRendered = onRendered || (() => {});
@@ -193,6 +193,7 @@ export class EpubEngine {
     this.onPinch = onPinch || (() => {});
     this.onTouchLog = onTouchLog || null;
     this.touchAction = touchAction || 'none';
+    this.allowScripts = allowScripts === true;
     this.canCopy = canCopy || (() => true);
     this.onCopyBlocked = onCopyBlocked || (() => {});
     this.copyPolicyDisposers = new Set();
@@ -227,7 +228,7 @@ export class EpubEngine {
       height,
       flow: 'paginated',
       spread: 'none',
-      allowScriptedContent: false,
+      allowScriptedContent: this.allowScripts,
     });
     this.resizeHandler = () => {
       this.resize();
@@ -270,7 +271,7 @@ export class EpubEngine {
             target.addEventListener(type, (event) => log(`frame-${label}`, type, event), { passive: true, capture: true });
           });
         }
-        note(`HOOK ${doc?.readyState || '?'} iframes=${this.container.querySelectorAll('iframe').length}`);
+        note(`HOOK ${doc?.readyState || '?'} iframes=${this.container.querySelectorAll('iframe').length} sb=${this.container.querySelector('iframe')?.getAttribute('sandbox')}`);
       }
       // Two fingers on the book zoom the page, not the whole window (iPad): the book keeps its own text-size controls.
       try {
