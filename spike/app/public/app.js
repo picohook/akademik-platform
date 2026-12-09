@@ -5333,6 +5333,10 @@ async function openBook(book, options = {}) {
 async function closeReader() {
   closeReaderMenus({ focus: false });
   resetStickyDrags();
+  // A pinch that never ended (the reader closed mid-gesture) must not leave the book scaled or the notes hidden.
+  epubPinchState.k = 1;
+  if (epubView) { epubView.style.transform = ''; epubView.style.transformOrigin = ''; }
+  stickyLayer.style.visibility = '';
   stickyConfirmed.clear();
   resetTranslationPanel({ close: true });
   closeAiPanel();
