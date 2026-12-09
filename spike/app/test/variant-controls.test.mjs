@@ -58,39 +58,3 @@ test('card selector changes the selected file without opening the reader', async
   await replacement.querySelector('.open-btn').events.get('click')({ stopPropagation() {} });
   assert.equal(events[0][1].asset_id, 'epub');
 });
-
-test('reader switch saves the old progress, closes it and drops incompatible page/CFI before opening', async () => {
-  const { context, events, readerVariants } = harness();
-  context.renderReaderVariants(pdf);
-  const select = readerVariants.querySelector('.variant-select');
-  select.value = 'epub';
-  await select.events.get('change')();
-  assert.deepEqual(events.map(event => event[0]), ['save', 'close', 'url', 'open', 'cards']);
-  const url = new URL(events[2][1]);
-  assert.equal(url.searchParams.get('asset'), 'epub');
-  assert.equal(url.searchParams.has('page'), false);
-  assert.equal(url.searchParams.has('cfi'), false);
-  assert.equal(events[3][1].asset_id, 'epub');
-});
-
-test('a missing offline version leaves the current reader open and does not fetch another file', async () => {
-  const { context, events, readerVariants } = harness(true);
-  context.renderReaderVariants(pdf);
-  const select = readerVariants.querySelector('.variant-select');
-  select.value = 'epub';
-  await select.events.get('change')();
-  assert.deepEqual(events.map(event => event[0]), ['toast']);
-  assert.equal(select.value, 'pdf');
-});
-
-test('saved offline variants open their own blob; loader selection is disabled during startup', async () => {
-  const blob = new Blob(['EPUB']);
-  const { context, events, readerVariants } = harness(true, new Map([['epub', { book: epub, blob }]]));
-  context.renderReaderVariants(pdf, true);
-  assert.equal(readerVariants.querySelector('.variant-select').disabled, true);
-  context.renderReaderVariants(pdf);
-  const select = readerVariants.querySelector('.variant-select');
-  select.value = 'epub';
-  await select.events.get('change')();
-  assert.equal(events.find(event => event[0] === 'open')[2].offlineBlob, blob);
-});

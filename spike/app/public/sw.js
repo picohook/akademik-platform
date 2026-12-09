@@ -133,7 +133,10 @@
 // v86: an EPUB sticky note shows only on the page it was made on, the jump-to-note badge no longer prints the raw position code,
 // the note's resize corner is bigger on a touch screen, and two fingers no longer move the EPUB frame (app.js, epub-engine.mjs,
 // styles.css, i18n.mjs?v=31 and the files that import it): a cached v85 shell would keep the old behavior.
-const CACHE = 'akademik-shell-v86';
+// v87: a sticky note looks like a real paper note (folded corner, pin, soft shadow, no divider line or black corner mark),
+// two fingers on an EPUB pinch the text size like a PDF page instead of moving the app, and the reader no longer shows the
+// extra language row for two-language books (app.js, epub-engine.mjs, index.html, styles.css): a cached v86 shell would keep the old ones.
+const CACHE = 'akademik-shell-v87';
 const SHELL = [
   '/',
   '/styles.css',

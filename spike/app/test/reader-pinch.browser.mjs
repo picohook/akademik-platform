@@ -155,7 +155,7 @@ try {
       return { touch: getComputedStyle(doc.documentElement).touchAction, prevented: event.defaultPrevented };
     });
     const inside = await frame();
-    same(inside.touch, 'pan-x pan-y', 'epub: two fingers on the book\'s frame do not zoom the window');
+    same(inside.touch, 'none', 'epub: the book\'s frame owns the two-finger gesture (app pinch, not window zoom/move)');
     check(inside.prevented, 'epub: the pinch gesture inside the book\'s frame is stopped');
     await context.close();
   }

@@ -250,7 +250,6 @@ function readerHeading(book, format = book?.format) {
   const suffix = String(format || '').toLowerCase() === 'epub' ? 'EPUB' : format ? String(format).toUpperCase() : '';
   return suffix ? `${book?.title || ''} · ${suffix}` : String(book?.title || '');
 }
-const readerVariants = $('readerVariants');
 const variantSelections = new Map();
 const zoomLabel = $('zoomLabel');
 const noteCount = $('noteCount');
@@ -526,30 +525,6 @@ function makeVariantPicker(variants, selected, onChange, loading = false) {
     finally { select.value = bookRequestId(selected); select.disabled = false; }
   });
   return label;
-}
-
-function renderReaderVariants(book, loading = false) {
-  const variants = state.books.filter(item => item.id === book.id);
-  if (!variants.some(item => bookRequestId(item) === bookRequestId(book))) variants.push(book);
-  readerVariants.replaceChildren();
-  readerVariants.hidden = variants.length < 2;
-  if (variants.length < 2) return;
-  readerVariants.appendChild(makeVariantPicker(variants, book, async next => {
-    const offline = state.offlineMode;
-    const stored = offline ? await findOfflineVariant(next, getOfflineBook) : null;
-    if (offline && !stored) { toast(t('Bu sürüm çevrimdışı kaydedilmemiş')); return; }
-    await saveProgress();
-    await closeReader();
-    variantSelections.set(next.id, bookRequestId(next));
-    const url = new URL(window.location.href);
-    url.searchParams.set('book', next.id);
-    url.searchParams.set('asset', bookRequestId(next));
-    url.searchParams.delete('page');
-    url.searchParams.delete('cfi');
-    history.replaceState(null, '', url);
-    await openBook(next, stored ? { offlineBlob: stored.blob } : {});
-    renderBooks();
-  }, loading));
 }
 
 async function loadOfflineProgress(book) {
@@ -1776,7 +1751,6 @@ async function saveEdit(event) {
       readerTitle.textContent = readerHeading(state.book);
       readerTitle.title = readerTitle.textContent;
       readerMeta.textContent = `${state.book.publisher || ''}${state.book.publication_year ? ` · ${state.book.publication_year}` : ''}`;
-      renderReaderVariants(state.book);
     }
     renderFilters();
     renderBooks();
@@ -3960,7 +3934,7 @@ function stickyCard(annotation) {
   grip.title = t('Notu taşı');
   grip.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown ArrowLeft ArrowRight');
   card.appendChild(grip);
-  if (sticky.pinned) { const pin = document.createElement('span'); pin.className = 'sticky-pin'; pin.setAttribute('aria-hidden', 'true'); pin.textContent = '📌'; card.appendChild(pin); }
+  if (sticky.pinned) { const pin = document.createElement('span'); pin.className = 'sticky-pin'; pin.setAttribute('aria-hidden', 'true'); card.appendChild(pin); }
   const body = document.createElement('div'); body.className = 'sticky-body'; body.textContent = annotation.note || t('Not yazmak için tıklayın');
   card.appendChild(body);
   const resize = document.createElement('button');
@@ -5010,7 +4984,6 @@ async function openEpubBook(book, options = {}) {
   const localDocument = options.localDocument || null;
   state.localDocument = localDocument;
   const offlineBlob = options.offlineBlob || null;
-  renderReaderVariants(book, true);
   state.offlineMode = Boolean(offlineBlob) || !navigator.onLine;
   state.offlineBlob = offlineBlob;
   if (state.epubEngine) {
@@ -5119,6 +5092,7 @@ async function openEpubBook(book, options = {}) {
         hlBar.hidden = true;
       },
       onSwipe: (delta) => changePage(delta),
+      onPinch: (event) => epubPinch(event),
     });
     state.epubEngine = engine;
     let source = offlineBlob ? await offlineBlob.arrayBuffer() : `/api/books/${encodeURIComponent(bookRequestId(book))}/book.epub`;
@@ -5165,7 +5139,6 @@ async function openEpubBook(book, options = {}) {
     renderNotes();
     renderStickyNotes();
     updateUrl();
-    renderReaderVariants(book);
     $('closeReader').focus();
   } catch (error) {
     console.error(error);
@@ -5186,7 +5159,6 @@ async function openBook(book, options = {}) {
   const localDocument = options.localDocument || null;
   state.localDocument = localDocument;
   const offlineBlob = options.offlineBlob || null;
-  renderReaderVariants(book, true);
   state.offlineMode = Boolean(offlineBlob) || !navigator.onLine;
   state.offlineBlob = offlineBlob;
   resetReaderStatus();
@@ -5349,7 +5321,6 @@ async function openBook(book, options = {}) {
     updatePageUi();
     await renderPage();
     if (state.pdf !== loadedPdf) return;
-    renderReaderVariants(book);
     $('closeReader').focus();
     scheduleOutline(loadedPdf);
   } catch (error) {
@@ -5368,8 +5339,6 @@ async function closeReader() {
   $('epubTargetBadge')?.setAttribute('hidden', '');
   $('epubView')?.removeAttribute('data-target-cfi');
   raReset();
-  readerVariants.hidden = true;
-  readerVariants.replaceChildren();
   resetReaderStatus();
   if (state.epubFrameObserver) {
     state.epubFrameObserver.disconnect();
@@ -5935,6 +5904,36 @@ function changePage(delta) {
   }
   goToPage(state.page + delta * (state.scrollMode ? 1 : state.twoPage ? 2 : 1));
 }
+
+// Two fingers on an EPUB pinch the text size, the way they pinch the page in a PDF; the app itself never moves.
+// While the fingers are down the book scales live; on release the text is set again at the new size (steps of 10 %).
+const epubPinchState = { span: 0, size: 100, k: 1 };
+function epubPinch(event) {
+  if (event.phase === 'start') {
+    epubPinchState.span = event.span || 1;
+    epubPinchState.size = state.epubFontSize;
+    epubPinchState.k = 1;
+    stickyLayer.style.visibility = 'hidden';
+    return;
+  }
+  if (event.phase === 'move') {
+    const raw = event.span / (epubPinchState.span || 1);
+    epubPinchState.k = Math.min(200 / epubPinchState.size, Math.max(70 / epubPinchState.size, raw));
+    epubView.style.transformOrigin = '50% 50%';
+    epubView.style.transform = `scale(${epubPinchState.k})`;
+    return;
+  }
+  epubView.style.transform = '';
+  epubView.style.transformOrigin = '';
+  stickyLayer.style.visibility = '';
+  const next = Math.min(200, Math.max(70, Math.round(epubPinchState.size * epubPinchState.k / 10) * 10));
+  epubPinchState.k = 1;
+  if (next !== state.epubFontSize) { applyEpubFontSize(next); }
+}
+// The margins around the book: two fingers there must not move the app either.
+pageArea.addEventListener('touchmove', (event) => {
+  if (state.epubMode && !reader.hidden && event.touches.length > 1 && event.cancelable) event.preventDefault();
+}, { passive: false });
 
 let readerSwipe = null;
 pageArea.addEventListener('touchstart', (event) => {
