@@ -12,7 +12,7 @@ import { buildPdfStructure } from '/pdf-structure.mjs';
 import { renderHocrText } from '/ocr-layer.mjs';
 import { formatCitation, normalizePdfPageLabels, pdfPageLabel, pdfPageDescription, pdfCitationPage, formatCopiedSelection } from '/citations.mjs';
 import { EpubEngine } from '/epub-engine.mjs';
-import { initializeLanguage, setLanguage, t, translateDom, getLang, libraryText } from '/i18n.mjs?v=30';
+import { initializeLanguage, setLanguage, t, translateDom, getLang, libraryText } from '/i18n.mjs?v=31';
 import { fetchDownloadBlob, saveOfflineDownload } from '/downloads.mjs';
 import { startRouter, parseRoute } from '/router.mjs';
 import { createAdminPanel } from '/admin-panel.mjs';
@@ -3915,9 +3915,11 @@ function stickyAreaRect(annotation) {
   const area = pageArea?.getBoundingClientRect();
   if (!area) return null;
   if (state.epubMode) {
-    const frame = epubView.querySelector('iframe');
-    if (!frame) return null;
-    const rect = frame.getBoundingClientRect();
+    // The reference is the page on screen, not the chapter: the chapter's frame is several pages wide
+    // and slides sideways as the book is turned, so sizes measured against it were huge and moved with the page.
+    if (!epubView.querySelector('iframe')) return null;
+    const rect = epubView.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return null;
     return { left: rect.left - area.left + pageArea.scrollLeft, top: rect.top - area.top + pageArea.scrollTop,
       width: rect.width, height: rect.height };
   }
@@ -4020,7 +4022,8 @@ function renderStickyNotes() {
   updateStickyToggle();
   if (!state.book || reader.hidden || state.stickyHidden) return;
   const annotations = state.annotations.filter(isSticky).filter((annotation) => {
-    if (state.epubMode) return annotation.anchor?.type === 'epub' && Boolean(epubStickyRange(annotation));
+    if (state.epubMode) return annotation.anchor?.type === 'epub' && Boolean(epubStickyRange(annotation))
+      && (state.epubEngine?.isCfiOnCurrentPage?.(annotation.anchor.cfi) ?? true);
     return Number(annotation.anchor?.page) === state.page || (state.secondPage && Number(annotation.anchor?.page) === state.secondPage);
   });
   if (state.stickyDraft) annotations.push({ id: 'sticky-draft', anchor: state.stickyDraft.anchor, color: state.stickyDraft.color,
@@ -4273,9 +4276,9 @@ function placeStickyAtPoint(event) {
   if (!state.stickyPlacement || !state.book) return;
   const target = event.target?.closest?.('.page-wrap');
   if (state.epubMode) {
-    const frame = epubView.querySelector('iframe');
-    if (!frame) return;
-    const rect = frame.getBoundingClientRect();
+    if (!epubView.querySelector('iframe')) return;
+    const rect = epubView.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return;
     const x = stickyClamp((event.clientX - rect.left) / rect.width, 0, 1);
     const y = stickyClamp((event.clientY - rect.top) / rect.height, 0, 1);
     const anchor = stickyAnchorAt(state.page, x, y, state.epubSelection);
@@ -4631,6 +4634,7 @@ function appendAnnotationConflict(annotation, item) {
   box.addEventListener('click', event => event.stopPropagation()); item.appendChild(box);
 }
 
+let epubTargetBadgeTimer = 0;
 // A note, a highlight or a bookmark takes the reader back to where it was made.
 async function goToAnnotation(annotation) {
   if (!annotation) { toast(t('Not bulunamadı.')); return false; }
@@ -4655,9 +4659,11 @@ async function goToAnnotation(annotation) {
       return el;
     })();
     badge.hidden = false;
-    badge.textContent = `${t('Not hedefi')} · ${annotation.anchor.cfi}`;
-    badge.title = annotation.anchor.cfi;
+    badge.textContent = t('Nota gidildi');
+    badge.removeAttribute('title');
     $('epubView').dataset.targetCfi = annotation.anchor.cfi;
+    clearTimeout(epubTargetBadgeTimer);
+    epubTargetBadgeTimer = setTimeout(() => { badge.hidden = true; }, 3500);
   } else {
     $('epubTargetBadge')?.setAttribute('hidden', '');
     $('epubView')?.removeAttribute('data-target-cfi');
@@ -5086,6 +5092,7 @@ async function openEpubBook(book, options = {}) {
         state.epubProgress = next;
         updateEpubLocation(next);
         labelEpubFrames();
+        renderStickyNotes();
         if (state.bookmarkJump) {
           state.bookmarkJump = false;
         } else if (state.activeBookmarkId) {

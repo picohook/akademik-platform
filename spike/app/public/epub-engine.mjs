@@ -4,7 +4,7 @@
 
 import { findFuzzyWord, foldChars } from './search.mjs?v=1';
 import { bindEpubLinks, safeBookUrl } from './book-links.mjs';
-import { t } from './i18n.mjs?v=30';
+import { t } from './i18n.mjs?v=31';
 
 const THEMES = {
   light: { body: { background: '#ffffff', color: '#222222' } },
@@ -234,6 +234,9 @@ export class EpubEngine {
       ? new ResizeObserver(() => this.resize())
       : null;
     this.resizeObserver?.observe(this.container);
+    // The frame around the book must not follow two fingers either (the same guard sits inside the chapter).
+    this.twoFingerGuard = (event) => { if (event.touches.length > 1 && event.cancelable) event.preventDefault(); };
+    this.container.addEventListener?.('touchmove', this.twoFingerGuard, { passive: false });
     this.rendition.on('relocated', (location) => {
       this.currentCfi = location?.start?.cfi || this.currentCfi;
       this.currentHref = location?.start?.href || this.currentHref;
@@ -314,6 +317,10 @@ export class EpubEngine {
         },
       });
       this.copyPolicyDisposers.add(dispose);
+      // Two fingers never move the page frame: the book is turned by one-finger swipes and the buttons only.
+      doc.addEventListener('touchmove', (event) => {
+        if (event.touches.length > 1 && event.cancelable) event.preventDefault();
+      }, { passive: false });
       doc.addEventListener('touchstart', (event) => {
         if (event.touches.length !== 1 || event.target.closest('a, button, input, select, textarea')) {
           start = null;
@@ -358,6 +365,7 @@ export class EpubEngine {
     for (const dispose of this.copyPolicyDisposers) dispose();
     if (this.resizeObserver) this.resizeObserver.disconnect();
     if (this.resizeHandler) window.removeEventListener('resize', this.resizeHandler);
+    if (this.twoFingerGuard) this.container.removeEventListener?.('touchmove', this.twoFingerGuard);
     try { this.rendition?.destroy(); } catch { /* noop */ }
     try { this.book?.destroy(); } catch { /* noop */ }
     this.rendition = null;
@@ -455,6 +463,20 @@ export class EpubEngine {
       end: location?.end?.cfi || null,
       href: location?.start?.href || this.currentHref || null,
     };
+  }
+
+  // True when the CFI lies between the first and last position of the page on screen.
+  // Without a known page (the layout is still settling) it answers true, so nothing vanishes by mistake.
+  isCfiOnCurrentPage(cfi) {
+    const location = this.rendition?.currentLocation?.();
+    const start = location?.start?.cfi;
+    const end = location?.end?.cfi || start;
+    const Cfi = window.ePub?.CFI;
+    if (!cfi || !start || typeof Cfi !== 'function') return true;
+    try {
+      const compare = new Cfi();
+      return compare.compare(cfi, start) >= 0 && compare.compare(cfi, end) <= 0;
+    } catch { return true; }
   }
 
   getProgress() {

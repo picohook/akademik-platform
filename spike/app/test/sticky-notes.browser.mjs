@@ -40,7 +40,7 @@ async function makeEpub() {
   zip.file('META-INF/container.xml', '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
   zip.file('OEBPS/content.opf', '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">sticky-epub</dc:identifier><dc:title>Sticky EPUB</dc:title><dc:language>en</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>');
   zip.file('OEBPS/nav.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="c1.xhtml">One</a></li></ol></nav></body></html>');
-  zip.file('OEBPS/c1.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><title>One</title></head><body><h1>Sticky EPUB chapter</h1><p id="p1">A paragraph that receives a visible sticky note and keeps its text binding.</p><p id="p2">A second paragraph.</p></body></html>');
+  zip.file('OEBPS/c1.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><title>One</title></head><body><h1>Sticky EPUB chapter</h1><p id="p1">A paragraph that receives a visible sticky note and keeps its text binding.</p><p id="p1b"></p>'+Array.from({ length: 60 }, (_, i) => `<p>Filler paragraph ${i} keeps the chapter longer than one page so the book turns pages inside it.</p>`).join('')+'<p id="p2">A second paragraph.</p></body></html>');
   return zip.generateAsync({ type: 'nodebuffer' });
 }
 
@@ -492,7 +492,10 @@ try {
       await tp.mouse.up();
       await grip.focus();
       await tp.keyboard.press('ArrowLeft');
-      await tp.waitForTimeout(3500);
+      // Each PATCH is held for 600 ms on purpose: wait for both to arrive (up to 12 s) instead of a fixed pause,
+      // so a slow or busy machine cannot turn a slow second request into a failure.
+      for (let waited = 0; seen.length < 2 && waited < 12000; waited += 200) await tp.waitForTimeout(200);
+      await tp.waitForTimeout(900);
       await tp.unroute('**/api/annotations/**');
       check(seen.length === 2, `drag+keyboard PATCHes were serialized ${JSON.stringify(seen)}`);
       check(seen.every((item) => item.status === 200) && seen[1].version === seen[0].version + 1, 'drag+keyboard used consecutive versions');
@@ -744,6 +747,9 @@ try {
     await tp.waitForTimeout(700);
     check(await tp.locator('#stickyLayer .sticky-note').count() > 0, 'closing the reader during a drag does not wedge sticky rendering');
 
+    // A finger needs a bigger corner than a mouse pointer (a touch context matches pointer: coarse).
+    const touchCorner = await tp.locator('#stickyLayer .sticky-resize').first().boundingBox();
+    check(Boolean(touchCorner) && touchCorner.width >= 44 && touchCorner.height >= 44, `the resize corner is finger-sized on a touch screen ${JSON.stringify(touchCorner)}`);
     same(touch.errors, [], 'CDP touch flow has no page errors');
     await touch.context.close();
   }
@@ -793,6 +799,110 @@ try {
     await epPage.waitForTimeout(300);
     same(await epPage.locator('#stickyLayer .sticky-note').count(), 1, 'the EPUB card survives a font-size change');
     same(ep.errors, [], 'no page errors in EPUB flow');
+
+    // ---- EPUB: a note belongs to its page, the jump badge is plain, two fingers leave the frame alone ----
+    // (same session: the login limiter allows only a few sign-ins per run)
+    const pg = epPage;
+    await pg.waitForTimeout(600);
+    // The earlier EPUB flow left its own note on this first page: count against that.
+    const base = await pg.locator('#stickyLayer .sticky-note').count();
+    await pg.locator('#stickyAddBtn').click();
+    await pg.frameLocator('#epubView iframe').locator('p').first().click();
+    await pg.locator('#stickyEditorBackdrop').waitFor({ state: 'visible' });
+    await pg.fill('#stickyText', 'Page-bound EPUB note.');
+    await pg.locator('#stickySave').click();
+    await pg.waitForTimeout(400);
+    same(await pg.locator('#stickyLayer .sticky-note').count(), base + 1, 'the EPUB note shows on the page it was made on');
+    await pg.locator('#nextPage').click();
+    await pg.waitForTimeout(900);
+    same(await pg.locator('#stickyLayer .sticky-note').count(), 0, 'paging forward in the chapter removes the note from the next page');
+    await pg.locator('#prevPage').click();
+    await pg.waitForTimeout(900);
+    same(await pg.locator('#stickyLayer .sticky-note').count(), base + 1, 'paging back brings the note back on its own page');
+
+    // Jump to the note from a page it is not on: the badge says it plainly, hides itself and keeps the target as data.
+    await pg.locator('#nextPage').click();
+    await pg.waitForTimeout(900);
+    same(await pg.locator('#stickyLayer .sticky-note').count(), 0, 'the note is off the page before the jump');
+    await pg.locator('#toggleNotes').click();
+    await pg.waitForTimeout(250);
+    await pg.locator('#notesList .note-item').first().click();
+    await pg.waitForTimeout(900);
+    same(await pg.locator('#stickyLayer .sticky-note').count(), base + 1, 'a jump from the notes list lands on the page with the note');
+    const badge = pg.locator('#epubTargetBadge');
+    same(await badge.isVisible(), true, 'the jump badge is shown after the jump');
+    const badgeText = await badge.innerText();
+    check(!/epubcfi|\/\d+\//.test(badgeText) && badgeText.length < 40, `the badge text has no raw position code ${JSON.stringify(badgeText)}`);
+    check(String(await pg.locator('#epubView').getAttribute('data-target-cfi')).startsWith('epubcfi('), 'the target position stays available as data');
+    await pg.waitForFunction(() => document.getElementById('epubTargetBadge')?.hidden === true, null, { timeout: 6000 });
+    check(true, 'the jump badge hides itself');
+
+    // The card is sized against the page on screen, so a chapter of many pages does not make it page-wide, and it can be resized.
+    const rc = pg.locator('#stickyLayer .sticky-note').last();
+    const rbox = await rc.boundingBox();
+    check(rbox.width < 600, `an EPUB note on a multi-page chapter is note-sized, not page-wide ${JSON.stringify(rbox)}`);
+    const handle = await rc.locator('.sticky-resize').boundingBox();
+    await pg.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+    await pg.mouse.down();
+    await pg.mouse.move(handle.x + handle.width / 2 - 120, handle.y + handle.height / 2 - 40, { steps: 6 });
+    await pg.mouse.up();
+    await pg.waitForTimeout(700);
+    const rbox2 = await pg.locator('#stickyLayer .sticky-note').last().boundingBox();
+    check(rbox2.width < rbox.width - 50 && rbox2.height < rbox.height - 20, `the EPUB note shrinks by its corner ${JSON.stringify({ rbox, rbox2 })}`);
+
+    // Two fingers move nothing: touchmove with two touches is cancelled in the frame and around it.
+    const guard = await pg.evaluate(() => {
+      const make = (target, count) => {
+        const view = target.ownerDocument.defaultView;
+        const touches = Array.from({ length: count }, (_, i) => new view.Touch({ identifier: i + 1, target, clientX: 100 + i * 40, clientY: 200 }));
+        const event = new view.TouchEvent('touchmove', { touches, targetTouches: touches, changedTouches: touches, bubbles: true, cancelable: true });
+        target.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      const frameDoc = document.querySelector('#epubView iframe').contentDocument;
+      const para = frameDoc.querySelector('p');
+      return { frameTwo: make(para, 2), frameOne: make(para, 1), outerTwo: make(document.getElementById('epubView'), 2), outerOne: make(document.getElementById('epubView'), 1) };
+    });
+    same(guard.frameTwo, true, 'two fingers inside the book frame are cancelled');
+    same(guard.frameOne, false, 'one finger inside the book frame is left alone');
+    same(guard.outerTwo, true, 'two fingers on the frame around the book are cancelled');
+    same(guard.outerOne, false, 'one finger on the frame around the book is left alone');
+    // A note made in the middle of the chapter shows on exactly one page, before and after the pages are cut again
+    // (font size): never on none, never on two.
+    const onPages = async () => {
+      for (let i = 0; i < 30; i += 1) await pg.locator('#prevPage').click({ delay: 20 }).then(() => pg.waitForTimeout(120));
+      await pg.waitForTimeout(500);
+      let seen = 0;
+      let pages = 0;
+      for (let i = 0; i < 30; i += 1) {
+        const cards = await pg.locator('#stickyLayer .sticky-note', { hasText: 'Boundary note.' }).count();
+        if (cards) seen += 1;
+        pages += 1;
+        await pg.locator('#nextPage').click({ delay: 20 });
+        await pg.waitForTimeout(160);
+      }
+      return { seen, pages };
+    };
+    await pg.locator('#epubSize').evaluate((el) => { el.value = '100'; el.dispatchEvent(new Event('change', { bubbles: true })); });
+    await pg.waitForTimeout(700);
+    for (let i = 0; i < 30; i += 1) await pg.locator('#prevPage').click({ delay: 20 }).then(() => pg.waitForTimeout(100));
+    for (let i = 0; i < 3; i += 1) await pg.locator('#nextPage').click({ delay: 20 }).then(() => pg.waitForTimeout(250));
+    await pg.waitForTimeout(500);
+    await pg.locator('#stickyAddBtn').click();
+    const viewBox = await pg.locator('#epubView').boundingBox();
+    await pg.mouse.click(viewBox.x + viewBox.width / 2, viewBox.y + viewBox.height / 2);
+    await pg.locator('#stickyEditorBackdrop').waitFor({ state: 'visible' });
+    await pg.fill('#stickyText', 'Boundary note.');
+    await pg.locator('#stickySave').click();
+    await pg.waitForTimeout(500);
+    same(await pg.locator('#stickyLayer .sticky-note', { hasText: 'Boundary note.' }).count(), 1, 'a note made on page 4 shows where it was made');
+    const first = await onPages();
+    same(first.seen, 1, `the mid-chapter note shows on exactly one page ${JSON.stringify(first)}`);
+    await pg.locator('#epubSize').evaluate((el) => { el.value = '140'; el.dispatchEvent(new Event('change', { bubbles: true })); });
+    await pg.waitForTimeout(900);
+    const second = await onPages();
+    same(second.seen, 1, `after the pages are cut again the note still shows on exactly one page ${JSON.stringify(second)}`);
+    same(ep.errors, [], 'no page errors in the EPUB page-bound flow');
     await ep.context.close();
   }
 
