@@ -257,21 +257,27 @@ export class EpubEngine {
       const text = contents?.window?.getSelection()?.toString() || '';
       if (text.trim()) this.onSelected({ cfiRange, text: text.trim(), contents });
     });
-    this.rendition.hooks.content.register((contents) => {
+    // epub.js hands this hook the section's document once. Safari can replace that document afterwards (the frame is
+    // re-parented or its srcdoc reloads) and then every listener below is gone while epub.js' own ones are rebuilt,
+    // so the page keeps working but touches never reach us. The watch further down hooks any document the frame
+    // shows that was not hooked yet.
+    const hookedDocs = new WeakSet();
+    const hookFrame = (doc, via) => {
+      if (!doc || hookedDocs.has(doc)) return;
+      hookedDocs.add(doc);
       let start = null;
-      const doc = contents.document;
       // Diagnostic only (?touchdebug=1): registered before anything else so a later failure cannot hide what the frame receives.
       const note = (text) => { try { this.onTouchLog?.('note', text, {}); } catch { /* diagnostic only */ } };
       if (this.onTouchLog) {
         const log = this.onTouchLog;
-        const targets = [['doc', doc], ['win', contents.window]];
+        const targets = [['doc', doc], ['win', doc.defaultView]];
         for (const [label, target] of targets) {
           if (!target) continue;
           ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'pointerdown', 'pointerup', 'pointercancel', 'gesturestart', 'gesturechange', 'gestureend', 'mousedown', 'click', 'contextmenu', 'selectionchange', 'scroll'].forEach((type) => {
             target.addEventListener(type, (event) => log(`frame-${label}`, type, event), { passive: true, capture: true });
           });
         }
-        note(`HOOK ${doc?.readyState || '?'} iframes=${this.container.querySelectorAll('iframe').length} sb=${this.container.querySelector('iframe')?.getAttribute('sandbox')}`);
+        note(`HOOK ${via} ${doc?.readyState || '?'} iframes=${this.container.querySelectorAll('iframe').length} sb=${this.container.querySelector('iframe')?.getAttribute('sandbox')}`);
       }
       // Two fingers on the book zoom the page, not the whole window (iPad): the book keeps its own text-size controls.
       try {
@@ -318,7 +324,7 @@ export class EpubEngine {
         // A chapter is served as srcdoc and epub.js replaces the whole body on every
         // pagination/resize, so only the body it hands over now can be watched. When
         // the reference moves, the next contents event observes the new one.
-        const body = contents.body || doc.body;
+        const body = doc.body;
         const embedObserver = body ? new MutationObserver(() => normalizeExternalEmbeds(doc)) : null;
         embedObserver?.observe(body, { childList: true, subtree: true });
         const dispose = bindEpubCopyPolicy(doc, {
@@ -352,7 +358,22 @@ export class EpubEngine {
         start = null;
         if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4) { this.onTouchLog?.('frame', `SWIPE ${dx < 0 ? 'next' : 'back'}`, {}); this.onSwipe(dx < 0 ? 1 : -1); }
       }, { passive: true });
-    });
+    };
+    this.rendition.hooks.content.register((contents) => hookFrame(contents.document, 'hook'));
+    this.frameWatch = setInterval(() => {
+      if (this.disposed) return;
+      for (const frame of this.container.querySelectorAll('iframe')) {
+        let live = null;
+        try { live = frame.contentDocument; } catch { /* not reachable */ }
+        if (live && !hookedDocs.has(live)) hookFrame(live, 'watch');
+      }
+      if (this.onTouchLog && !this.docMismatchNoted) {
+        const lives = [...this.container.querySelectorAll('iframe')].map((frame) => { try { return frame.contentDocument; } catch { return null; } });
+        const known = (this.rendition?.getContents() || []).map((contents) => contents.document);
+        if (known.some((doc) => !lives.includes(doc))) { this.docMismatchNoted = true; this.onTouchLog('note', 'DOC MISMATCH: epub.js document is not the frame document', {}); }
+      }
+    }, 400);
+
     await this.rendition.display(initialCfi || undefined);
     this.resize();
     const navigation = await this.book.loaded.navigation;
@@ -374,6 +395,7 @@ export class EpubEngine {
 
   destroy() {
     this.disposed = true;
+    if (this.frameWatch) clearInterval(this.frameWatch);
     this.clearTargetAnnotation();
     if (this.targetRenderHandler && this.rendition) {
       try { this.rendition.off('rendered', this.targetRenderHandler); } catch { /* noop */ }
