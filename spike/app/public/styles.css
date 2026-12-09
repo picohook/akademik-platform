@@ -311,6 +311,8 @@ main { max-width: 1180px; margin: 0 auto; padding: 34px 28px 80px; }
 }
 .epub-view[hidden] { display: none; }
 .epub-view iframe { border: 0; max-width: 100%; }
+/* The book is turned by one-finger swipes and pinched by two: the browser never pans or zooms it (iPad moved the whole app). */
+.epub-view, .epub-view * { touch-action: none; }
 .reader.epub-mode #fitToggle,
 .reader.epub-mode #rotateBtn,
 .reader.epub-mode #spreadBtn,
@@ -751,8 +753,6 @@ main { max-width: 1180px; margin: 0 auto; padding: 34px 28px 80px; }
 /* Variant controls stay within the card and the reader title on narrow screens. */
 .variant-picker { display: grid; gap: 4px; margin: 8px 0; min-width: 0; font-size: 12px; }
 .variant-select { width: 100%; min-width: 0; max-width: 100%; padding: 7px; border: 1px solid #aaa; border-radius: 6px; color: #222; background: #fff; }
-#readerVariants { max-width: 320px; }
-#readerVariants[hidden] { display: none; }
 
 .pdf-link-layer { position: absolute; inset: 0; pointer-events: none; z-index: 2; overflow: hidden; }
 .pdf-link-layer .pdf-link { position: absolute; display: block; pointer-events: auto; padding: 0; margin: 0; border: 0; border-radius: 2px; background: transparent; cursor: pointer; }
@@ -1044,45 +1044,59 @@ html[data-edition="institution"][data-design="classic"] .lr-endorsement.lr-insti
 .sticky-layer { position: absolute; inset: 0; z-index: 12; pointer-events: none; }
 .sticky-layer[hidden] { display: none; }
 .sticky-note {
-  --sticky-bg: #fff3b0;
+  --sticky-bg: #fdf0a6;
+  --sticky-paper: var(--sticky-bg);
   position: absolute; z-index: 1; display: flex; flex-direction: column;
   min-width: 96px; min-height: 56px; max-width: 100%; max-height: 100%;
-  overflow: hidden; padding: 0; border: 1px solid rgba(60, 50, 20, .16); border-radius: 3px 3px 10px 3px;
-  background: var(--sticky-bg); color: #2b2618; text-align: left;
-  box-shadow: 0 7px 14px rgba(35, 28, 12, .16), 0 1px 2px rgba(35, 28, 12, .14);
+  overflow: hidden; padding: 0; border: 0; border-radius: 0; isolation: isolate;
+  background: transparent; color: #3a3322; text-align: left;
+  /* The shadow follows the paper's real outline (cut corner included), not the card's rectangle. */
+  filter: drop-shadow(0 9px 8px rgba(35, 28, 12, .20)) drop-shadow(0 1px 1.5px rgba(35, 28, 12, .22));
   pointer-events: auto; cursor: pointer; font: inherit;
 }
-.sticky-note::after { content: ''; position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; background: linear-gradient(135deg, transparent 49%, rgba(0,0,0,.13) 50%); border-radius: 0 0 9px 0; pointer-events: none; }
+/* The paper: a soft top-to-bottom shade with the bottom-right corner cut off for the fold. */
+.sticky-note::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(255,255,255,.34) 0, rgba(255,255,255,0) 26%, rgba(120,90,10,.07) 100%),
+    var(--sticky-paper);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 22px), calc(100% - 22px) 100%, 0 100%);
+}
+/* The folded-up flap of the corner. */
+.sticky-note::after {
+  content: ''; position: absolute; right: 0; bottom: 0; width: 22px; height: 22px; pointer-events: none;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--sticky-paper) 70%, #fff) 0%, color-mix(in srgb, var(--sticky-paper) 80%, #6b5a1e) 100%);
+  clip-path: polygon(0 0, 100% 0, 0 100%);
+}
 .sticky-note.yellow { --sticky-bg: #fff3b0; }
 .sticky-note.green { --sticky-bg: #d9f2d0; }
 .sticky-note.blue { --sticky-bg: #d7e9ff; }
 .sticky-note.pink { --sticky-bg: #ffe0ec; }
 .sticky-note.lavender { --sticky-bg: #e9ddff; }
 .sticky-note.cream { --sticky-bg: #f7e8cf; }
-.sticky-note.translucent { background: color-mix(in srgb, var(--sticky-bg) 58%, transparent); }
+.sticky-note.translucent { --sticky-paper: color-mix(in srgb, var(--sticky-bg) 58%, transparent); }
 .sticky-note.translucent .sticky-body { color: #2b2618; }
 .sticky-note.draft { outline: 2px dashed var(--accent); outline-offset: 2px; }
 .sticky-note:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .sticky-note.active { z-index: 3; }
 .sticky-note.dragging, .sticky-note.resizing { cursor: grabbing; user-select: none; }
-.sticky-grip { display: block; flex: 0 0 24px; width: 100%; min-height: 24px; padding: 0; border: 0; border-bottom: 1px solid rgba(60,50,20,.09); border-radius: 0; background: transparent; cursor: grab; touch-action: none; }
+.sticky-grip { display: block; flex: 0 0 24px; width: 100%; min-height: 24px; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: grab; touch-action: none; }
 .sticky-grip:focus-visible, .sticky-resize:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .sticky-grip:active, .sticky-note.dragging .sticky-grip { cursor: grabbing; }
-.sticky-resize { position: absolute; right: 0; bottom: 0; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 0 0 9px 0; background: transparent; cursor: nwse-resize; touch-action: none; }
-.sticky-resize::before { content: ''; position: absolute; right: 5px; bottom: 5px; width: 11px; height: 11px; border-right: 2px solid #74664e; border-bottom: 2px solid #74664e; border-radius: 0 0 3px 0; pointer-events: none; }
+.sticky-resize { position: absolute; right: 0; bottom: 0; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: nwse-resize; touch-action: none; }
 .sticky-note.resizing .sticky-resize { cursor: grabbing; }
 /* A finger needs a bigger corner than a mouse pointer. */
 @media (pointer: coarse) {
   .sticky-resize { width: 44px; height: 44px; }
-  .sticky-resize::before { right: 7px; bottom: 7px; width: 18px; height: 18px; border-right-width: 3px; border-bottom-width: 3px; }
-  .sticky-note::after { width: 26px; height: 26px; }
   .sticky-body { padding-right: 40px; }
 }
-.sticky-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 6px 30px 6px 10px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.32; }
+.sticky-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0 30px 14px 16px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: 'Iowan Old Style', 'Palatino Linotype', Charter, Georgia, serif; font-size: 14px; line-height: 1.38; }
 .sticky-body:empty::before { content: attr(data-empty); color: #786c52; }
-.sticky-pin { position: absolute; right: 7px; top: 4px; font-size: 16px; line-height: 1; pointer-events: none; filter: drop-shadow(0 1px 1px #0003); }
-.sticky-note.translucent .sticky-grip { border-bottom-color: rgba(60,50,20,.18); }
-[data-theme="dark"] .sticky-note { color: #241f16; box-shadow: 0 7px 16px rgba(0,0,0,.34); }
+.sticky-pin { position: absolute; right: 9px; top: 5px; width: 13px; height: 13px; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle at 34% 30%, #ff9a8d 0, #e0382b 48%, #8f1d14 100%);
+  box-shadow: 0 2px 2.5px rgba(0, 0, 0, .38), inset 0 -1px 1px rgba(0, 0, 0, .25); }
+.sticky-pin::after { content: ''; position: absolute; left: 3px; top: 10px; width: 2px; height: 7px; border-radius: 0 0 2px 2px; background: linear-gradient(90deg, #d9dde1, #8b9096); transform: rotate(32deg); transform-origin: 50% 0; z-index: -1; }
+[data-theme="dark"] .sticky-note { color: #2c2616; filter: drop-shadow(0 9px 9px rgba(0, 0, 0, .46)) drop-shadow(0 1px 1.5px rgba(0, 0, 0, .4)); }
 .sticky-placing .textLayer { cursor: crosshair; }
 .sticky-placing .page-wrap, .sticky-placing .epub-view { outline: 2px dashed var(--accent); outline-offset: -3px; }
 .sticky-editor-backdrop { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; padding: 16px; background: rgba(20, 18, 14, .48); }

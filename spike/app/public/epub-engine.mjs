@@ -181,7 +181,7 @@ export function bindEpubCopyPolicy(doc, {
 }
 
 export class EpubEngine {
-  constructor(container, { onRelocated, onRendered, onSelected, onDeselected, onSwipe, canCopy, onCopyBlocked, onSelectionTools, onEscape } = {}) {
+  constructor(container, { onRelocated, onRendered, onSelected, onDeselected, onSwipe, onPinch, canCopy, onCopyBlocked, onSelectionTools, onEscape } = {}) {
     this.container = container;
     this.onRelocated = onRelocated || (() => {});
     this.onRendered = onRendered || (() => {});
@@ -190,6 +190,7 @@ export class EpubEngine {
     this.onSelectionTools = onSelectionTools || (() => {});
     this.onEscape = onEscape || (() => {});
     this.onSwipe = onSwipe || (() => {});
+    this.onPinch = onPinch || (() => {});
     this.canCopy = canCopy || (() => true);
     this.onCopyBlocked = onCopyBlocked || (() => {});
     this.copyPolicyDisposers = new Set();
@@ -234,9 +235,8 @@ export class EpubEngine {
       ? new ResizeObserver(() => this.resize())
       : null;
     this.resizeObserver?.observe(this.container);
-    // The frame around the book must not follow two fingers either (the same guard sits inside the chapter).
-    this.twoFingerGuard = (event) => { if (event.touches.length > 1 && event.cancelable) event.preventDefault(); };
-    this.container.addEventListener?.('touchmove', this.twoFingerGuard, { passive: false });
+    // The frame around the book follows two fingers no more than the chapter does (same gesture, same owner).
+    this.disposePinch = typeof this.container.addEventListener === 'function' ? this.bindPinch(this.container) : null;
     this.rendition.on('relocated', (location) => {
       this.currentCfi = location?.start?.cfi || this.currentCfi;
       this.currentHref = location?.start?.href || this.currentHref;
@@ -260,7 +260,7 @@ export class EpubEngine {
       // Two fingers on the book zoom the page, not the whole window (iPad): the book keeps its own text-size controls.
       try {
         const noZoom = doc.createElement('style');
-        noZoom.textContent = 'html { touch-action: pan-x pan-y; }';
+        noZoom.textContent = 'html, body { touch-action: none; }';
         (doc.head || doc.documentElement).appendChild(noZoom);
         for (const type of ['gesturestart', 'gesturechange']) doc.addEventListener(type, (event) => event.preventDefault());
       } catch { /* a closed section */ }
@@ -317,10 +317,9 @@ export class EpubEngine {
         },
       });
       this.copyPolicyDisposers.add(dispose);
-      // Two fingers never move the page frame: the book is turned by one-finger swipes and the buttons only.
-      doc.addEventListener('touchmove', (event) => {
-        if (event.touches.length > 1 && event.cancelable) event.preventDefault();
-      }, { passive: false });
+      // Two fingers never move the page frame or the app: they pinch the text size, as they pinch the page in a PDF.
+      // The browser gets no say (touch-action: none here and on the frame), so the gesture is ours from the first finger.
+      this.bindPinch(doc, () => { start = null; });
       doc.addEventListener('touchstart', (event) => {
         if (event.touches.length !== 1 || event.target.closest('a, button, input, select, textarea')) {
           start = null;
@@ -365,7 +364,7 @@ export class EpubEngine {
     for (const dispose of this.copyPolicyDisposers) dispose();
     if (this.resizeObserver) this.resizeObserver.disconnect();
     if (this.resizeHandler) window.removeEventListener('resize', this.resizeHandler);
-    if (this.twoFingerGuard) this.container.removeEventListener?.('touchmove', this.twoFingerGuard);
+    this.disposePinch?.();
     try { this.rendition?.destroy(); } catch { /* noop */ }
     try { this.book?.destroy(); } catch { /* noop */ }
     this.rendition = null;
@@ -462,6 +461,39 @@ export class EpubEngine {
       start: location?.start?.cfi || this.currentCfi || null,
       end: location?.end?.cfi || null,
       href: location?.start?.href || this.currentHref || null,
+    };
+  }
+
+  // Two fingers on `target` pinch the text size. The browser's own pan/zoom is cancelled from the first extra finger.
+  bindPinch(target, onBegin = () => {}) {
+    const span = (touches) => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+    let pinching = false;
+    const cancel = (event) => { if (event.cancelable) event.preventDefault(); };
+    const down = (event) => {
+      if (event.touches.length < 2) return;
+      cancel(event);
+      onBegin();
+      if (!pinching) { pinching = true; this.onPinch({ phase: 'start', span: span(event.touches) }); }
+    };
+    const move = (event) => {
+      if (event.touches.length < 2) return;
+      cancel(event);
+      if (pinching) this.onPinch({ phase: 'move', span: span(event.touches) });
+    };
+    const up = (event) => {
+      if (!pinching || event.touches.length >= 2) return;
+      pinching = false;
+      this.onPinch({ phase: 'end' });
+    };
+    target.addEventListener('touchstart', down, { passive: false });
+    target.addEventListener('touchmove', move, { passive: false });
+    target.addEventListener('touchend', up, { passive: true });
+    target.addEventListener('touchcancel', up, { passive: true });
+    return () => {
+      target.removeEventListener('touchstart', down);
+      target.removeEventListener('touchmove', move);
+      target.removeEventListener('touchend', up);
+      target.removeEventListener('touchcancel', up);
     };
   }
 
