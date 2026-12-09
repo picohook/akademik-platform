@@ -136,7 +136,9 @@
 // v87: a sticky note looks like a real paper note (folded corner, pin, soft shadow, no divider line or black corner mark),
 // two fingers on an EPUB pinch the text size like a PDF page instead of moving the app, and the reader no longer shows the
 // extra language row for two-language books (app.js, epub-engine.mjs, index.html, styles.css): a cached v86 shell would keep the old ones.
-const CACHE = 'akademik-shell-v87';
+// v88: iPad EPUB one-finger swipes are restored by returning to the v186 touch path; app two-finger text pinch is
+// removed for now (app.js, epub-engine.mjs, styles.css): a cached v87 shell would keep the touch-action:none frame.
+const CACHE = 'akademik-shell-v88';
 const SHELL = [
   '/',
   '/styles.css',

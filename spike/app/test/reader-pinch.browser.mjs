@@ -155,8 +155,23 @@ try {
       return { touch: getComputedStyle(doc.documentElement).touchAction, prevented: event.defaultPrevented };
     });
     const inside = await frame();
-    same(inside.touch, 'none', 'epub: the book\'s frame owns the two-finger gesture (app pinch, not window zoom/move)');
+    same(inside.touch, 'pan-x pan-y', 'epub: the book keeps the v186 touch-action for one-finger page turns');
     check(inside.prevented, 'epub: the pinch gesture inside the book\'s frame is stopped');
+    // One finger must still turn the book after returning to the v186 touch-action path.
+    const beforeSwipe = await page.locator('#footerLocation').textContent();
+    await page.evaluate(() => {
+      const doc = document.querySelector('#epubView iframe').contentDocument;
+      const host = doc.body;
+      const view = host.ownerDocument.defaultView;
+      const touch = (x) => new view.Touch({ identifier: 1, target: host, clientX: x, clientY: 300 });
+      const fire = (type, touches, changed) => host.dispatchEvent(new view.TouchEvent(type, {
+        touches, targetTouches: touches, changedTouches: changed, bubbles: true, cancelable: true,
+      }));
+      fire('touchstart', [touch(320)], [touch(320)]);
+      fire('touchend', [], [touch(100)]);
+    });
+    await page.waitForTimeout(900);
+    check((await page.locator('#footerLocation').textContent()) !== beforeSwipe, 'epub: one-finger swipe still turns the page');
     await context.close();
   }
 

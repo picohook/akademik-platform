@@ -5092,7 +5092,6 @@ async function openEpubBook(book, options = {}) {
         hlBar.hidden = true;
       },
       onSwipe: (delta) => changePage(delta),
-      onPinch: (event) => epubPinch(event),
     });
     state.epubEngine = engine;
     let source = offlineBlob ? await offlineBlob.arrayBuffer() : `/api/books/${encodeURIComponent(bookRequestId(book))}/book.epub`;
@@ -5333,10 +5332,6 @@ async function openBook(book, options = {}) {
 async function closeReader() {
   closeReaderMenus({ focus: false });
   resetStickyDrags();
-  // A pinch that never ended (the reader closed mid-gesture) must not leave the book scaled or the notes hidden.
-  epubPinchState.k = 1;
-  if (epubView) { epubView.style.transform = ''; epubView.style.transformOrigin = ''; }
-  stickyLayer.style.visibility = '';
   stickyConfirmed.clear();
   resetTranslationPanel({ close: true });
   closeAiPanel();
@@ -5909,31 +5904,6 @@ function changePage(delta) {
   goToPage(state.page + delta * (state.scrollMode ? 1 : state.twoPage ? 2 : 1));
 }
 
-// Two fingers on an EPUB pinch the text size, the way they pinch the page in a PDF; the app itself never moves.
-// While the fingers are down the book scales live; on release the text is set again at the new size (steps of 10 %).
-const epubPinchState = { span: 0, size: 100, k: 1 };
-function epubPinch(event) {
-  if (event.phase === 'start') {
-    epubPinchState.span = event.span || 1;
-    epubPinchState.size = state.epubFontSize;
-    epubPinchState.k = 1;
-    stickyLayer.style.visibility = 'hidden';
-    return;
-  }
-  if (event.phase === 'move') {
-    const raw = event.span / (epubPinchState.span || 1);
-    epubPinchState.k = Math.min(200 / epubPinchState.size, Math.max(70 / epubPinchState.size, raw));
-    epubView.style.transformOrigin = '50% 50%';
-    epubView.style.transform = `scale(${epubPinchState.k})`;
-    return;
-  }
-  epubView.style.transform = '';
-  epubView.style.transformOrigin = '';
-  stickyLayer.style.visibility = '';
-  const next = Math.min(200, Math.max(70, Math.round(epubPinchState.size * epubPinchState.k / 10) * 10));
-  epubPinchState.k = 1;
-  if (next !== state.epubFontSize) { applyEpubFontSize(next); }
-}
 // The margins around the book: two fingers there must not move the app either.
 pageArea.addEventListener('touchmove', (event) => {
   if (state.epubMode && !reader.hidden && event.touches.length > 1 && event.cancelable) event.preventDefault();
