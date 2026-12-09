@@ -5923,8 +5923,11 @@ function touchDebugOn() {
   } catch { return false; }
 }
 const touchDebugState = { box: null, lines: [], counts: {}, moveAt: 0 };
+function touchDebugNote(text) {
+  touchDebugLog('note', text, {});
+}
 function touchDebugLog(where, type, event) {
-  if (type === 'touchmove' || type === 'pointermove') {
+  if (type === 'touchmove' || type === 'pointermove' || type === 'gesturechange' || type.startsWith('PINCH move')) {
     const now = Date.now();
     if (now - touchDebugState.moveAt < 250) { touchDebugState.counts[`${where} ${type}`] = (touchDebugState.counts[`${where} ${type}`] || 0) + 1; return; }
     touchDebugState.moveAt = now;
@@ -5952,11 +5955,11 @@ if (touchDebugOn()) {
 }
 const epubPinchState = { span: 0, size: 100, k: 1 };
 function epubPinch(event) {
-  if (event.phase !== 'move' && touchDebugOn()) touchDebugLog('pinch', event.phase, {});
   if (event.phase === 'start') {
     epubPinchState.span = event.span || 1;
     epubPinchState.size = state.epubFontSize;
     epubPinchState.k = 1;
+    if (touchDebugOn()) touchDebugNote(`PINCH start size=${epubPinchState.size} span=${Math.round(epubPinchState.span)}`);
     stickyLayer.style.visibility = 'hidden';
     return;
   }
@@ -5965,12 +5968,14 @@ function epubPinch(event) {
     epubPinchState.k = Math.min(200 / epubPinchState.size, Math.max(70 / epubPinchState.size, raw));
     epubView.style.transformOrigin = '50% 50%';
     epubView.style.transform = `scale(${epubPinchState.k})`;
+    if (touchDebugOn()) touchDebugNote(`PINCH move k=${epubPinchState.k.toFixed(2)} span=${Math.round(event.span)}`);
     return;
   }
   epubView.style.transform = '';
   epubView.style.transformOrigin = '';
   stickyLayer.style.visibility = '';
   const next = Math.min(200, Math.max(70, Math.round(epubPinchState.size * epubPinchState.k / 10) * 10));
+  if (touchDebugOn()) touchDebugNote(`PINCH end k=${epubPinchState.k.toFixed(2)} size=${epubPinchState.size} next=${next} now=${state.epubFontSize}`);
   epubPinchState.k = 1;
   if (next !== state.epubFontSize) { applyEpubFontSize(next); }
 }
