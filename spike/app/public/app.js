@@ -6743,6 +6743,9 @@ stickyEditorBackdrop.addEventListener('keydown', (event) => {
 });
 pageArea.addEventListener('click', (event) => {
   if (!state.stickyPlacement || event.target.closest?.('.sticky-note, .sticky-editor, .sticky-editor-backdrop')) return;
+  // A PDF link or an EPUB link must not open a new window while the page is waiting for a note position.
+  if (event.cancelable) event.preventDefault();
+  event.stopPropagation();
   placeStickyAtPoint(event);
 });
 pageArea.addEventListener('keydown', (event) => {
@@ -6817,6 +6820,14 @@ document.addEventListener('selectionchange', () => {
   clearTimeout(touchSelectionTimer);
   if (touchSelecting()) touchSelectionTimer = setTimeout(openSettledPdfSelection, 600);
 });
+// Safari can end a PDF finger selection without a selectionchange the page sees in time. Re-check after
+// the touch itself; openSettledPdfSelection still ignores a collapsed or non-text selection.
+document.addEventListener('touchend', (event) => {
+  if (state.epubMode || reader.hidden) return;
+  if (!event.target?.closest?.('.textLayer')) return;
+  clearTimeout(touchSelectionTimer);
+  touchSelectionTimer = setTimeout(openSettledPdfSelection, 320);
+}, { passive: true, capture: true });
 
 // An EPUB chapter is a sandboxed frame without scripts; WebKit does not deliver its selection events, so on a
 // touch screen the page reads the frame's selection itself. It opens the bar once per settled selection, and

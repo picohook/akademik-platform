@@ -144,7 +144,9 @@
 // sticky-note placement; a cached v89 shell would keep the native page zoom and miss taps.
 // v91: the bridge forwards chapter selection to the highlight bar and suppresses a chapter link
 // while sticky-note placement is active; a cached v90 shell would keep both failures.
-const CACHE = 'akademik-shell-v91';
+// v92: PDF finger selections re-check after touchend, and sticky placement prevents the PDF link
+// from opening a window; a cached v91 shell would keep both.
+const CACHE = 'akademik-shell-v92';
 const SHELL = [
   '/',
   '/styles.css',
