@@ -150,7 +150,9 @@
 // recover a selection that WebKit reports late; a cached v92 shell would still jump/reset.
 // v94: annotation IDs fall back when crypto.randomUUID is absent on plain-HTTP iPads; a cached v93
 // shell would still fail every highlight/note save with "Vurgu kaydedilemedi".
-const CACHE = 'akademik-shell-v94';
+// v95: the iPad-validated EPUB bridge is the default (?epubbridge=0 opts into the old fallback),
+// and bridge selection only fires for a recent touch; a cached v94 shell would still require the flag.
+const CACHE = 'akademik-shell-v95';
 const SHELL = [
   '/',
   '/styles.css',

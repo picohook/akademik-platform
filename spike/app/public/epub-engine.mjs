@@ -27,12 +27,14 @@ const EPUB_TOUCH_BRIDGE = `<script nonce="${EPUB_TOUCH_NONCE}">(() => {
   let pinching = false;
   let moved = false;
   let stickyTap = false;
+  let lastTouchAt = 0;
   const span = (touches) => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
   const send = (phase, extra = {}) => parent.postMessage({ kind: 'epub-touch', phase, ...extra }, '*');
   for (const type of ['gesturestart', 'gesturechange']) {
     document.addEventListener(type, (event) => event.preventDefault(), { passive: false, capture: true });
   }
   document.addEventListener('touchstart', (event) => {
+    lastTouchAt = Date.now();
     if (event.touches.length >= 2) {
       if (event.cancelable) event.preventDefault();
       pinching = true; start = null; moved = false;
@@ -91,6 +93,7 @@ const EPUB_TOUCH_BRIDGE = `<script nonce="${EPUB_TOUCH_NONCE}">(() => {
   document.addEventListener('selectionchange', () => {
     clearTimeout(selectionTimer);
     selectionTimer = setTimeout(() => {
+      if (Date.now() - lastTouchAt > 1500) return;
       const selection = document.getSelection();
       if (selection && !selection.isCollapsed && String(selection).trim()) send('selection');
     }, 500);
@@ -481,12 +484,12 @@ export class EpubEngine {
         },
       });
       this.copyPolicyDisposers.add(dispose);
-      // The bridge owns touches inside the chapter. Without the bridge, keep v186's one-finger swipe
-      // and two-finger guard exactly as they were.
+      // Keep the gesture guard even in bridge mode: it also covers a synthetic/older touchmove that
+      // arrives before the bridge has seen a touchstart.
+      doc.addEventListener('touchmove', (event) => {
+        if (event.touches.length > 1 && event.cancelable) event.preventDefault();
+      }, { passive: false });
       if (!this.touchBridge) {
-        doc.addEventListener('touchmove', (event) => {
-          if (event.touches.length > 1 && event.cancelable) event.preventDefault();
-        }, { passive: false });
         doc.addEventListener('touchstart', (event) => {
           if (event.touches.length !== 1 || event.target.closest('a, button, input, select, textarea')) {
             start = null;

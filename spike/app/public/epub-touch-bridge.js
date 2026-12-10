@@ -7,6 +7,7 @@
   let pinching = false;
   let moved = false;
   let stickyTap = false;
+  let lastTouchAt = 0;
   const span = (touches) => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
   const send = (phase, extra = {}) => parent.postMessage({ kind: 'epub-touch', phase, ...extra }, '*');
   // iOS can start a native page zoom before touchmove gets a chance to cancel; stop the gesture itself.
@@ -15,6 +16,7 @@
   }
 
   document.addEventListener('touchstart', (event) => {
+    lastTouchAt = Date.now();
     if (event.touches.length >= 2) {
       if (event.cancelable) event.preventDefault();
       pinching = true;
@@ -84,6 +86,8 @@
   document.addEventListener('selectionchange', () => {
     clearTimeout(selectionTimer);
     selectionTimer = setTimeout(() => {
+      // A mouse selection on a touch laptop is handled by the engine's own selected event.
+      if (Date.now() - lastTouchAt > 1500) return;
       const selection = document.getSelection();
       if (selection && !selection.isCollapsed && String(selection).trim()) send('selection');
     }, 500);

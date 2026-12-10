@@ -5938,15 +5938,14 @@ function changePage(delta) {
   goToPage(state.page + delta * (state.scrollMode ? 1 : state.twoPage ? 2 : 1));
 }
 
-// The EPUB touch bridge is opt-in while it is validated on a real iPad: ?epubbridge=1 turns it on,
-// ?epubbridge=0 turns it off; otherwise the v186 one-finger fallback is used.
+// The iPad-validated bridge is the default. ?epubbridge=0 opts back into the v186 fallback.
 function epubBridgeOn() {
   try {
     const query = new URLSearchParams(location.search).get('epubbridge');
     if (query === '1') localStorage.setItem('lr-epub-bridge', '1');
-    if (query === '0') localStorage.removeItem('lr-epub-bridge');
-    return localStorage.getItem('lr-epub-bridge') === '1';
-  } catch { return false; }
+    if (query === '0') localStorage.setItem('lr-epub-bridge', '0');
+    return localStorage.getItem('lr-epub-bridge') !== '0';
+  } catch { return true; }
 }
 // Persist the flag before login can navigate away from the query string.
 epubBridgeOn();
