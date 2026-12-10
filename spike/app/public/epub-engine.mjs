@@ -314,7 +314,7 @@ export function bindEpubCopyPolicy(doc, {
 }
 
 export class EpubEngine {
-  constructor(container, { onRelocated, onRendered, onSelected, onDeselected, onSwipe, onPinch, onTap, onSelectionPing, canCopy, onCopyBlocked, onSelectionTools, onEscape, touchBridge = false } = {}) {
+  constructor(container, { onRelocated, onRendered, onSelected, onDeselected, onSwipe, onPinch, onTap, onSelectionPing, canCopy, onCopyBlocked, onSelectionTools, onEscape, touchBridge = false, fontSize = 100 } = {}) {
     this.container = container;
     this.onRelocated = onRelocated || (() => {});
     this.onRendered = onRendered || (() => {});
@@ -329,6 +329,7 @@ export class EpubEngine {
     this.canCopy = canCopy || (() => true);
     this.onCopyBlocked = onCopyBlocked || (() => {});
     this.touchBridge = Boolean(touchBridge) && installEpubBridge();
+    this.fontSize = Math.min(200, Math.max(70, Number(fontSize) || 100));
     this.touchMessageHandler = null;
     this.copyPolicyDisposers = new Set();
     this.book = null;
@@ -372,6 +373,8 @@ export class EpubEngine {
       ? new ResizeObserver(() => this.resize())
       : null;
     this.resizeObserver?.observe(this.container);
+    // Apply the saved size before the first page is painted, so opening a book cannot jump from 100%.
+    this.setFontSize(this.fontSize);
     // The frame around the book never follows two fingers; the bridge owns touches inside the chapter.
     this.twoFingerGuard = (event) => { if (event.touches.length > 1 && event.cancelable) event.preventDefault(); };
     this.container.addEventListener?.('touchmove', this.twoFingerGuard, { passive: false });
@@ -912,6 +915,7 @@ export class EpubEngine {
   }
 
   setFontSize(percent) {
-    this.rendition?.themes.fontSize(`${Math.min(200, Math.max(70, percent))}%`);
+    this.fontSize = Math.min(200, Math.max(70, Number(percent) || 100));
+    this.rendition?.themes.fontSize(`${this.fontSize}%`);
   }
 }

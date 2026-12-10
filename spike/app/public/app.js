@@ -5101,6 +5101,7 @@ async function openEpubBook(book, options = {}) {
         } catch { /* the chapter is being replaced */ }
       },
       touchBridge: epubBridgeOn(),
+      fontSize: storedEpubFontSize(book.id),
     });
     state.epubEngine = engine;
     let source = offlineBlob ? await offlineBlob.arrayBuffer() : `/api/books/${encodeURIComponent(bookRequestId(book))}/book.epub`;
@@ -5855,8 +5856,27 @@ async function saveLocalReaderAnnotation({ assetId, anchor, color, selectedText,
 }
 
 async function saveHighlight() {
-  if (state.epubSelection) return saveEpubHighlight();
-  if (!state.pending || !state.book || selectionSaving) return;
+  if (selectionSaving) return;
+  if (state.epubMode) {
+    // A tap on the bar can outlive the chapter's native selection event; recover it once.
+    if (!state.epubSelection) {
+      try {
+        const selected = state.epubEngine?.getSelection();
+        if (selected) handleEpubSelection(selected);
+      } catch { /* the chapter is being replaced */ }
+    }
+    if (state.epubSelection) return saveEpubHighlight();
+    toast(t('Önce metin seçin'));
+    return;
+  }
+  if (!state.pending) {
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && selection.anchorNode) onSelection(paneForNode(selection.anchorNode));
+  }
+  if (!state.pending || !state.book) {
+    if (!state.pending) toast(t('Önce metin seçin'));
+    return;
+  }
   const pending = state.pending;
   const key = selectionKey();
   setSelectionBusy(true);

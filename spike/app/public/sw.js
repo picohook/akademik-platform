@@ -146,7 +146,9 @@
 // while sticky-note placement is active; a cached v90 shell would keep both failures.
 // v92: PDF finger selections re-check after touchend, and sticky placement prevents the PDF link
 // from opening a window; a cached v91 shell would keep both.
-const CACHE = 'akademik-shell-v92';
+// v93: the saved EPUB font size is applied before the first page paints, and a highlight tap can
+// recover a selection that WebKit reports late; a cached v92 shell would still jump/reset.
+const CACHE = 'akademik-shell-v93';
 const SHELL = [
   '/',
   '/styles.css',
