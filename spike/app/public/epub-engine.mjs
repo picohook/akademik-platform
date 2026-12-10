@@ -7,20 +7,27 @@ import { bindEpubLinks, safeBookUrl } from './book-links.mjs';
 import { t } from './i18n.mjs?v=31';
 
 // The chapter frame is sandboxed without scripts today, which is why WebKit does not deliver
-// touch events to listeners the parent installs inside it. The opt-in bridge keeps the sandbox,
-// enables script execution only so those listeners receive events, and blocks every script with CSP.
-const EPUB_TOUCH_NONCE = (() => {
+// touch events to listeners the parent installs inside it. The bridge keeps the sandbox,
+// enables script execution only so those listeners receive events, and blocks every script
+// except the bridge itself with a nonce-only CSP. A chapter gets its own nonce; the frame is
+// never allowed to reach a script under 'self' (a book could otherwise load /app.js).
+function createEpubTouchNonce() {
   try {
     const bytes = new Uint8Array(16);
-    crypto.getRandomValues(bytes);
+    if (!globalThis.crypto?.getRandomValues) return '';
+    globalThis.crypto.getRandomValues(bytes);
     return Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('');
-  } catch { return `epub-${Math.random().toString(36).slice(2)}`; }
-})();
-const EPUB_TOUCH_CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src * data: blob:; style-src 'unsafe-inline' *; font-src * data:; media-src * data: blob:; script-src 'self' 'nonce-${EPUB_TOUCH_NONCE}'; object-src 'none'; frame-src 'none';">`;
+  } catch { return ''; }
+}
+function epubTouchCsp(nonce) {
+  return `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src * data: blob:; style-src 'unsafe-inline' *; font-src * data:; media-src * data: blob:; script-src 'nonce-${nonce}'; object-src 'none'; frame-src 'none';">`;
+}
+function epubTouchTag(nonce) {
+  return `<script nonce="${nonce}" src="/epub-touch-bridge.js"></script>`;
+}
 // Safari only ran the external nonce script reliably in the app; the inline copy is a second
 // delivery path and exits immediately if the external file already installed the bridge.
-const EPUB_TOUCH_BRIDGE_TAG = `<script nonce="${EPUB_TOUCH_NONCE}" src="/epub-touch-bridge.js"></script>`;
-const EPUB_TOUCH_BRIDGE = `<script nonce="${EPUB_TOUCH_NONCE}">(() => {
+const EPUB_TOUCH_BRIDGE = `<script nonce="__EPUB_TOUCH_NONCE__">(() => {
   if (window.__epubTouchBridge) return;
   window.__epubTouchBridge = true;
   let start = null;
@@ -103,22 +110,39 @@ const EPUB_TOUCH_BRIDGE = `<script nonce="${EPUB_TOUCH_NONCE}">(() => {
 let bridgeUsers = 0;
 let bridgeSrcdocDescriptor = null;
 
-function hardenEpubSrcdoc(value) {
-  let html = String(value || '');
-  // Defense in depth: the CSP is authoritative, but publisher scripts and inline handlers
-  // are removed before the frame sees the document too.
-  html = html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '');
-  html = html.replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-  const injection = EPUB_TOUCH_CSP + EPUB_TOUCH_BRIDGE_TAG + EPUB_TOUCH_BRIDGE;
+function insertEpubHead(html, injection) {
   if (/<head\b[^>]*>/i.test(html)) return html.replace(/<head\b[^>]*>/i, (tag) => tag + injection);
   if (/<html\b[^>]*>/i.test(html)) return html.replace(/<html\b[^>]*>/i, (tag) => `${tag}<head>${injection}</head>`);
   return injection + html;
+}
+
+function hardenEpubSrcdoc(value) {
+  let html = String(value || '');
+  // Defense in depth: the CSP is authoritative, but publisher scripts and inline handlers
+  // are removed before the frame sees the document too. Remove complete script blocks first,
+  // then every remaining opening/tag fragment, including unclosed and self-closing variants.
+  html = html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '');
+  html = html.replace(/<script\b[^>]*\/?>/gi, '');
+  html = html.replace(/<script\b[\s\S]*$/gi, '');
+  html = html.replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  const nonce = createEpubTouchNonce();
+  if (!nonce) {
+    // No secure nonce means no bridge. Block scripts as well, even if a caller still
+    // assigns a chapter to the frame while the bridge is being torn down.
+    const blocked = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src * data: blob:; style-src 'unsafe-inline' *; font-src * data:; media-src * data: blob:; script-src 'none'; object-src 'none'; frame-src 'none';">`;
+    return insertEpubHead(html, blocked);
+  }
+  const injection = epubTouchCsp(nonce) + epubTouchTag(nonce) + EPUB_TOUCH_BRIDGE.replaceAll('__EPUB_TOUCH_NONCE__', nonce);
+  return insertEpubHead(html, injection);
 }
 
 function installEpubBridge() {
   const proto = globalThis.HTMLIFrameElement?.prototype;
   const descriptor = proto && Object.getOwnPropertyDescriptor(proto, 'srcdoc');
   if (!descriptor?.get || !descriptor?.set) return false;
+  // Without a cryptographically random nonce there is no bridge. Do not fall back to
+  // Math.random or to 'self': v186's one-finger fallback is safer than a guessable policy.
+  if (!createEpubTouchNonce()) return false;
   if (bridgeUsers === 0) {
     bridgeSrcdocDescriptor = descriptor;
     Object.defineProperty(proto, 'srcdoc', {
@@ -385,6 +409,9 @@ export class EpubEngine {
       this.touchMessageHandler = (event) => {
         const data = event.data;
         if (this.disposed || data?.kind !== 'epub-touch') return;
+        // A srcdoc frame can report an opaque ('null') origin or the parent's origin.
+        // Reject every other sender in addition to the frame-identity check below.
+        if (event.origin !== 'null' && event.origin !== window.location.origin) return;
         let known = false;
         try {
           known = (this.rendition?.getContents?.() || []).some((contents) => contents.window === event.source);
