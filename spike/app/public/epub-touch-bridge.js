@@ -6,6 +6,7 @@
   let start = null;
   let pinching = false;
   let moved = false;
+  let stickyTap = false;
   const span = (touches) => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
   const send = (phase, extra = {}) => parent.postMessage({ kind: 'epub-touch', phase, ...extra }, '*');
   // iOS can start a native page zoom before touchmove gets a chance to cancel; stop the gesture itself.
@@ -22,6 +23,7 @@
       send('pinch-start', { span: span(event.touches) });
     } else if (event.touches.length === 1) {
       moved = false;
+      try { stickyTap = Boolean(parent.document.querySelector('.sticky-placing')); } catch { stickyTap = false; }
       start = { x: event.touches[0].clientX, y: event.touches[0].clientY, at: Date.now() };
     }
   }, { passive: false, capture: true });
@@ -65,9 +67,25 @@
   document.addEventListener('touchend', end, { passive: true, capture: true });
   document.addEventListener('touchcancel', end, { passive: true, capture: true });
   // Some WebKit versions turn a tap into a click without the touch pair above; the reader ignores
-  // clicks unless sticky-note placement is active.
+  // clicks unless sticky-note placement is active. While placing, stop the chapter link's default
+  // so the tap opens the note editor instead of a new window.
   document.addEventListener('click', (event) => {
+    let placing = stickyTap;
+    try { placing = placing || Boolean(parent.document.querySelector('.sticky-placing')); } catch { /* same-origin parent */ }
+    if (placing) {
+      if (event.cancelable) event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+    stickyTap = false;
     if (pinching || !event.isTrusted) return;
     send('tap', { x: event.clientX, y: event.clientY });
+  }, { passive: false, capture: true });
+  let selectionTimer = null;
+  document.addEventListener('selectionchange', () => {
+    clearTimeout(selectionTimer);
+    selectionTimer = setTimeout(() => {
+      const selection = document.getSelection();
+      if (selection && !selection.isCollapsed && String(selection).trim()) send('selection');
+    }, 500);
   }, { passive: true, capture: true });
 })();

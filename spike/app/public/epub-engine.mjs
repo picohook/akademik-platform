@@ -26,6 +26,7 @@ const EPUB_TOUCH_BRIDGE = `<script nonce="${EPUB_TOUCH_NONCE}">(() => {
   let start = null;
   let pinching = false;
   let moved = false;
+  let stickyTap = false;
   const span = (touches) => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
   const send = (phase, extra = {}) => parent.postMessage({ kind: 'epub-touch', phase, ...extra }, '*');
   for (const type of ['gesturestart', 'gesturechange']) {
@@ -38,6 +39,7 @@ const EPUB_TOUCH_BRIDGE = `<script nonce="${EPUB_TOUCH_NONCE}">(() => {
       send('pinch-start', { span: span(event.touches) });
     } else if (event.touches.length === 1) {
       moved = false;
+      try { stickyTap = Boolean(parent.document.querySelector('.sticky-placing')); } catch { stickyTap = false; }
       start = { x: event.touches[0].clientX, y: event.touches[0].clientY, at: Date.now() };
     }
   }, { passive: false, capture: true });
@@ -75,8 +77,23 @@ const EPUB_TOUCH_BRIDGE = `<script nonce="${EPUB_TOUCH_NONCE}">(() => {
   document.addEventListener('touchend', end, { passive: true, capture: true });
   document.addEventListener('touchcancel', end, { passive: true, capture: true });
   document.addEventListener('click', (event) => {
+    let placing = stickyTap;
+    try { placing = placing || Boolean(parent.document.querySelector('.sticky-placing')); } catch { /* same-origin parent */ }
+    if (placing) {
+      if (event.cancelable) event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+    stickyTap = false;
     if (pinching || !event.isTrusted) return;
     send('tap', { x: event.clientX, y: event.clientY });
+  }, { passive: false, capture: true });
+  let selectionTimer = null;
+  document.addEventListener('selectionchange', () => {
+    clearTimeout(selectionTimer);
+    selectionTimer = setTimeout(() => {
+      const selection = document.getSelection();
+      if (selection && !selection.isCollapsed && String(selection).trim()) send('selection');
+    }, 500);
   }, { passive: true, capture: true });
 })();</script>`;
 
@@ -297,7 +314,7 @@ export function bindEpubCopyPolicy(doc, {
 }
 
 export class EpubEngine {
-  constructor(container, { onRelocated, onRendered, onSelected, onDeselected, onSwipe, onPinch, onTap, canCopy, onCopyBlocked, onSelectionTools, onEscape, touchBridge = false } = {}) {
+  constructor(container, { onRelocated, onRendered, onSelected, onDeselected, onSwipe, onPinch, onTap, onSelectionPing, canCopy, onCopyBlocked, onSelectionTools, onEscape, touchBridge = false } = {}) {
     this.container = container;
     this.onRelocated = onRelocated || (() => {});
     this.onRendered = onRendered || (() => {});
@@ -308,6 +325,7 @@ export class EpubEngine {
     this.onSwipe = onSwipe || (() => {});
     this.onPinch = onPinch || (() => {});
     this.onTap = onTap || (() => {});
+    this.onSelectionPing = onSelectionPing || (() => {});
     this.canCopy = canCopy || (() => true);
     this.onCopyBlocked = onCopyBlocked || (() => {});
     this.touchBridge = Boolean(touchBridge) && installEpubBridge();
@@ -374,6 +392,8 @@ export class EpubEngine {
           const contents = (this.rendition?.getContents?.() || []).find((item) => item.window === event.source);
           const rect = contents?.window?.frameElement?.getBoundingClientRect?.();
           if (rect) this.onTap({ x: rect.left + Number(data.x || 0), y: rect.top + Number(data.y || 0) });
+        } else if (data.phase === 'selection') {
+          this.onSelectionPing();
         }
       };
       window.addEventListener('message', this.touchMessageHandler);

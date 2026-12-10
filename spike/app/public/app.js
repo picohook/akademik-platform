@@ -5094,6 +5094,12 @@ async function openEpubBook(book, options = {}) {
       onSwipe: (delta) => changePage(delta),
       onPinch: (event) => epubPinch(event),
       onTap: (point) => { if (state.stickyPlacement) placeStickyAtPoint({ clientX: point.x, clientY: point.y }); },
+      onSelectionPing: () => {
+        try {
+          const selected = state.epubEngine?.getSelection();
+          if (selected) handleEpubSelection(selected);
+        } catch { /* the chapter is being replaced */ }
+      },
       touchBridge: epubBridgeOn(),
     });
     state.epubEngine = engine;

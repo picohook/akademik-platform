@@ -142,7 +142,9 @@
 // a cached v88 shell would keep the parent-listener-only behavior.
 // v90: the bridge's touchmove is non-passive so the native pinch is cancelled, and taps carry
 // sticky-note placement; a cached v89 shell would keep the native page zoom and miss taps.
-const CACHE = 'akademik-shell-v90';
+// v91: the bridge forwards chapter selection to the highlight bar and suppresses a chapter link
+// while sticky-note placement is active; a cached v90 shell would keep both failures.
+const CACHE = 'akademik-shell-v91';
 const SHELL = [
   '/',
   '/styles.css',

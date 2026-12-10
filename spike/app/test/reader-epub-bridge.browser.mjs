@@ -91,6 +91,23 @@ try {
   await page.waitForTimeout(700);
   check(Number(await page.locator('#epubSize').inputValue()) > sizeBefore, 'bridge pinch changes the EPUB text size');
 
+  await page.evaluate(() => {
+    const doc = document.querySelector('#epubView iframe').contentDocument;
+    const paragraph = doc.querySelector('p');
+    const range = doc.createRange();
+    range.selectNodeContents(paragraph);
+    const selection = doc.defaultView.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    doc.dispatchEvent(new Event('selectionchange', { bubbles: true }));
+  });
+  await page.waitForTimeout(900);
+  check(!(await page.locator('#hlBar').isHidden()), 'bridge forwards the EPUB selection to the highlight bar');
+  await page.evaluate(() => {
+    document.querySelector('#epubView iframe').contentWindow.getSelection().removeAllRanges();
+    document.getElementById('hlBar').hidden = true;
+  });
+
   await page.locator('#stickyAddBtn').click();
   await page.evaluate(() => {
     const doc = document.querySelector('#epubView iframe').contentDocument;
