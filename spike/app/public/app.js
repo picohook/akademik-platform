@@ -26,6 +26,7 @@ import {
 } from '/local-documents.mjs';
 import { RATES, createBrowserSpeech, createReadAloud, detectLanguage, isLocalVoice, readingLanguageKey, usableLangTag, voiceLanguages, voicesFor } from '/read-aloud.mjs';
 import { createEpubSource, createPdfSource, dropHighlights, pauseHighlights } from '/read-aloud-sources.mjs';
+import { randomId } from '/random-id.mjs';
 
 // A page whose HTML is older than its scripts heals itself once. The HTML names its build in the script URL
 // (?v=<sha>); the server says which build is running. If the edge cached the HTML from an earlier release the
@@ -5093,6 +5094,15 @@ async function openEpubBook(book, options = {}) {
       },
       onSwipe: (delta) => changePage(delta),
       onPinch: (event) => epubPinch(event),
+      onTap: (point) => { if (state.stickyPlacement) placeStickyAtPoint({ clientX: point.x, clientY: point.y }); },
+      onSelectionPing: () => {
+        try {
+          const selected = state.epubEngine?.getSelection();
+          if (selected) handleEpubSelection(selected);
+        } catch { /* the chapter is being replaced */ }
+      },
+      touchBridge: epubBridgeOn(),
+      fontSize: storedEpubFontSize(book.id),
     });
     state.epubEngine = engine;
     let source = offlineBlob ? await offlineBlob.arrayBuffer() : `/api/books/${encodeURIComponent(bookRequestId(book))}/book.epub`;
@@ -5808,7 +5818,7 @@ async function saveLocalReaderAnnotation({ assetId, anchor, color, selectedText,
     toast(t(isStickyNote ? 'Yapışkan not bu cihazda kaydedildi' : color === 'bookmark' ? 'Yer imi bu cihazda kaydedildi' : 'Vurgu bu cihazda kaydedildi'));
     return annotation;
   }
-  const id = `offline-${crypto.randomUUID()}`;
+  const id = `offline-${randomId()}`;
   const now = new Date().toISOString();
   let annotation = {
     id,
@@ -5825,7 +5835,7 @@ async function saveLocalReaderAnnotation({ assetId, anchor, color, selectedText,
     ownerId: annotationOwnerId(),
   };
   annotation = await saveAnnotationWithOperation(annotation, {
-    opId: crypto.randomUUID(),
+    opId: randomId(),
     type: 'create',
     localId: id,
     assetId,
@@ -5847,8 +5857,27 @@ async function saveLocalReaderAnnotation({ assetId, anchor, color, selectedText,
 }
 
 async function saveHighlight() {
-  if (state.epubSelection) return saveEpubHighlight();
-  if (!state.pending || !state.book || selectionSaving) return;
+  if (selectionSaving) return;
+  if (state.epubMode) {
+    // A tap on the bar can outlive the chapter's native selection event; recover it once.
+    if (!state.epubSelection) {
+      try {
+        const selected = state.epubEngine?.getSelection();
+        if (selected) handleEpubSelection(selected);
+      } catch { /* the chapter is being replaced */ }
+    }
+    if (state.epubSelection) return saveEpubHighlight();
+    toast(t('Önce metin seçin'));
+    return;
+  }
+  if (!state.pending) {
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && selection.anchorNode) onSelection(paneForNode(selection.anchorNode));
+  }
+  if (!state.pending || !state.book) {
+    if (!state.pending) toast(t('Önce metin seçin'));
+    return;
+  }
   const pending = state.pending;
   const key = selectionKey();
   setSelectionBusy(true);
@@ -5909,6 +5938,18 @@ function changePage(delta) {
   goToPage(state.page + delta * (state.scrollMode ? 1 : state.twoPage ? 2 : 1));
 }
 
+// The iPad-validated bridge is the default. ?epubbridge=0 opts back into the v186 fallback.
+function epubBridgeOn() {
+  try {
+    const query = new URLSearchParams(location.search).get('epubbridge');
+    if (query === '1') localStorage.setItem('lr-epub-bridge', '1');
+    if (query === '0') localStorage.setItem('lr-epub-bridge', '0');
+    return localStorage.getItem('lr-epub-bridge') !== '0';
+  } catch { return true; }
+}
+// Persist the flag before login can navigate away from the query string.
+epubBridgeOn();
+
 // Two fingers on an EPUB pinch the text size, the way they pinch the page in a PDF; the app itself never moves.
 // While the fingers are down the book scales live; on release the text is set again at the new size (steps of 10 %).
 const epubPinchState = { span: 0, size: 100, k: 1 };
@@ -5934,6 +5975,7 @@ function epubPinch(event) {
   epubPinchState.k = 1;
   if (next !== state.epubFontSize) { applyEpubFontSize(next); }
 }
+
 // The margins around the book: two fingers there must not move the app either.
 pageArea.addEventListener('touchmove', (event) => {
   if (state.epubMode && !reader.hidden && event.touches.length > 1 && event.cancelable) event.preventDefault();
@@ -6721,6 +6763,9 @@ stickyEditorBackdrop.addEventListener('keydown', (event) => {
 });
 pageArea.addEventListener('click', (event) => {
   if (!state.stickyPlacement || event.target.closest?.('.sticky-note, .sticky-editor, .sticky-editor-backdrop')) return;
+  // A PDF link or an EPUB link must not open a new window while the page is waiting for a note position.
+  if (event.cancelable) event.preventDefault();
+  event.stopPropagation();
   placeStickyAtPoint(event);
 });
 pageArea.addEventListener('keydown', (event) => {
@@ -6795,6 +6840,14 @@ document.addEventListener('selectionchange', () => {
   clearTimeout(touchSelectionTimer);
   if (touchSelecting()) touchSelectionTimer = setTimeout(openSettledPdfSelection, 600);
 });
+// Safari can end a PDF finger selection without a selectionchange the page sees in time. Re-check after
+// the touch itself; openSettledPdfSelection still ignores a collapsed or non-text selection.
+document.addEventListener('touchend', (event) => {
+  if (state.epubMode || reader.hidden) return;
+  if (!event.target?.closest?.('.textLayer')) return;
+  clearTimeout(touchSelectionTimer);
+  touchSelectionTimer = setTimeout(openSettledPdfSelection, 320);
+}, { passive: true, capture: true });
 
 // An EPUB chapter is a sandboxed frame without scripts; WebKit does not deliver its selection events, so on a
 // touch screen the page reads the frame's selection itself. It opens the bar once per settled selection, and

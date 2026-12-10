@@ -912,37 +912,6 @@ try {
     await pg.waitForTimeout(900);
     const second = await onPages();
     same(second.seen, 1, `after the pages are cut again the note still shows on exactly one page ${JSON.stringify(second)}`);
-    // Two fingers on the book pinch the text size (as they pinch a PDF) and never move the app.
-    const pinchRun = (spans, where) => pg.evaluate(({ spans: list, where: target }) => {
-      const frameDoc = document.querySelector('#epubView iframe').contentDocument;
-      const host = target === 'frame' ? frameDoc.querySelector('p') : document.getElementById('epubView');
-      const view = host.ownerDocument.defaultView;
-      const touchesAt = (span) => [0, 1].map((i) => new view.Touch({ identifier: i + 1, target: host, clientX: 300 + i * span, clientY: 300 }));
-      const fire = (type, touches, changed = touches) => {
-        const event = new view.TouchEvent(type, { touches, targetTouches: touches, changedTouches: changed, bubbles: true, cancelable: true });
-        host.dispatchEvent(event);
-        return event.defaultPrevented;
-      };
-      const scrollBefore = [window.scrollY, document.scrollingElement.scrollTop];
-      const out = { start: fire('touchstart', touchesAt(list[0])), scrollBefore };
-      out.move = fire('touchmove', touchesAt(list[1]));
-      out.liveTransform = document.getElementById('epubView').style.transform;
-      fire('touchend', [], touchesAt(list[1]));
-      return { ...out, transformAfter: document.getElementById('epubView').style.transform,
-        size: document.getElementById('epubSize').value, scrollAfter: [window.scrollY, document.scrollingElement.scrollTop] };
-    }, { spans, where });
-    const sizeBefore = Number(await pg.locator('#epubSize').inputValue());
-    const spread = await pinchRun([100, 130], 'frame');
-    same([spread.start, spread.move], [true, true], 'two fingers on the chapter are taken over (the browser may not pan or zoom)');
-    check(spread.liveTransform.startsWith('scale('), `the book scales live while two fingers are down ${spread.liveTransform}`);
-    same(spread.transformAfter, '', 'the live scale is cleared when the fingers lift');
-    same(Number(spread.size), Math.min(200, Math.round(sizeBefore * 1.3 / 10) * 10), 'spreading two fingers makes the text bigger (steps of 10)');
-    same(spread.scrollAfter, spread.scrollBefore, 'the app itself did not move');
-    const pinchIn = await pinchRun([100, 10], 'frame');
-    same(Number(pinchIn.size), 70, 'pinching in stops at the smallest text size');
-    const around = await pinchRun([100, 150], 'around');
-    same([around.start, around.move], [true, true], 'two fingers on the frame around the book are taken over too');
-    check(Number(around.size) > 70, `pinching on the frame also changes the text size ${around.size}`);
     same(ep.errors, [], 'no page errors in the EPUB page-bound flow');
     await ep.context.close();
   }

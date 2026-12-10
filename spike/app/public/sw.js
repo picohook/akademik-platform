@@ -136,7 +136,23 @@
 // v87: a sticky note looks like a real paper note (folded corner, pin, soft shadow, no divider line or black corner mark),
 // two fingers on an EPUB pinch the text size like a PDF page instead of moving the app, and the reader no longer shows the
 // extra language row for two-language books (app.js, epub-engine.mjs, index.html, styles.css): a cached v86 shell would keep the old ones.
-const CACHE = 'akademik-shell-v87';
+// v88: iPad EPUB one-finger swipes stay on the v186 touch-action path by default.
+// v89: the opt-in ?epubbridge=1 route adds a nonce bridge script under a strict CSP, so chapter
+// touches reach the reader on WebKit (app.js, epub-engine.mjs, epub-touch-bridge.js, styles.css):
+// a cached v88 shell would keep the parent-listener-only behavior.
+// v90: the bridge's touchmove is non-passive so the native pinch is cancelled, and taps carry
+// sticky-note placement; a cached v89 shell would keep the native page zoom and miss taps.
+// v91: the bridge forwards chapter selection to the highlight bar and suppresses a chapter link
+// while sticky-note placement is active; a cached v90 shell would keep both failures.
+// v92: PDF finger selections re-check after touchend, and sticky placement prevents the PDF link
+// from opening a window; a cached v91 shell would keep both.
+// v93: the saved EPUB font size is applied before the first page paints, and a highlight tap can
+// recover a selection that WebKit reports late; a cached v92 shell would still jump/reset.
+// v94: annotation IDs fall back when crypto.randomUUID is absent on plain-HTTP iPads; a cached v93
+// shell would still fail every highlight/note save with "Vurgu kaydedilemedi".
+// v95: the iPad-validated EPUB bridge is the default (?epubbridge=0 opts into the old fallback),
+// and bridge selection only fires for a recent touch; a cached v94 shell would still require the flag.
+const CACHE = 'akademik-shell-v95';
 const SHELL = [
   '/',
   '/styles.css',
@@ -158,6 +174,8 @@ const SHELL = [
   '/ocr-layer.mjs',
   '/search.mjs',
   '/epub-engine.mjs',
+  '/epub-touch-bridge.js',
+  '/random-id.mjs',
   '/offline.mjs',
   '/downloads.mjs',
   '/book-variants.mjs',

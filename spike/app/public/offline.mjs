@@ -1,4 +1,5 @@
 import { offlineBookKey } from './book-variants.mjs';
+import { randomId } from './random-id.mjs';
 // IndexedDB storage for downloaded books and offline annotations.
 const DB_NAME = 'akademik-offline';
 const DB_VERSION = 2;
@@ -137,7 +138,7 @@ async function annotationTransaction(run, changed = true) {
     await done.catch(() => {}); throw error;
   } finally { db.close(); }
 }
-const revision = () => crypto.randomUUID();
+const revision = () => randomId();
 const owned = (row, ownerId) => Boolean(ownerId && row?.ownerId === ownerId);
 const versioned = row => Number.isInteger(row?.version) && row.version > 0;
 const findOp = (ops, id) => ops.find(op => op.type !== 'lease' && op.localId === id);

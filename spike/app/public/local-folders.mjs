@@ -1,3 +1,4 @@
+import { randomId } from './random-id.mjs';
 // Linking a folder from the user's computer, read-only.
 //
 // Two browser paths:
@@ -62,7 +63,7 @@ export async function listFolderFiles(ownerId, folderId = null) {
 export async function saveFolder({ ownerId, name, mode, handle = null, includeSubfolders = true }) {
   if (!ownerId) throw new Error('OWNER_REQUIRED');
   const row = {
-    id: crypto.randomUUID(), ownerId, name: String(name || 'Klasör').trim(),
+    id: randomId(), ownerId, name: String(name || 'Klasör').trim(),
     mode, includeSubfolders: Boolean(includeSubfolders),
     handle: mode === 'fs' ? handle : null,
     linkedAt: new Date().toISOString(), lastScanAt: null,

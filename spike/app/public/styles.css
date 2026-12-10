@@ -311,8 +311,6 @@ main { max-width: 1180px; margin: 0 auto; padding: 34px 28px 80px; }
 }
 .epub-view[hidden] { display: none; }
 .epub-view iframe { border: 0; max-width: 100%; }
-/* The book is turned by one-finger swipes and pinched by two: the browser never pans or zooms it (iPad moved the whole app). */
-.epub-view, .epub-view * { touch-action: none; }
 .reader.epub-mode #fitToggle,
 .reader.epub-mode #rotateBtn,
 .reader.epub-mode #spreadBtn,
