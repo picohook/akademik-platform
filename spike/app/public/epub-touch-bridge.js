@@ -8,6 +8,10 @@
   let moved = false;
   const span = (touches) => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
   const send = (phase, extra = {}) => parent.postMessage({ kind: 'epub-touch', phase, ...extra }, '*');
+  // iOS can start a native page zoom before touchmove gets a chance to cancel; stop the gesture itself.
+  for (const type of ['gesturestart', 'gesturechange']) {
+    document.addEventListener(type, (event) => event.preventDefault(), { passive: false, capture: true });
+  }
 
   document.addEventListener('touchstart', (event) => {
     if (event.touches.length >= 2) {
@@ -34,7 +38,7 @@
       const dy = event.touches[0].clientY - start.y;
       if (Math.hypot(dx, dy) > 10) moved = true;
     }
-  }, { passive: true, capture: true });
+  }, { passive: false, capture: true });
 
   const end = (event) => {
     if (pinching) {
@@ -60,4 +64,10 @@
   };
   document.addEventListener('touchend', end, { passive: true, capture: true });
   document.addEventListener('touchcancel', end, { passive: true, capture: true });
+  // Some WebKit versions turn a tap into a click without the touch pair above; the reader ignores
+  // clicks unless sticky-note placement is active.
+  document.addEventListener('click', (event) => {
+    if (pinching || !event.isTrusted) return;
+    send('tap', { x: event.clientX, y: event.clientY });
+  }, { passive: true, capture: true });
 })();

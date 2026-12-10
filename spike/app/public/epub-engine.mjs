@@ -28,6 +28,9 @@ const EPUB_TOUCH_BRIDGE = `<script nonce="${EPUB_TOUCH_NONCE}">(() => {
   let moved = false;
   const span = (touches) => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
   const send = (phase, extra = {}) => parent.postMessage({ kind: 'epub-touch', phase, ...extra }, '*');
+  for (const type of ['gesturestart', 'gesturechange']) {
+    document.addEventListener(type, (event) => event.preventDefault(), { passive: false, capture: true });
+  }
   document.addEventListener('touchstart', (event) => {
     if (event.touches.length >= 2) {
       if (event.cancelable) event.preventDefault();
@@ -50,7 +53,7 @@ const EPUB_TOUCH_BRIDGE = `<script nonce="${EPUB_TOUCH_NONCE}">(() => {
       const dy = event.touches[0].clientY - start.y;
       if (Math.hypot(dx, dy) > 10) moved = true;
     }
-  }, { passive: true, capture: true });
+  }, { passive: false, capture: true });
   const end = (event) => {
     if (pinching) {
       if (event.touches.length < 2) { pinching = false; send('pinch-end'); }
@@ -71,6 +74,10 @@ const EPUB_TOUCH_BRIDGE = `<script nonce="${EPUB_TOUCH_NONCE}">(() => {
   };
   document.addEventListener('touchend', end, { passive: true, capture: true });
   document.addEventListener('touchcancel', end, { passive: true, capture: true });
+  document.addEventListener('click', (event) => {
+    if (pinching || !event.isTrusted) return;
+    send('tap', { x: event.clientX, y: event.clientY });
+  }, { passive: true, capture: true });
 })();</script>`;
 
 let bridgeUsers = 0;
