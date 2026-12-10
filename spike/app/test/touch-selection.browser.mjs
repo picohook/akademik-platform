@@ -74,6 +74,10 @@ try {
 
   async function open(kind, { touch = true } = {}) {
     const context = await browser.newContext({ viewport: { width: 820, height: 1180 }, hasTouch: touch, serviceWorkers: 'block' });
+    // iPad opens the app over plain HTTP on the LAN, where crypto.randomUUID is absent.
+    await context.addInitScript(() => {
+      try { Object.defineProperty(window.crypto, 'randomUUID', { value: undefined, configurable: true }); } catch { /* already absent */ }
+    });
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (error) => errors.push(String(error)));

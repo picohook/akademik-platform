@@ -148,7 +148,9 @@
 // from opening a window; a cached v91 shell would keep both.
 // v93: the saved EPUB font size is applied before the first page paints, and a highlight tap can
 // recover a selection that WebKit reports late; a cached v92 shell would still jump/reset.
-const CACHE = 'akademik-shell-v93';
+// v94: annotation IDs fall back when crypto.randomUUID is absent on plain-HTTP iPads; a cached v93
+// shell would still fail every highlight/note save with "Vurgu kaydedilemedi".
+const CACHE = 'akademik-shell-v94';
 const SHELL = [
   '/',
   '/styles.css',
@@ -171,6 +173,7 @@ const SHELL = [
   '/search.mjs',
   '/epub-engine.mjs',
   '/epub-touch-bridge.js',
+  '/random-id.mjs',
   '/offline.mjs',
   '/downloads.mjs',
   '/book-variants.mjs',

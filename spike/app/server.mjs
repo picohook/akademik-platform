@@ -3084,7 +3084,7 @@ async function serveStatic(req, res, pathname) {  const requested = pathname ===
   const allowedFiles = new Set([
     '/book-variants.mjs', '/board-clip.mjs', '/book-links.mjs', '/library.mjs', '/library-model.mjs', '/library.css', '/library-designs.mjs', '/library-covers.mjs','/reader-appearance.mjs','/subject-groups.mjs','/library-designs.css', '/design-init.js',
     '/index.html', '/app.js', '/styles.css', '/i18n.mjs', '/citations.mjs', '/pdf-structure.mjs',
-    '/search.mjs', '/epub-engine.mjs', '/epub-touch-bridge.js', '/offline.mjs', '/downloads.mjs', '/ocr-layer.mjs', '/read-aloud.mjs', '/read-aloud-sources.mjs', '/local-documents.mjs', '/admin-workspace.mjs', '/sw.js', '/manifest.webmanifest',
+    '/search.mjs', '/epub-engine.mjs', '/epub-touch-bridge.js', '/random-id.mjs', '/offline.mjs', '/downloads.mjs', '/ocr-layer.mjs', '/read-aloud.mjs', '/read-aloud-sources.mjs', '/local-documents.mjs', '/admin-workspace.mjs', '/sw.js', '/manifest.webmanifest',
     '/router.mjs', '/admin-panel.mjs', '/admin-users.mjs', '/admin-warnings.mjs', '/documents-page.mjs', '/local-folders.mjs', '/notes-page.mjs', '/ui.mjs', '/access-rules.mjs', '/shell.css',
     // Browsers request /favicon.ico on their own when a page declares no icon,
     // and Safari still prefers it over <link rel="icon">. It is the only file at

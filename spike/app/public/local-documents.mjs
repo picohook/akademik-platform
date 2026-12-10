@@ -1,5 +1,6 @@
 // Local-only documents. Nothing here calls the network or the corporate catalogue.
 // Stored records intentionally live outside the downloaded-book stores in offline.mjs.
+import { randomId } from './random-id.mjs';
 const DB_NAME = 'libread-local-documents';
 const DB_VERSION = 2;
 const DOCS = 'documents';
@@ -119,7 +120,7 @@ export async function saveLocalDocument({ ownerId, file, mode = 'session', title
   if (!format) throw new Error('UNSUPPORTED_FORMAT');
   const digest = hash || await hashFile(file);
   const row = {
-    id: crypto.randomUUID(), ownerId, hash: digest, title: String(title || file.name || 'Belge').trim(),
+    id: randomId(), ownerId, hash: digest, title: String(title || file.name || 'Belge').trim(),
     filename: file.name || '', format, size: file.size, mode,
     createdAt: new Date().toISOString(),
   };
@@ -190,7 +191,7 @@ export async function listLocalDocumentNotes(docId, ownerId) {
 export async function saveLocalDocumentNote({ ownerId, docId, anchor, color = 'yellow', note = null, selectedText = null, id = null }) {
   if (!ownerId || !docId) throw new Error('OWNER_REQUIRED');
   const now = new Date().toISOString();
-  const row = { id: id || `local-${crypto.randomUUID()}`, ownerId, docId, anchor, color, note, selected_text: selectedText,
+  const row = { id: id || `local-${randomId()}`, ownerId, docId, anchor, color, note, selected_text: selectedText,
     status: 'active', created_at: now, updated_at: now, localOnly: true };
   if (sessionDocuments.has(docId)) sessionNotes.set(row.id, row); else await write(NOTES, row);
   return row;
@@ -249,7 +250,7 @@ export async function importLocalData(ownerId, payload) {
   for (const item of payload.documents) {
     if (!item.hash || !['pdf', 'epub'].includes(item.format)) throw new Error('INVALID_BACKUP');
     const existing = await findLocalDocumentByHash(ownerId, item.hash);
-    const id = existing?.id || crypto.randomUUID();
+    const id = existing?.id || randomId();
     const row = { id, ownerId, hash: item.hash, title: item.title || item.filename || 'Belge', filename: item.filename || '',
       format: item.format, size: item.size || 0, mode: 'persisted', createdAt: item.createdAt || new Date().toISOString() };
     if (item.file?.base64) {
@@ -283,7 +284,7 @@ export async function registerFolderDocument({ ownerId, hash, format, title, fil
   }
   const existing = targetId ? await read(DOCS, targetId) : null;
   const row = {
-    id: targetId || crypto.randomUUID(), ownerId, hash, format,
+    id: targetId || randomId(), ownerId, hash, format,
     title: String(title || filename || 'Belge').trim(), filename: filename || '',
     size: Number(size) || 0, mode: 'folder', folderId, relativePath,
     lastModified: Number(lastModified) || 0,

@@ -26,6 +26,7 @@ import {
 } from '/local-documents.mjs';
 import { RATES, createBrowserSpeech, createReadAloud, detectLanguage, isLocalVoice, readingLanguageKey, usableLangTag, voiceLanguages, voicesFor } from '/read-aloud.mjs';
 import { createEpubSource, createPdfSource, dropHighlights, pauseHighlights } from '/read-aloud-sources.mjs';
+import { randomId } from '/random-id.mjs';
 
 // A page whose HTML is older than its scripts heals itself once. The HTML names its build in the script URL
 // (?v=<sha>); the server says which build is running. If the edge cached the HTML from an earlier release the
@@ -5817,7 +5818,7 @@ async function saveLocalReaderAnnotation({ assetId, anchor, color, selectedText,
     toast(t(isStickyNote ? 'Yapışkan not bu cihazda kaydedildi' : color === 'bookmark' ? 'Yer imi bu cihazda kaydedildi' : 'Vurgu bu cihazda kaydedildi'));
     return annotation;
   }
-  const id = `offline-${crypto.randomUUID()}`;
+  const id = `offline-${randomId()}`;
   const now = new Date().toISOString();
   let annotation = {
     id,
@@ -5834,7 +5835,7 @@ async function saveLocalReaderAnnotation({ assetId, anchor, color, selectedText,
     ownerId: annotationOwnerId(),
   };
   annotation = await saveAnnotationWithOperation(annotation, {
-    opId: crypto.randomUUID(),
+    opId: randomId(),
     type: 'create',
     localId: id,
     assetId,
