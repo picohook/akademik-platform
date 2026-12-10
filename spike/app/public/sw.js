@@ -136,10 +136,11 @@
 // v87: a sticky note looks like a real paper note (folded corner, pin, soft shadow, no divider line or black corner mark),
 // two fingers on an EPUB pinch the text size like a PDF page instead of moving the app, and the reader no longer shows the
 // extra language row for two-language books (app.js, epub-engine.mjs, index.html, styles.css): a cached v86 shell would keep the old ones.
-// v88: iPad EPUB one-finger swipes stay on the v186 touch-action path by default; the opt-in
-// ?epubbridge=1 route adds script-capable touch delivery under a strict script-src 'none' CSP
-// (app.js, epub-engine.mjs, styles.css): a cached v87 shell would keep the touch-action:none frame.
-const CACHE = 'akademik-shell-v88';
+// v88: iPad EPUB one-finger swipes stay on the v186 touch-action path by default.
+// v89: the opt-in ?epubbridge=1 route adds a nonce bridge script under a strict CSP, so chapter
+// touches reach the reader on WebKit (app.js, epub-engine.mjs, epub-touch-bridge.js, styles.css):
+// a cached v88 shell would keep the parent-listener-only behavior.
+const CACHE = 'akademik-shell-v89';
 const SHELL = [
   '/',
   '/styles.css',
@@ -161,6 +162,7 @@ const SHELL = [
   '/ocr-layer.mjs',
   '/search.mjs',
   '/epub-engine.mjs',
+  '/epub-touch-bridge.js',
   '/offline.mjs',
   '/downloads.mjs',
   '/book-variants.mjs',

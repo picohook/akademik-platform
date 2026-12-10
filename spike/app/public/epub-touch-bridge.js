@@ -1,0 +1,63 @@
+// Runs inside a chapter iframe whose CSP allows only the nonce on this script.
+// It forwards touch gestures to the reader; it never reads or changes chapter content.
+(() => {
+  if (window.__epubTouchBridge) return;
+  window.__epubTouchBridge = true;
+  let start = null;
+  let pinching = false;
+  let moved = false;
+  const span = (touches) => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+  const send = (phase, extra = {}) => parent.postMessage({ kind: 'epub-touch', phase, ...extra }, '*');
+
+  document.addEventListener('touchstart', (event) => {
+    if (event.touches.length >= 2) {
+      if (event.cancelable) event.preventDefault();
+      pinching = true;
+      start = null;
+      moved = false;
+      send('pinch-start', { span: span(event.touches) });
+    } else if (event.touches.length === 1) {
+      moved = false;
+      start = { x: event.touches[0].clientX, y: event.touches[0].clientY, at: Date.now() };
+    }
+  }, { passive: false, capture: true });
+
+  document.addEventListener('touchmove', (event) => {
+    if (event.touches.length >= 2) {
+      if (!pinching) return;
+      if (event.cancelable) event.preventDefault();
+      send('pinch-move', { span: span(event.touches) });
+      return;
+    }
+    if (start && event.touches.length === 1) {
+      const dx = event.touches[0].clientX - start.x;
+      const dy = event.touches[0].clientY - start.y;
+      if (Math.hypot(dx, dy) > 10) moved = true;
+    }
+  }, { passive: true, capture: true });
+
+  const end = (event) => {
+    if (pinching) {
+      if (event.touches.length < 2) {
+        pinching = false;
+        send('pinch-end');
+      }
+      return;
+    }
+    if (!start || !event.changedTouches.length) return;
+    const touch = event.changedTouches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    const elapsed = Date.now() - start.at;
+    const wasMoved = moved;
+    start = null;
+    moved = false;
+    if (elapsed < 1000 && Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      send('swipe', { direction: dx < 0 ? 1 : -1 });
+    } else if (elapsed < 550 && !wasMoved) {
+      send('tap', { x: touch.clientX, y: touch.clientY });
+    }
+  };
+  document.addEventListener('touchend', end, { passive: true, capture: true });
+  document.addEventListener('touchcancel', end, { passive: true, capture: true });
+})();

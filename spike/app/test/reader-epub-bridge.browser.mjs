@@ -50,11 +50,13 @@ try {
     return {
       sandbox: frame.getAttribute('sandbox'),
       csp: meta,
+      bridgeExecuted: frame.contentWindow.__epubTouchBridge === true,
       publisherScriptRan: frame.contentWindow.hidden === 'NEVER READ THIS SCRIPT',
     };
   });
   check(state.sandbox.includes('allow-scripts'), 'bridge frame has allow-scripts');
-  check(state.csp.includes("script-src 'none'"), 'bridge frame blocks all scripts with CSP');
+  check(state.csp.includes("script-src 'nonce-"), 'bridge frame has a nonce script policy');
+  check(state.bridgeExecuted, 'the nonce bridge script executed');
   same(state.publisherScriptRan, false, 'publisher script did not run');
 
   const swipeBefore = await page.locator('#footerLocation').textContent();
@@ -87,6 +89,21 @@ try {
   });
   await page.waitForTimeout(700);
   check(Number(await page.locator('#epubSize').inputValue()) > sizeBefore, 'bridge pinch changes the EPUB text size');
+
+  await page.locator('#stickyAddBtn').click();
+  await page.evaluate(() => {
+    const doc = document.querySelector('#epubView iframe').contentDocument;
+    const host = doc.body;
+    const view = host.ownerDocument.defaultView;
+    const touch = new view.Touch({ identifier: 1, target: host, clientX: 400, clientY: 400 });
+    const fire = (type, touches, changed) => host.dispatchEvent(new view.TouchEvent(type, {
+      touches, targetTouches: touches, changedTouches: changed, bubbles: true, cancelable: true,
+    }));
+    fire('touchstart', [touch], [touch]);
+    fire('touchend', [], [touch]);
+  });
+  await page.waitForTimeout(500);
+  check(!(await page.locator('#stickyEditorBackdrop').isHidden()), 'bridge tap places a sticky note');
   same(errors, [], 'no page errors');
   console.log(JSON.stringify({ passed: true, checks }));
 } catch (error) {

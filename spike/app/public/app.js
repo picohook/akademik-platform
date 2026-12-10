@@ -5093,6 +5093,7 @@ async function openEpubBook(book, options = {}) {
       },
       onSwipe: (delta) => changePage(delta),
       onPinch: (event) => epubPinch(event),
+      onTap: (point) => { if (state.stickyPlacement) placeStickyAtPoint({ clientX: point.x, clientY: point.y }); },
       touchBridge: epubBridgeOn(),
     });
     state.epubEngine = engine;
