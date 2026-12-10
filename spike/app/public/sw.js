@@ -152,7 +152,10 @@
 // shell would still fail every highlight/note save with "Vurgu kaydedilemedi".
 // v95: the iPad-validated EPUB bridge is the default (?epubbridge=0 opts into the old fallback),
 // and bridge selection only fires for a recent touch; a cached v94 shell would still require the flag.
-const CACHE = 'akademik-shell-v95';
+// v96: the EPUB bridge CSP is nonce-only (no 'self'), each chapter gets a fresh nonce, frames without
+// crypto fall back to the v186 touch path, and bridge messages check event.origin as well as source
+// (epub-engine.mjs): a cached v95 shell would keep the over-broad script-src and reusable nonce.
+const CACHE = 'akademik-shell-v96';
 const SHELL = [
   '/',
   '/styles.css',

@@ -1,5 +1,5 @@
-// Chromium check for the opt-in EPUB touch bridge (?epubbridge=1): the chapter keeps a strict
-// script-src 'none' CSP, publisher scripts stay blocked, and parent-owned listeners receive
+// Chromium check for the EPUB touch bridge: the chapter keeps a nonce-only script CSP
+// (no 'self'), publisher scripts stay blocked, and parent-owned listeners receive
 // swipe/pinch because the frame is allowed to run scripts only enough for event delivery.
 // Real iPad/WebKit acceptance is still manual.
 import assert from 'node:assert/strict';
@@ -56,7 +56,7 @@ try {
     };
   });
   check(state.sandbox.includes('allow-scripts'), 'bridge frame has allow-scripts');
-  check(state.csp.includes("script-src 'self' 'nonce-"), 'bridge frame has a nonce script policy');
+  check(state.csp.includes("script-src 'nonce-") && !state.csp.includes("'self'"), 'bridge frame has a nonce-only script policy');
   check(state.bridgeExecuted, 'the nonce bridge script executed');
   same(state.publisherScriptRan, false, 'publisher script did not run');
 
