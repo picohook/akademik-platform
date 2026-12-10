@@ -140,7 +140,9 @@
 // v89: the opt-in ?epubbridge=1 route adds a nonce bridge script under a strict CSP, so chapter
 // touches reach the reader on WebKit (app.js, epub-engine.mjs, epub-touch-bridge.js, styles.css):
 // a cached v88 shell would keep the parent-listener-only behavior.
-const CACHE = 'akademik-shell-v89';
+// v90: the bridge's touchmove is non-passive so the native pinch is cancelled, and taps carry
+// sticky-note placement; a cached v89 shell would keep the native page zoom and miss taps.
+const CACHE = 'akademik-shell-v90';
 const SHELL = [
   '/',
   '/styles.css',
