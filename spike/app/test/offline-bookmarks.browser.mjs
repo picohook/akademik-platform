@@ -12,6 +12,7 @@ import pg from 'pg';
 import JSZip from 'jszip';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { openAccountMenu } from './helpers/account-menu.mjs';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
 // No target/DATABASE_URL argument: this test owns every server/database it uses.
@@ -133,7 +134,7 @@ async function star(on){await until('bookmark star '+on,async()=>(await page.loc
 async function toggle(on){await page.locator('#bookmarkBtn').click();await star(on);}
 async function reloadOffline(){await page.evaluate(()=>history.replaceState(null,'','/'));await page.reload({waitUntil:'domcontentloaded'});await page.locator('#grid .card').first().waitFor();}
 async function loginAs(address){await page.locator('#loginScreen').waitFor({state:'visible'});await page.evaluate(()=>history.replaceState(null,'','/'));await page.locator('#loginEmail').fill(address);await page.locator('#loginPassword').fill(password);await page.locator('#loginPassword').press('Enter');await page.locator('#loginScreen').waitFor({state:'hidden'});await page.locator('#grid .card').first().waitFor();}
-async function logout(){await close();await Promise.all([page.waitForEvent('domcontentloaded'),page.locator('#logoutBtn').click()]);await page.locator('#loginScreen').waitFor({state:'visible'});assert.equal(await page.evaluate(()=>localStorage.getItem('offlineAnnotationUser')),null);}
+async function logout(){await close();await openAccountMenu(page);await Promise.all([page.waitForEvent('domcontentloaded'),page.locator('#logoutBtn').click()]);await page.locator('#loginScreen').waitFor({state:'visible'});assert.equal(await page.evaluate(()=>localStorage.getItem('offlineAnnotationUser')),null);}
 try {
  await setup();await stage('pdf-native-ticketed-offline-copy',()=>captureBook(fixtures[0]));await stage('epub-native-ticketed-offline-copy',()=>captureBook(fixtures[1]));await stage('serviceworker-complete-shell',shellReady);
  for(const f of fixtures.slice(0,2)){
@@ -170,16 +171,16 @@ try {
  await context.setOffline(true);for(const f of fixtures.slice(0,2)){await open(f);await toggle(true);await close();}
  assert.equal((await local(fixtures[0])).ops.length,2);
  await page.route('**/api/annotations/v1',route=>route.request().method()==='POST'&&route.request().postDataJSON()?.ownerId===userId?route.fulfill({status:403,contentType:'application/json',body:'{}'}):route.continue());
- await context.setOffline(false);await page.reload();await page.locator('#logoutBtn').waitFor();await logout();await loginAs(secondEmail);await page.unroute('**/api/annotations/v1');
+ await context.setOffline(false);await page.reload();await page.locator('#accountMenu > summary').waitFor();await logout();await loginAs(secondEmail);await page.unroute('**/api/annotations/v1');
  for(const f of fixtures.slice(0,2)){
   const r=await api('/api/annotations',{method:'POST',data:{operationId:randomUUID(),assetId:f.asset,anchor:f.anchor,color:'bookmark',note:'B own bookmark',ownerId:secondUserId}});assert.equal(r.status(),201);
   await open(f);await page.evaluate(async({asset,owner})=>{const r=await fetch('/api/annotations?assetId='+asset);await(await import('/offline.mjs')).cacheServerAnnotations(asset,await r.json(),owner);},{asset:f.asset,owner:secondUserId});await close();
  }
  await context.setOffline(true);await reloadOffline();
  for(const f of fixtures.slice(0,2))await stage(f.format+'-B-offline-hides-A-and-keeps-A-queue',async()=>{await open(f);assert.equal(await page.locator('#notesList .note-item').count(),1);assert.equal((await local(f,secondUserId)).notes[0].note,'B own bookmark');assert.equal((await local(f)).notes[0].ownerId,userId);assert.equal((await local(f)).ops.filter(x=>x.ownerId===userId).length,2);await page.evaluate(async owner=>{await(await import('/offline.mjs')).syncAnnotationOperations(owner,()=>{throw Error('B should have no queued request');});},secondUserId);assert.equal((await dbMarks(f)).length,0);await page.screenshot({path:path.join(output,f.format+'-B-bookmark-privacy.png')});await close();return{realAccountSwitch:true,APendingQueueRetained:true,OnlyBVisible:true};});
- await context.setOffline(false);await page.reload();await page.locator('#logoutBtn').waitFor();await logout();await loginAs(email);
+ await context.setOffline(false);await page.reload();await page.locator('#accountMenu > summary').waitFor();await logout();await loginAs(email);
  for(const f of fixtures.slice(0,2))await stage(f.format+'-A-return-flushes-only-own-bookmark',async()=>{await open(f);await until('A queue saved',async()=>(await dbMarks(f)).length===1);await until('all A ack',async()=>(await local(f)).ops.length===0);assert.equal((await dbMarks(f,secondUserId)).length,1);assert.equal(await page.locator('#notesList .note-item').count(),1);assert.equal((await local(f)).notes[0].ownerId,userId);await close();return{AQueueRecovered:true,BServerBookmarkUntouched:true};});
- await stage('logout-offline-no-identity-no-bookmarks',async()=>{await page.reload();await page.locator('#logoutBtn').waitFor();await logout();await context.setOffline(true);await reloadOffline();for(const f of fixtures.slice(0,2)){await open(f);assert.equal(await page.locator('#notesList .note-item').count(),0);await page.locator('#bookmarkBtn').click();assert.equal((await local(f)).ops.length,0);await close();}return{missingIdentityReturnsNothing:true,noUnownedBookmarkCreated:true};});
+ await stage('logout-offline-no-identity-no-bookmarks',async()=>{await page.reload();await page.locator('#accountMenu > summary').waitFor();await logout();await context.setOffline(true);await reloadOffline();for(const f of fixtures.slice(0,2)){await open(f);assert.equal(await page.locator('#notesList .note-item').count(),0);await page.locator('#bookmarkBtn').click();assert.equal((await local(f)).ops.length,0);await close();}return{missingIdentityReturnsNothing:true,noUnownedBookmarkCreated:true};});
  assert.deepEqual(browserErrors,[]);report.status='passed';
 } catch (error) {
   report.status = 'failed'; report.cases.push({ id: phase, status: 'FAIL', error: redact(error) }); report.appLog = redact(appLog); await page?.screenshot({ path: path.join(output, 'failure.png') }).catch(() => {}); console.error(redact(error)); process.exitCode = 1;

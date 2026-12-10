@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { openAccountMenu } from './helpers/account-menu.mjs';
 
 // The platform feature settings, now a page in the full-page admin panel instead of a dialog.
 //
@@ -129,12 +130,14 @@ try {
   await readerCtx.close();
   const librarianCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const librarian = await signIn(librarianCtx, 'librarian@example.edu.tr');
+  await openAccountMenu(librarian.page);
   same(await librarian.page.locator('#adminBtn').isVisible(), true, 'a librarian reaches the management panel');
   await librarianCtx.close();
 
   // --- the administrator ---------------------------------------------------------------
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const { page, state } = await signIn(ctx, 'librarian@example.edu.tr', 'admin');
+  await openAccountMenu(page);
   await page.locator('#adminBtn').click();
   await page.waitForSelector('#adminShell:not([hidden])');
   same(new URL(page.url()).pathname, '/admin', 'the entry point has its own address');

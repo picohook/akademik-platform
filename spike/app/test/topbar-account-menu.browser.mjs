@@ -79,8 +79,20 @@ try {
   await summary.focus();
   await page.keyboard.press('Enter');
   same(await page.locator('#accountMenu').evaluate((el) => el.open), true, 'keyboard opens the menu');
+  await page.keyboard.press('End');
+  same(await page.evaluate(() => document.activeElement.id), 'logoutBtn', 'End focuses the last account action');
+  await page.keyboard.press('Home');
+  same(await page.evaluate(() => document.activeElement.id), 'adminBtn', 'Home focuses the first account action');
+  await page.keyboard.press('ArrowDown');
+  same(await page.evaluate(() => document.activeElement.id), 'passwordBtn', 'ArrowDown moves to the next account action');
+  await page.keyboard.press('ArrowUp');
+  same(await page.evaluate(() => document.activeElement.id), 'adminBtn', 'ArrowUp moves to the previous account action');
   await page.keyboard.press('Escape');
   same(await page.locator('#accountMenu').evaluate((el) => el.open), false, 'keyboard Escape closes it');
+  await summary.focus();
+  await page.keyboard.press('Space');
+  same(await page.locator('#accountMenu').evaluate((el) => el.open), true, 'Space opens the menu');
+  await page.keyboard.press('Escape');
 
   await summary.click();
   await page.locator('#search').click();
@@ -106,6 +118,19 @@ try {
   check(await readerPage.locator('#passwordBtn').isVisible(), 'a reader gets the password item');
   check(await readerPage.locator('#logoutBtn').isVisible(), 'a reader gets the sign-out item');
   await readerContext.close();
+
+  const passwordContext = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' });
+  const passwordPage = await passwordContext.newPage();
+  await login(passwordPage);
+  await passwordPage.route('**/api/password', (route) => route.fulfill({ json: { ok: true } }));
+  await passwordPage.locator('#accountMenu > summary').click();
+  await passwordPage.locator('#passwordBtn').click();
+  await passwordPage.fill('#passwordCurrent', 'demo1234');
+  await passwordPage.fill('#passwordNew', 'newdemo1234');
+  await passwordPage.locator('#passwordForm button[type=submit]').click();
+  await passwordPage.locator('#loginScreen').waitFor({ state: 'visible' });
+  same(await passwordPage.locator('#passwordModal').isHidden(), true, 'password change closes the dialog and signs out');
+  await passwordContext.close();
 
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, serviceWorkers: 'block' });
   const mobile = await phone.newPage();

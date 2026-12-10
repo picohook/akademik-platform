@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { openAccountMenu } from './helpers/account-menu.mjs';
 
 // The sign-in page of an institution's own deployment (BRAND_MODE=institution), in a real Chromium
 // against server.mjs in demo mode:
@@ -107,6 +108,7 @@ try {
   await shoot(page, 'institution-desktop-library');
 
   // signing out reloads the page: wait for the new one before typing into it
+  await openAccountMenu(page);
   await Promise.all([page.waitForEvent('load'), page.locator('#logoutBtn').click()]);
   await page.locator('#loginScreen').waitFor({ state: 'visible' });
   check(await page.locator('#loginPassword').isVisible(), 'signing out returns to the open form');

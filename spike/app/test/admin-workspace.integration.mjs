@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import pg from 'pg';
 import { copyServerFiles } from './helpers/server-files.mjs';
+import { openAccountMenu } from './helpers/account-menu.mjs';
 
 // Real PostgreSQL authorization, tenant isolation and collection writes.
 const exec = promisify(execFile);
@@ -401,6 +402,7 @@ async function main() {
       same(loginStatus, 200, 'browser admin login');
       await page.reload({ waitUntil: 'domcontentloaded' });
       await page.waitForFunction(() => document.querySelector('#loginScreen')?.hidden === true, { timeout: 20_000 });
+      await openAccountMenu(page);
       check(await page.locator('#adminBtn').isVisible(), 'browser admin entry is visible');
       await page.locator('#adminBtn').click();
       await page.waitForFunction(() => document.querySelector('#adminContent h1')?.textContent === 'Genel bakış');
