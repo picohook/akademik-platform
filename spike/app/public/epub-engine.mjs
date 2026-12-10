@@ -16,8 +16,62 @@ const EPUB_TOUCH_NONCE = (() => {
     return Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('');
   } catch { return `epub-${Math.random().toString(36).slice(2)}`; }
 })();
-const EPUB_TOUCH_CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src * data: blob:; style-src 'unsafe-inline' *; font-src * data:; media-src * data: blob:; script-src 'nonce-${EPUB_TOUCH_NONCE}'; object-src 'none'; frame-src 'none';">`;
+const EPUB_TOUCH_CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src * data: blob:; style-src 'unsafe-inline' *; font-src * data:; media-src * data: blob:; script-src 'self' 'nonce-${EPUB_TOUCH_NONCE}'; object-src 'none'; frame-src 'none';">`;
+// Safari only ran the external nonce script reliably in the app; the inline copy is a second
+// delivery path and exits immediately if the external file already installed the bridge.
 const EPUB_TOUCH_BRIDGE_TAG = `<script nonce="${EPUB_TOUCH_NONCE}" src="/epub-touch-bridge.js"></script>`;
+const EPUB_TOUCH_BRIDGE = `<script nonce="${EPUB_TOUCH_NONCE}">(() => {
+  if (window.__epubTouchBridge) return;
+  window.__epubTouchBridge = true;
+  let start = null;
+  let pinching = false;
+  let moved = false;
+  const span = (touches) => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+  const send = (phase, extra = {}) => parent.postMessage({ kind: 'epub-touch', phase, ...extra }, '*');
+  document.addEventListener('touchstart', (event) => {
+    if (event.touches.length >= 2) {
+      if (event.cancelable) event.preventDefault();
+      pinching = true; start = null; moved = false;
+      send('pinch-start', { span: span(event.touches) });
+    } else if (event.touches.length === 1) {
+      moved = false;
+      start = { x: event.touches[0].clientX, y: event.touches[0].clientY, at: Date.now() };
+    }
+  }, { passive: false, capture: true });
+  document.addEventListener('touchmove', (event) => {
+    if (event.touches.length >= 2) {
+      if (!pinching) return;
+      if (event.cancelable) event.preventDefault();
+      send('pinch-move', { span: span(event.touches) });
+      return;
+    }
+    if (start && event.touches.length === 1) {
+      const dx = event.touches[0].clientX - start.x;
+      const dy = event.touches[0].clientY - start.y;
+      if (Math.hypot(dx, dy) > 10) moved = true;
+    }
+  }, { passive: true, capture: true });
+  const end = (event) => {
+    if (pinching) {
+      if (event.touches.length < 2) { pinching = false; send('pinch-end'); }
+      return;
+    }
+    if (!start || !event.changedTouches.length) return;
+    const touch = event.changedTouches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    const elapsed = Date.now() - start.at;
+    const wasMoved = moved;
+    start = null; moved = false;
+    if (elapsed < 1000 && Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      send('swipe', { direction: dx < 0 ? 1 : -1 });
+    } else if (elapsed < 550 && !wasMoved) {
+      send('tap', { x: touch.clientX, y: touch.clientY });
+    }
+  };
+  document.addEventListener('touchend', end, { passive: true, capture: true });
+  document.addEventListener('touchcancel', end, { passive: true, capture: true });
+})();</script>`;
 
 let bridgeUsers = 0;
 let bridgeSrcdocDescriptor = null;
@@ -28,7 +82,7 @@ function hardenEpubSrcdoc(value) {
   // are removed before the frame sees the document too.
   html = html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '');
   html = html.replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-  const injection = EPUB_TOUCH_CSP + EPUB_TOUCH_BRIDGE_TAG;
+  const injection = EPUB_TOUCH_CSP + EPUB_TOUCH_BRIDGE_TAG + EPUB_TOUCH_BRIDGE;
   if (/<head\b[^>]*>/i.test(html)) return html.replace(/<head\b[^>]*>/i, (tag) => tag + injection);
   if (/<html\b[^>]*>/i.test(html)) return html.replace(/<html\b[^>]*>/i, (tag) => `${tag}<head>${injection}</head>`);
   return injection + html;

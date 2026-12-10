@@ -5921,6 +5921,8 @@ function epubBridgeOn() {
     return localStorage.getItem('lr-epub-bridge') === '1';
   } catch { return false; }
 }
+// Persist the flag before login can navigate away from the query string.
+epubBridgeOn();
 
 // Two fingers on an EPUB pinch the text size, the way they pinch the page in a PDF; the app itself never moves.
 // While the fingers are down the book scales live; on release the text is set again at the new size (steps of 10 %).

@@ -34,6 +34,7 @@ try {
   page.on('pageerror', (error) => errors.push(String(error)));
   await routeBooks(page, { pdfBytes: await makePdf(), epubBytes: await makeEpub() });
   await page.goto(`${base}/?lang=tr&epubbridge=1`);
+  same(await page.evaluate(() => localStorage.getItem('lr-epub-bridge')), '1', 'bridge flag persists before login');
   await page.locator('#adminLogin > summary').click();
   await page.fill('#loginEmail', 'librarian@example.edu.tr');
   await page.fill('#loginPassword', 'demo1234');
@@ -55,7 +56,7 @@ try {
     };
   });
   check(state.sandbox.includes('allow-scripts'), 'bridge frame has allow-scripts');
-  check(state.csp.includes("script-src 'nonce-"), 'bridge frame has a nonce script policy');
+  check(state.csp.includes("script-src 'self' 'nonce-"), 'bridge frame has a nonce script policy');
   check(state.bridgeExecuted, 'the nonce bridge script executed');
   same(state.publisherScriptRan, false, 'publisher script did not run');
 
