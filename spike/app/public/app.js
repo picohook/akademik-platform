@@ -12,7 +12,7 @@ import { buildPdfStructure } from '/pdf-structure.mjs';
 import { renderHocrText } from '/ocr-layer.mjs';
 import { formatCitation, normalizePdfPageLabels, pdfPageLabel, pdfPageDescription, pdfCitationPage, formatCopiedSelection } from '/citations.mjs';
 import { EpubEngine } from '/epub-engine.mjs';
-import { initializeLanguage, setLanguage, t, translateDom, getLang, libraryText } from '/i18n.mjs?v=31';
+import { initializeLanguage, setLanguage, t, translateDom, getLang, libraryText } from '/i18n.mjs?v=32';
 import { fetchDownloadBlob, saveOfflineDownload } from '/downloads.mjs';
 import { startRouter, parseRoute } from '/router.mjs';
 import { createAdminPanel } from '/admin-panel.mjs';
@@ -221,6 +221,8 @@ const loginEmail = $('loginEmail');
 const loginPassword = $('loginPassword');
 const loginError = $('loginError');
 const userChip = $('userChip');
+const accountMenu = $('accountMenu');
+const accountSummary = accountMenu?.querySelector('summary');
 const logoutBtn = $('logoutBtn');
 const passwordBtn = $('passwordBtn');
 const passwordModal = $('passwordModal');
@@ -1895,8 +1897,20 @@ function applyRoleUi() {
   // The admin panel is the one management entry point for admins and librarians. The panel's
   // own pages check the role again server-side; this only keeps the button out of a reader's way.
   $('adminBtn').hidden = !canManageAccess() || state.offlineLibrary;
+  // The account menu is only meaningful while a real reader is signed in; the offline
+  // library has no password or sign-out action to offer.
+  if (accountMenu) {
+    accountMenu.hidden = !state.user || state.offlineLibrary;
+    if (accountMenu.hidden) closeAccountMenu(false);
+  }
   // Belgelerim lives in the sidebar; it follows the platform switch and the offline library.
   $('localDocsBtn').hidden = !state.user || !state.localDocsEnabled || state.offlineLibrary;
+}
+
+function closeAccountMenu(returnFocus = false) {
+  if (!accountMenu?.open) return;
+  accountMenu.open = false;
+  if (returnFocus) accountSummary?.focus({ preventScroll: true });
 }
 
 function setAppInert(inert) {
@@ -1916,6 +1930,7 @@ function setAppInert(inert) {
 function setUser(user) {
   const previousUserId = state.user?.id || null;
   const nextUserId = user?.id || null;
+  closeAccountMenu(false);
   if (previousUserId && previousUserId !== nextUserId) {
     // An account change must not leave the previous account's document or notes on screen.
     closeReader();
@@ -1941,6 +1956,11 @@ function setUser(user) {
   setAppInert(!user);
   userChip.textContent = user ? `${user.displayName || user.email} · ${user.role || 'reader'}` : '';
   userChip.hidden = !user;
+  if (accountSummary) {
+    accountSummary.setAttribute('aria-label', user
+      ? `${userChip.textContent} — ${t('Hesap menüsü')}`
+      : t('Hesap menüsü'));
+  }
   logoutBtn.hidden = !user;
   passwordBtn.hidden = !user;
   applyRoleUi();
@@ -6227,6 +6247,37 @@ offlineModal.addEventListener('click', (event) => {
 loginForm.addEventListener('submit', handleLogin);
 logoutBtn.addEventListener('click', logout);
 passwordBtn.addEventListener('click', openPassword);
+accountMenu?.addEventListener('toggle', () => {
+  if (!accountMenu.open) return;
+  accountMenu.querySelector('.account-item:not([hidden])')?.focus({ preventScroll: true });
+});
+accountMenu?.querySelectorAll('.account-item').forEach((item) => {
+  item.addEventListener('click', () => closeAccountMenu(false));
+});
+accountMenu?.addEventListener('keydown', (event) => {
+  if (!accountMenu.open) return;
+  const items = [...accountMenu.querySelectorAll('.account-item:not([hidden])')];
+  if (!items.length) return;
+  const index = items.indexOf(document.activeElement);
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+    event.preventDefault();
+    const next = event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? items.length - 1
+        : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    items[next].focus();
+  }
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || !accountMenu?.open) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeAccountMenu(true);
+}, true);
+document.addEventListener('pointerdown', (event) => {
+  if (accountMenu?.open && !accountMenu.contains(event.target)) closeAccountMenu(false);
+});
 passwordForm.addEventListener('submit', submitPassword);
 $('closePassword').addEventListener('click', closePassword);
 $('cancelPassword').addEventListener('click', closePassword);
@@ -7230,7 +7281,3 @@ function startShell() {
     showLogin('Sunucuya ulaşılamadı.');
   }
 })();
-
-
-
-
