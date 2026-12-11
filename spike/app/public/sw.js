@@ -160,7 +160,9 @@
 // that import it): a cached v96 shell would keep the three separate links.
 // v98: the note settings window is compact, EPUB text defaults to the medium width and the new bottom bar is on by default
 // (index.html, styles.css, app.js, reader-appearance.mjs, i18n.mjs?v=33 and the files that import it): a cached v97 shell would keep the old sizes.
-const CACHE = 'akademik-shell-v98';
+// v99: the library shows as many covers per row as fit (library-designs.css) and keeps "Kitap ekle" beside the tabs: a cached v98 shell would keep
+// the fixed four/three columns.
+const CACHE = 'akademik-shell-v99';
 const SHELL = [
   '/',
   '/styles.css',
