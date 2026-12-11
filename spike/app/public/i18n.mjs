@@ -1180,6 +1180,21 @@ const DICT = {
   "Özellikler": "Features",
   "Kullanım": "Usage",
   "Değişiklikler": "Changes",
+  'Konular': 'Subjects',
+  'Yazarlar': 'Authors',
+  'Görünürlük': 'Visibility',
+  'Evet': 'Yes',
+  'Hayır': 'No',
+  'boş': 'empty',
+  'değişti': 'changed',
+  'Değişen alanlar': 'Changed fields',
+  'Ayrıntı kaydedilmemiş': 'Details were not recorded',
+  'Şimdi denetle': 'Check now',
+  'Denetleniyor…': 'Checking…',
+  'Dosya depoda bulundu': 'File found in storage',
+  'Dosya depoda bulunamadı': 'File not found in storage',
+  'Çok sık denetlendi; biraz bekleyip yeniden deneyin.': 'Checked too often; wait a moment and try again.',
+  'Depo yanıt vermedi; daha sonra yeniden deneyin.': 'The storage did not answer; try again later.',
 };
 
 const PATTERNS = [

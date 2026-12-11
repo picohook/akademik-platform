@@ -5,7 +5,7 @@
 //   * local document notes, read from IndexedDB; they never leave the device
 // The page is read-only: editing a note still happens in the reader, which is where the
 // anchor, the page and the highlight live.
-import { t, getLang } from '/i18n.mjs?v=35';
+import { t, getLang } from '/i18n.mjs?v=36';
 import { el, formatWhen } from '/ui.mjs';
 import { listLocalDocuments, listLocalDocumentNotes, mergeDuplicateFolderDocuments } from '/local-documents.mjs';
 

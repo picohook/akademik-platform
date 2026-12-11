@@ -4,6 +4,7 @@ import { createUserAdmin } from './user-admin.mjs';
 import { sortBooks } from './public/library-model.mjs';
 import { createStorage, serveStoredAsset } from './storage.mjs';
 import { updateGlobalWork, writeGlobalCover } from './catalog-edit.mjs';
+import { describeBookEdit, describeCollectionEdit } from './audit-changes.mjs';
 import { addSharedCollectionWork, collectionIsShared, removeSharedCollectionWork } from './catalog-collections.mjs';
 import { APP_CSP, appCsp } from './security-headers.mjs';
 import { grantAllows, diagnoseAccess } from './public/access-rules.mjs';
@@ -1130,8 +1131,64 @@ function parseActivityCursor(value) {
   } catch { return null; }
 }
 
+// The file-check button: a small per-person budget, so it cannot be used to hammer the storage.
+const ASSET_CHECK_LIMIT = { max: 30, window: 60 * 1000 };
+const assetCheckAttempts = new Map();
+function assetCheckBudget(who) {
+  const now = Date.now();
+  const key = String(who || 'anonymous');
+  const entry = assetCheckAttempts.get(key);
+  if (!entry || entry.reset <= now) {
+    if (assetCheckAttempts.size > 1000) for (const [k, v] of assetCheckAttempts) if (v.reset <= now) assetCheckAttempts.delete(k);
+    assetCheckAttempts.set(key, { count: 1, reset: now + ASSET_CHECK_LIMIT.window });
+    return 0;
+  }
+  if (entry.count >= ASSET_CHECK_LIMIT.max) return Math.ceil((entry.reset - now) / 1000);
+  entry.count += 1;
+  return 0;
+}
+
+// status: 'ok' (file found), 'missing' (record exists, file does not), 'unreadable' (the storage did not answer).
+// null when the asset is not visible to this tenant.
+async function checkAssetFile(assetId) {
+  let key = null;
+  if (!pool) {
+    key = findBook(assetId)?.storage_key || null;
+    if (!findBook(assetId)) return null;
+  } else {
+    const found = await withTenant(async (client) => {
+      const { rows } = await client.query(
+        `select a.storage_key
+           from assets a
+           join editions e on e.id = a.edition_id
+           join works w on w.id = e.work_id
+          where a.id = $1 and (w.tenant_id is null or w.tenant_id = $2)
+          limit 1`,
+        [assetId, requestTenant()],
+      );
+      return rows[0] || null;
+    });
+    if (!found) return null;
+    key = found.storage_key;
+  }
+  const checkedAt = new Date().toISOString();
+  if (!key) return { status: 'missing', size: null, checked_at: checkedAt };
+  try {
+    const info = await assetStorage.info(key);
+    return { status: 'ok', size: Number.isFinite(Number(info?.size)) ? Number(info.size) : null, checked_at: checkedAt };
+  } catch (error) {
+    // ENOENT (local) / NotFound (R2) mean the file is gone; anything else means we could not tell. The storage key is never returned.
+    const gone = error?.code === 'ENOENT' || error?.name === 'NotFound' || error?.$metadata?.httpStatusCode === 404;
+    return { status: gone ? 'missing' : 'unreadable', size: null, checked_at: checkedAt };
+  }
+}
+
+// Book views and downloads: reader traffic, not administrative changes.
+const READ_EVENT_ACTIONS = ['book.view', 'book.download'];
+
 async function adminActivity({
   objectType, objectId, limit = 50, from = null, to = null, actorId = null, action = null, cursor = null,
+  excludeReads = false,
 } = {}) {
   const bounded = Math.max(1, Math.min(Number(limit) || 50, 50));
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1146,6 +1203,7 @@ async function adminActivity({
     })).filter((row) => (!filtered || (row.object_type === objectType && String(row.object_id) === String(objectId)))
       && (!actor || row.actor_id === actor)
       && (!actionPrefix || String(row.action).startsWith(actionPrefix))
+      && (!excludeReads || !READ_EVENT_ACTIONS.includes(row.action))
       && (!from || new Date(row.created_at) >= new Date(from))
       && (!to || new Date(row.created_at) < new Date(to))
       && (!cursorValue || (new Date(row.created_at) < cursorValue.at
@@ -1173,11 +1231,12 @@ async function adminActivity({
                          select a.id from assets a join editions e on e.id = a.edition_id where e.work_id = $9::uuid))
                    or (ev.object_type = 'collection' and ev.payload->>'work_id' = $9::text)))
              or ($8 = 'collection' and ev.object_type = 'collection' and ev.object_id = $9::uuid)))
+          and ($11::boolean is not true or ev.action <> all($12::text[]))
         order by ev.created_at desc, ev.id desc
         limit $10`,
       [requestTenant(), from || null, to || null, actor, actionPrefix,
         cursorValue?.at || null, cursorValue?.id || null, filtered ? objectType : null,
-        filtered ? objectId : null, bounded + 1],
+        filtered ? objectId : null, bounded + 1, excludeReads, READ_EVENT_ACTIONS],
     );
     const page = rows.slice(0, bounded);
     return { events: page, nextCursor: rows.length > bounded ? activityCursor(page.at(-1)) : null };
@@ -1270,6 +1329,11 @@ async function updateAdminCollection(auth, collectionId, body) {
     return collection;
   }
   return withTenantTx(async (client, tenantId) => {
+    // The old values are read inside the same transaction, so the log can say what changed.
+    const previous = await client.query(
+      'select title, description, visibility from collections where id = $1 and tenant_id = $2 for update',
+      [collectionId, tenantId],
+    );
     const { rows } = await client.query(
       `update collections set title = $1, description = $2, visibility = $3, slug = $4
         where id = $5 and tenant_id = $6
@@ -1277,7 +1341,8 @@ async function updateAdminCollection(auth, collectionId, body) {
       [title, description, visibility, collectionSlug(title), collectionId, tenantId],
     );
     if (!rows[0]) throw Object.assign(new Error('collection not found'), { statusCode: 404 });
-    await auditCollection(client, auth, tenantId, collectionId, 'collection.update', { title, visibility });
+    const changes = describeCollectionEdit(previous.rows[0], rows[0]);
+    await auditCollection(client, auth, tenantId, collectionId, 'collection.update', { title, visibility, ...(changes ? { changes } : {}) });
     return rows[0];
   });
 }
@@ -4026,6 +4091,33 @@ async function handleRequest(req, res) {
       }
       return;
     }
+    // One file, on demand: is the stored file really there? (HEAD / stat only: no bytes are read, nothing is written.)
+    if (pathname.startsWith('/api/admin/assets/') && pathname.endsWith('/check') && req.method === 'POST') {
+      if (!canManageAccess(auth.role)) {
+        json(res, 403, { error: 'yetkiniz yok' });
+        return;
+      }
+      const assetId = decodeURIComponent(pathname.slice('/api/admin/assets/'.length, -'/check'.length));
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(assetId)) {
+        json(res, 400, { error: 'invalid request' });
+        return;
+      }
+      const wait = assetCheckBudget(auth.userId || auth.tenantId);
+      if (wait) {
+        res.setHeader('retry-after', String(wait));
+        json(res, 429, { error: 'too many requests' });
+        return;
+      }
+      try {
+        const result = await checkAssetFile(assetId);
+        if (!result) { json(res, 404, { error: 'asset not found' }); return; }
+        json(res, 200, result);
+      } catch (error) {
+        console.error('POST /api/admin/assets/:id/check', error.message);
+        json(res, 500, { error: 'internal error' });
+      }
+      return;
+    }
     if (pathname === '/api/admin/collections' && req.method === 'POST') {
       if (!canManageAccess(auth.role)) {
         json(res, 403, { error: 'yetkiniz yok' });
@@ -4167,8 +4259,11 @@ async function handleRequest(req, res) {
         }
         const action = String(url.searchParams.get('action') || '').trim() || null;
         if (action && !/^[a-z0-9_.:-]{1,60}$/i.test(action)) { json(res, 400, { error: 'invalid action filter' }); return; }
+        // scope=changes: administrative changes only (book views and downloads left out, in SQL, so pages stay full)
+        const scopeParam = String(url.searchParams.get('scope') || '').trim();
+        if (scopeParam && scopeParam !== 'changes') { json(res, 400, { error: 'invalid scope' }); return; }
         const page = await adminActivity({
-          objectType, objectId, from, to, actorId, action,
+          objectType, objectId, from, to, actorId, action, excludeReads: scopeParam === 'changes',
           limit: url.searchParams.get('limit') || 25,
           cursor: url.searchParams.get('cursor') || null,
         });
@@ -4492,15 +4587,20 @@ async function handleRequest(req, res) {
       if (await workIsGlobal(existing.id)) {
         if (!await canEditGlobalCatalogue(auth)) { json(res, 409, { error: 'shared_record' }); return; }
         if (!catalogPool) { json(res, 503, { error: 'catalog_unavailable' }); return; }
-        const result = await updateGlobalWork({ catalogPool, id: existing.id, body: await readJson(req), parseAuthors });
+        const body = await readJson(req);
+        const result = await updateGlobalWork({ catalogPool, id: existing.id, body, parseAuthors });
         if (result.status === 'not_found') { json(res, 404, { error: 'book not found' }); return; }
         if (result.status === 'not_global') { json(res, 409, { error: 'shared_record' }); return; }
-        if (result.status === 'updated') await auditCatalogEdit(auth, existing.id, 'catalog.work.update', { fields: result.fields });
+        if (result.status === 'updated') {
+          const edit = describeBookEdit(existing, body, parseAuthors);
+          await auditCatalogEdit(auth, existing.id, 'catalog.work.update', { fields: result.fields, ...(edit ? { changes: edit.changes } : {}) });
+        }
         json(res, 200, await getBook(existing.id));
         return;
       }
       let book;
-      try { book = await updateBook(id, await readJson(req)); }
+      const body = await readJson(req);
+      try { book = await updateBook(id, body); }
       catch (error) {
         if (error?.code !== 'shared_record') throw error;
         json(res, 409, { error: 'shared_record' });
@@ -4510,6 +4610,9 @@ async function handleRequest(req, res) {
         json(res, 404, { error: 'book not found' });
         return;
       }
+      // A change to a tenant's own work was not logged at all before; the audit log now records it.
+      const edit = describeBookEdit(existing, body, parseAuthors);
+      if (edit) await auditCatalogEdit(auth, existing.id, 'work.update', { fields: edit.fields, changes: edit.changes });
       json(res, 200, book);
       return;
     }

@@ -5,7 +5,7 @@
 // still show a table. Everything here reads and writes the existing authenticated admin
 // routes; nothing is simulated. Where the deployment exposes no data (for example a backup
 // timestamp), the page says so instead of inventing a value.
-import { t, tn, getLang } from '/i18n.mjs?v=35';
+import { t, tn, getLang } from '/i18n.mjs?v=36';
 import { grantMatchesBook, grantState } from '/access-rules.mjs';
 import { el } from '/ui.mjs';
 import { createUserViews } from '/admin-users.mjs';
@@ -115,6 +115,7 @@ const ACTION_LABELS = {
   'book.view': ['Kitap görüntülendi', 'Book viewed'],
   'book.download': ['Kitap indirildi', 'Book downloaded'],
   'work.update': ['Künye güncellendi', 'Record updated'],
+  'catalog.work.update': ['Ortak katalog kaydı güncellendi', 'Shared catalogue record updated'],
   'work.cover.update': ['Kapak güncellendi', 'Cover updated'],
   'work.cover.remove': ['Kapak kaldırıldı', 'Cover removed'],
   'collection.create': ['Koleksiyon oluşturuldu', 'Collection created'],
@@ -927,7 +928,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
             el('th', { text: t('İçerik') }), el('th', { text: t('İzinler') }))),
           el('tbody', null, assets.map((asset) => el('tr', null,
             el('td', null, el('span', { class: `adm-badge ${String(asset.format).toLowerCase()}`, text: String(asset.format).toUpperCase() })),
-            el('td', null, el('span', { class: `adm-state ${asset.storage_key ? 'ok' : 'warn'}`, text: asset.storage_key ? t('Depolama kaydı var') : t('Depolama kaydı yok') })),
+            fileCheckCell(asset),
             el('td', { text: asset.page_count ? String(asset.page_count) : '—' }),
             el('td', { text: accessLabel(asset.access_status) }),
             el('td', { text: [asset.allow_copy ? t('Kopya') : t('Kopya yok'),
@@ -1096,8 +1097,76 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     const work = payload.work_id ? workById(payload.work_id) : null;
     if (work) parts.push(`${t('Eser')}: ${work.title}`);
     if (payload.title && event.object_type === 'collection' && !objectName(event).includes(String(payload.title))) parts.push(String(payload.title));
+    const changes = valueChanges(payload);
+    if (changes.length) parts.push(...changes);
+    else if (UPDATE_ACTIONS.has(event.action)) {
+      // An older record: it says which fields were touched, never their values.
+      const names = Array.isArray(payload.fields) ? payload.fields.map(fieldLabel).filter(Boolean) : [];
+      parts.push(names.length
+        ? `${t('Değişen alanlar')}: ${names.join(', ')} (${t('Ayrıntı kaydedilmemiş')})`
+        : t('Ayrıntı kaydedilmemiş'));
+    }
     if (!parts.length) return null;
     return el('span', { class: 'adm-hint adm-event-detail', text: parts.join(' · ') });
+  }
+
+  const CHANGE_FIELD_LABELS = {
+    title: 'Başlık', subtitle: 'Alt başlık', language: 'Dil', publisher: 'Yayıncı', publication_year: 'Yıl',
+    subjects: 'Konular', authors: 'Yazarlar', description: 'Açıklama', visibility: 'Görünürlük',
+    allow_copy: 'Kopyalama', allow_download: 'İndirme', allow_print: 'Yazdırma', watermark: 'Filigran',
+  };
+  const UPDATE_ACTIONS = new Set(['work.update', 'catalog.work.update', 'collection.update']);
+  const fieldLabel = (key) => (CHANGE_FIELD_LABELS[key] ? t(CHANGE_FIELD_LABELS[key]) : null);
+  function changeValue(value) {
+    if (value === null || value === undefined || value === '') return t('boş');
+    if (value === true) return t('Evet');
+    if (value === false) return t('Hayır');
+    return String(value);
+  }
+  // payload.changes = { field: { from, to } } (or { changed: true } for a long text) -> "Başlık: A → B"
+  function valueChanges(payload) {
+    const changes = payload && typeof payload.changes === 'object' && payload.changes ? payload.changes : null;
+    if (!changes) return [];
+    return Object.entries(changes).map(([key, change]) => {
+      const label = fieldLabel(key);
+      if (!label || !change || typeof change !== 'object') return null;
+      if ('from' in change || 'to' in change) return `${label}: ${changeValue(change.from)} → ${changeValue(change.to)}`;
+      return `${label}: ${t('değişti')}`;
+    }).filter(Boolean);
+  }
+
+  // ---------- on-demand file check ----------
+  function fileCheckText(result) {
+    if (!result) return '';
+    if (result.status === 'ok') return `${t('Dosya depoda bulundu')}${result.size ? ` · ${formatBytes(result.size)}` : ''}`;
+    if (result.status === 'missing') return t('Dosya depoda bulunamadı');
+    if (result.status === 'busy') return t('Çok sık denetlendi; biraz bekleyip yeniden deneyin.');
+    return t('Depo yanıt vermedi; daha sonra yeniden deneyin.');
+  }
+  async function checkAssetFile(asset) {
+    state.fileChecks = { ...(state.fileChecks || {}), [asset.id]: { status: 'pending' } };
+    render();
+    try {
+      const result = await api(`/api/admin/assets/${encodeURIComponent(asset.id)}/check`, { method: 'POST' });
+      state.fileChecks[asset.id] = result;
+    } catch (error) {
+      state.fileChecks[asset.id] = { status: /too many/i.test(error?.message || '') ? 'busy' : 'unreadable' };
+    }
+    if (state.route?.name?.startsWith('admin.work')) render();
+  }
+  function fileCheckCell(asset) {
+    const result = state.fileChecks?.[asset.id];
+    const pending = result?.status === 'pending';
+    const when = result?.checked_at ? new Date(result.checked_at).toLocaleTimeString(getLang() === 'en' ? 'en-GB' : 'tr-TR', { hour: '2-digit', minute: '2-digit' }) : '';
+    return el('td', null,
+      el('span', { class: `adm-state ${asset.storage_key ? 'ok' : 'warn'}`, text: asset.storage_key ? t('Depolama kaydı var') : t('Depolama kaydı yok') }),
+      asset.storage_key ? el('button', {
+        class: 'adm-btn adm-file-check', type: 'button', 'data-asset-id': asset.id, disabled: pending,
+        text: pending ? t('Denetleniyor…') : t('Şimdi denetle'),
+        onclick: () => checkAssetFile(asset),
+      }) : null,
+      result && !pending ? el('span', { class: `adm-hint adm-file-check-result ${result.status}`, role: 'status',
+        text: `${fileCheckText(result)}${when ? ` · ${when}` : ''}` }) : null);
   }
 
   // ---------- collections ----------
@@ -2004,6 +2073,8 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     if (filters.to) params.set('to', `${filters.to}T23:59:59.999Z`);
     if (filters.actorId) params.set('actorId', filters.actorId);
     if (filters.action && filters.action !== 'changes') params.set('action', filters.action);
+    // The server leaves reading events out itself; the client filter below stays for an older server.
+    if (filters.action === 'changes') params.set('scope', 'changes');
     if (cursor) params.set('cursor', cursor);
     return `/api/admin/activity?${params.toString()}`;
   }
@@ -2013,9 +2084,9 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     loadAudit(null, { reset: true });
   }
 
-  // The server cannot leave out reading events yet, so the default "administrative changes" view drops
-  // them here. A page that held only reading events would look empty with a live "next" button, so such
-  // pages are skipped (up to MAX_AUDIT_SKIPS) and the page that is shown is the first with a change.
+  // The default "administrative changes" view asks the server for scope=changes, so pages stay full. An older
+  // server ignores that, so the same events are dropped here as well; a page that held only reading events
+  // would look empty with a live "next" button, so such pages are skipped (up to MAX_AUDIT_SKIPS).
   const MAX_AUDIT_SKIPS = 8;
   function loadAudit(cursor = null, { reset = false, push = false } = {}) {
     if (state.auditLoading) return;
@@ -2028,7 +2099,9 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       const events = response.events || [];
       const shown = hideReads ? events.filter((event) => !READ_ACTIONS.has(event.action)) : events;
       if (hideReads && !shown.length && response.nextCursor && skipped < MAX_AUDIT_SKIPS) return fetchPage(response.nextCursor, skipped + 1);
-      state.auditCursor = at;
+      // The cursor the run STARTED from, not the last page skipped: "Önceki sayfa" must reload this run
+      // (and land on the same page again), never a read-only page inside it, or it would jump forward again.
+      state.auditCursor = cursor;
       state.auditHidden = events.length - shown.length;
       state.auditEvents = shown;
       state.auditNextCursor = response.nextCursor || null;

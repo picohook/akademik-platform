@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes, randomUUID, scryptSync } from 'node:crypto';
 import { once } from 'node:events';
-import { cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -238,6 +238,45 @@ async function main() {
   check(filtered.every((row) => row.action.startsWith('collection.archive')), 'activity action filter');
   same((await request(base, `/api/admin/activity?from=not-a-date`, adminA)).status, 400, 'invalid date filter rejected');
   same((await request(base, `/api/admin/activity?actorId=not-a-uuid`, adminA)).status, 400, 'invalid actor filter rejected');
+
+  // --- package 3a: on-demand file check, tenant isolation, scope=changes, audit old/new values ---
+  const assetOf = async (workId) => (await admin.query('select a.id from assets a join editions e on e.id = a.edition_id where e.work_id = $1', [workId])).rows[0].id;
+  const assetA = await assetOf(works.privateA);
+  const assetB = await assetOf(works.privateB);
+  const assetGlobal = await assetOf(works.global);
+  const checkPath = (id) => `/api/admin/assets/${id}/check`;
+  const missingA = await request(base, checkPath(assetA), adminA, { method: 'POST' });
+  same([missingA.status, missingA.data?.status], [200, 'missing'], 'own asset whose file is not in storage is reported as missing');
+  check(!JSON.stringify(missingA.data).includes('test/a.pdf'), 'the storage key is not in the check answer');
+  await mkdir(path.join(tempDir, 'app', 'public', 'test'), { recursive: true });
+  await writeFile(path.join(tempDir, 'app', 'public', 'test', 'a.pdf'), 'x'.repeat(1234));
+  const presentA = await request(base, checkPath(assetA), adminA, { method: 'POST' });
+  same([presentA.status, presentA.data?.status, presentA.data?.size], [200, 'ok', 1234], 'own asset whose file exists is found, with its size');
+  same((await request(base, checkPath(assetB), adminA, { method: 'POST' })).status, 404, 'tenant A cannot check tenant B\'s file');
+  same((await request(base, checkPath(assetA), adminB, { method: 'POST' })).status, 404, 'tenant B cannot check tenant A\'s file');
+  same((await request(base, checkPath(assetGlobal), adminA, { method: 'POST' })).status, 200, 'a shared-catalogue file can be checked');
+  same((await request(base, checkPath(assetA), librarianA, { method: 'POST' })).status, 200, 'a librarian can check');
+  same((await request(base, checkPath(assetA), readerA, { method: 'POST' })).status, 403, 'a reader cannot check');
+  same((await request(base, checkPath(assetA), adminA, { method: 'POST', csrf: false })).status, 403, 'the check needs the CSRF token');
+
+  await admin.query("insert into audit_events (tenant_id, actor_id, action, object_type, object_id, payload) values ($1, $2, 'book.view', 'work', $3, '{}'::jsonb), ($1, $2, 'book.download', 'work', $3, '{}'::jsonb)", [A, users.readerA, works.privateA]);
+  const everything = (await request(base, '/api/admin/activity?limit=50', adminA)).data.events;
+  check(everything.some((row) => row.action === 'book.view') && everything.some((row) => row.action === 'book.download'), 'without scope the reading events are listed');
+  const changesOnly = await request(base, '/api/admin/activity?limit=50&scope=changes', adminA);
+  same(changesOnly.status, 200, 'scope=changes is accepted');
+  check(changesOnly.data.events.length > 0 && changesOnly.data.events.every((row) => row.action !== 'book.view' && row.action !== 'book.download'), 'scope=changes leaves reading events out');
+  same((await request(base, '/api/admin/activity?scope=bogus', adminA)).status, 400, 'an unknown scope is rejected');
+
+  const edited = await request(base, `/api/books/${works.privateA}`, adminA, { method: 'PATCH', body: { title: 'Private A renamed', language: 'EN', password: 'must-not-be-logged' } });
+  same(edited.status, 200, 'a tenant work can be edited');
+  const editEvent = (await admin.query("select payload from audit_events where tenant_id = $1 and action = 'work.update' and object_id = $2 order by id desc limit 1", [A, works.privateA])).rows[0];
+  check(editEvent, 'an edit of a tenant\'s own work is now recorded');
+  same(editEvent.payload.changes.title, { from: 'Private A', to: 'Private A renamed' }, 'the record carries the old and new title');
+  same(editEvent.payload.changes.language, { from: 'tr', to: 'en' }, 'and the old and new language');
+  check(!JSON.stringify(editEvent.payload).includes('must-not-be-logged'), 'fields outside the catalogue form are not copied into the record');
+  const unchanged = (await admin.query("select count(*)::int as n from audit_events where tenant_id = $1 and action = 'work.update' and object_id = $2", [A, works.privateA])).rows[0].n;
+  await request(base, `/api/books/${works.privateA}`, adminA, { method: 'PATCH', body: { title: 'Private A renamed' } });
+  same((await admin.query("select count(*)::int as n from audit_events where tenant_id = $1 and action = 'work.update' and object_id = $2", [A, works.privateA])).rows[0].n, unchanged, 'saving the same values again writes no record');
 
   // --- groups, tenant name and the activity feed (the panel's data sources) ---
   const group = await request(base, '/api/groups', adminA, { method: 'POST', body: { name: 'Browser Group' } });
