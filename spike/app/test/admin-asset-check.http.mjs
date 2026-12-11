@@ -1,10 +1,13 @@
 // Package 3a, real HTTP against the demo server (no database): the on-demand file check
 // (POST /api/admin/assets/:id/check) and the scope parameter of the audit feed.
 //   node test/admin-asset-check.http.mjs
-// NOT covered: tenant isolation (needs the database: see admin-workspace.integration), R2.
+// NOT covered: tenant isolation (needs the database), R2, and the 'unreadable' answer (a storage error other
+// than not-found cannot be produced on a local disk; the UI side is covered by admin-package3a.browser).
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import net from 'node:net';
+import { readdir, readFile, rm } from 'node:fs/promises';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const appDir = fileURLToPath(new URL('../', import.meta.url));
@@ -60,6 +63,30 @@ try {
   check(response.status === 400, 'an unknown scope is a 400');
   response = await call(reader, '/api/admin/activity?scope=changes');
   check(response.status === 403, 'a reader cannot read the audit feed');
+
+  // a stored file that has gone from the storage: upload one, remove it from the disk, check it
+  const uploadsDir = path.join(appDir, 'public', 'uploads');
+  const before = new Set(await readdir(uploadsDir).catch(() => []));
+  const sample = await readFile(path.join(appDir, 'public/seed/sample.pdf'));
+  const form = new FormData();
+  form.set('title', `check-test-${process.pid}`);
+  form.set('file', new Blob([sample, Buffer.from(`\n%${process.pid}-${Date.now()}`)], { type: 'application/pdf' }), 'check-test.pdf');
+  response = await fetch(`${base}/api/upload`, { method: 'POST', headers: { cookie: librarian.cookie, 'x-csrf-token': librarian.csrf }, body: form });
+  const uploaded = await response.json();
+  const created = (await readdir(uploadsDir)).filter((name) => !before.has(name));
+  try {
+    check(response.status < 300 && created.length === 1, `the upload created one file (status ${response.status})`);
+    const assetId = uploaded.asset_id || uploaded.book?.asset_id || uploaded.id;
+    response = await call(librarian, `/api/admin/assets/${assetId}/check`, { method: 'POST' });
+    const present = await response.json();
+    check(present.status === 'ok' && present.size > 0, 'the uploaded file is found: ' + JSON.stringify(present));
+    await rm(path.join(uploadsDir, created[0]));
+    response = await call(librarian, `/api/admin/assets/${assetId}/check`, { method: 'POST' });
+    const gone = await response.json();
+    check(response.status === 200 && gone.status === 'missing' && gone.size === null, 'a removed file is reported as missing, not as an error: ' + JSON.stringify(gone));
+  } finally {
+    for (const name of created) await rm(path.join(uploadsDir, name), { force: true });
+  }
 
   // the budget: 30 checks a minute per person, then 429 with retry-after
   let limited = null;

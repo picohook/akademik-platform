@@ -2099,7 +2099,9 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       const events = response.events || [];
       const shown = hideReads ? events.filter((event) => !READ_ACTIONS.has(event.action)) : events;
       if (hideReads && !shown.length && response.nextCursor && skipped < MAX_AUDIT_SKIPS) return fetchPage(response.nextCursor, skipped + 1);
-      state.auditCursor = at;
+      // The cursor the run STARTED from, not the last page skipped: "Önceki sayfa" must reload this run
+      // (and land on the same page again), never a read-only page inside it, or it would jump forward again.
+      state.auditCursor = cursor;
       state.auditHidden = events.length - shown.length;
       state.auditEvents = shown;
       state.auditNextCursor = response.nextCursor || null;

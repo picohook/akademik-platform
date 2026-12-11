@@ -60,9 +60,17 @@ try {
     { id: '1', action: 'work.update', object_type: 'work', object_id: work.id, actor_email: 'librarian@example.edu.tr', payload: {}, created_at: iso(-3) },
   ];
   let serverFilters = true;
+  let longReads = false;
   await page.route('**/api/admin/activity**', (route) => {
     const url = new URL(route.request().url());
     auditUrls.push(url);
+    if (longReads) {
+      // pages p1..p12 hold only reading events (more than the skip limit); page p13 holds a change
+      const n = Number((url.searchParams.get('cursor') || 'p1').slice(1));
+      const readPage = [{ id: `r${n}`, action: 'book.view', object_type: 'work', object_id: work.id, actor_email: 'reader@example.edu.tr', payload: {}, created_at: iso(-n) }];
+      if (n < 13) return route.fulfill({ json: { events: readPage, nextCursor: `p${n + 1}` } });
+      return route.fulfill({ json: { events: [EVENTS[0]], nextCursor: null } });
+    }
     // a server that understands scope=changes would already have left reading events out; an old one returns them
     const reads = serverFilters && url.searchParams.get('scope') === 'changes' ? [] : [{ id: '9', action: 'book.view', object_type: 'work', object_id: work.id, actor_email: 'reader@example.edu.tr', payload: {}, created_at: iso(0) }];
     return route.fulfill({ json: { events: [...reads, ...EVENTS], nextCursor: null } });
@@ -114,6 +122,24 @@ try {
   await page.waitForFunction(() => /Eski Başlık/.test(document.querySelector('#adminContent')?.innerText || ''));
   check(!(await text()).includes('Kitap görüntülendi'), 'an older server that ignores scope still gets reads hidden by the client');
   serverFilters = true;
+
+  // ---------- skip limit: "Önceki sayfa" must not come back to the same page ----------
+  longReads = true;
+  await open('/admin/audit');
+  await page.locator('#adminAuditSkipNote').waitFor();
+  check(await page.locator('#adminContent button', { hasText: 'Önceki sayfa' }).isDisabled(), 'the first (limit) page has no previous page');
+  await page.locator('#adminContent button', { hasText: 'Sonraki sayfa' }).click();
+  await page.waitForFunction(() => /Eski Başlık/.test(document.querySelector('#adminContent')?.innerText || ''));
+  check(!(await page.locator('#adminAuditSkipNote').count()), 'the next run reaches the page with a change');
+  check(!(await page.locator('#adminContent button', { hasText: 'Önceki sayfa' }).isDisabled()), 'and offers a previous page');
+  await page.locator('#adminContent button', { hasText: 'Önceki sayfa' }).click();
+  await page.locator('#adminAuditSkipNote').waitFor();
+  check(!(await text()).includes('Eski Başlık'), 'Önceki sayfa returns to the read-only run, not to the same page with the change');
+  check(await page.locator('#adminContent button', { hasText: 'Önceki sayfa' }).isDisabled(), 'and there is nothing before it');
+  await page.locator('#adminContent button', { hasText: 'Sonraki sayfa' }).click();
+  await page.waitForFunction(() => /Eski Başlık/.test(document.querySelector('#adminContent')?.innerText || ''));
+  check(true, 'going forward again works');
+  longReads = false;
 
   // ---------- on-demand file check ----------
   await open(`/admin/works/${work.id}`);
