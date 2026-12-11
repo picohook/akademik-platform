@@ -45,30 +45,46 @@ try {
   const zoom = async (page) => parseInt(await page.locator('#zoomLabel').textContent(), 10);
 
   const columns = (page) => page.evaluate(() => getComputedStyle(document.getElementById('grid')).gridTemplateColumns.split(' ').length);
-  for (const [width, height, min, max] of [[1280, 800, 4, 6], [820, 1100, 3, 4], [390, 800, 2, 2]]) {
-    const context = await browser.newContext({ viewport: { width, height } });
+  // [width, height, design, min columns, max columns]
+  const cases = [
+    [1280, 800, 'light', 4, 6], [820, 1100, 'light', 3, 4], [390, 800, 'light', 2, 2],
+    [1100, 800, 'light', 4, 6], [1920, 1000, 'light', 6, 12], [1400, 900, 'salon', 3, 3],
+  ];
+  let signedIn;
+  {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const page = await context.newPage();
-    const errors = [];
-    page.on('pageerror', (error) => errors.push(String(error)));
     await page.goto(`${base}/?lang=tr`);
     await page.locator('#adminLogin > summary').click();
     await page.fill('#loginEmail', 'librarian@example.edu.tr');
     await page.fill('#loginPassword', 'demo1234');
     await page.locator('#adminLogin button[type=submit]').click();
     await page.locator('#loginScreen').waitFor({ state: 'hidden' });
+    signedIn = await context.storageState();
+    await context.close();
+  }
+  for (const [width, height, design, min, max] of cases) {
+    const tag = `${width} ${design}`;
+    // Sign in once: the server limits repeated password attempts, and the layout is what is being tested here.
+    const context = await browser.newContext({ viewport: { width, height }, storageState: signedIn });
+    await context.addInitScript((value) => { try { localStorage.setItem('libreadDesign', value); } catch { /* ignore */ } }, design);
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await page.goto(`${base}/?lang=tr`);
     await page.locator('#grid .card').first().waitFor();
     const n = await columns(page);
-    check(n >= min && n <= max, `${width}: ${n} covers fit in a row (${min}-${max})`);
+    check(n >= min && n <= max, `${tag}: ${n} covers fit in a row (${min}-${max})`);
     const card = await page.locator('#grid .card').first().boundingBox();
-    check(card.width >= 150 && card.width <= 300, `${width}: a cover card is ${Math.round(card.width)} px wide`);
-    if (width === 820) {
+    check(card.width >= 150 && card.width <= 360, `${tag}: a cover card is ${Math.round(card.width)} px wide`);
+    const add = await page.locator('#openUpload').boundingBox();
+    check(add && add.width > 0 && add.height > 0, `${tag}: "+ Kitap ekle" is visible`);
+    if (width === 820 || width === 1280) {
       const tab = await page.locator('#filters .chip:visible').first().boundingBox();
-      const add = await page.locator('#openUpload').boundingBox();
-      const rows = { tab: tab?.y ?? null, add: add?.y ?? null, addHidden: !add };
-      check(rows.addHidden || (rows.tab !== null && Math.abs(rows.add - rows.tab) < 24), `820: "+ Kitap ekle" sits beside the tabs ${JSON.stringify(rows)}`);
+      check(tab && Math.abs(add.y - tab.y) < 24, `${tag}: "+ Kitap ekle" sits beside the tabs (${Math.round(add.y)} vs ${Math.round(tab?.y)})`);
     }
-    same(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, `${width}: no sideways scrolling`);
-    same(errors, [], `${width}: no page errors`);
+    same(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, `${tag}: no sideways scrolling`);
+    same(errors, [], `${tag}: no page errors`);
     await context.close();
   }
   console.log(`library-layout: ${checks} checks passed`);
