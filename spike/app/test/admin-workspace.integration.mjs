@@ -409,6 +409,7 @@ async function main() {
       same(new URL(page.url()).pathname, '/admin', 'browser admin entry lands on /admin');
       await page.locator('[data-admin-nav="/admin/collections"]').click();
       await page.waitForFunction(() => document.querySelector('#adminContent h1')?.textContent === 'Koleksiyonlar');
+      await page.locator('#adminNewCollection').click();
       const createForm = page.locator('#adminContent form').first();
       await createForm.locator('input[name="title"]').fill(' ');
       await createForm.locator('button[type="submit"]').click();

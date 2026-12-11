@@ -239,7 +239,7 @@ const rows = () => page.locator('#adminContent table.adm-table tbody tr:not(:has
     stored: null, effective: { enabled: true, perMinute: 5, perUserDay: 30, perGlobalDay: 100, collectionIds: [] }, collections: [], usage: { days, topToday: [] } });
   let aiDays = [{ day: '2020-02-02', total: 9, users: 2 }];
   await page.route('**/api/admin/ai', (route) => route.fulfill({ json: aiData(aiDays) }));
-  const usageText = async () => { await open('/admin/settings'); await page.locator('#adminUsageDay').waitFor(); return page.locator('#adminUsageDay').innerText(); };
+  const usageText = async () => { await open('/admin/settings?tab=usage'); await page.locator('#adminUsageDay').waitFor(); return page.locator('#adminUsageDay').innerText(); };
   let text = await usageText();
   check(text.includes(`UTC ${utcToday}`) && text.includes('kullanım kaydı yok') && text.includes('2020-02-02'), `an older row is not called today: ${text}`);
   aiDays = [];

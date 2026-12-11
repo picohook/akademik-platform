@@ -44,6 +44,11 @@ try {
   await page.waitForFunction(() => document.querySelector('#loginScreen')?.hidden === true, { timeout: 30000 });
 
   const titleInput = () => page.locator('form.adm-inline-form input[name="title"]');
+  // The create form opens from the "Koleksiyon oluştur" button; a page that is already open keeps it open.
+  const openForm = async () => {
+    await page.waitForSelector('#adminNewCollection');
+    if (!(await page.locator('form.adm-inline-form').count())) await page.locator('#adminNewCollection').click();
+  };
   const fill = async (value) => {
     await titleInput().fill(value);
     await titleInput().dispatchEvent('input');
@@ -53,6 +58,7 @@ try {
   await page.goto(base + '/admin/works', { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.querySelector('#adminContent h1')?.textContent === 'Eserler');
   await page.locator('[data-admin-nav="/admin/collections"]').click();
+  await openForm();
   await page.waitForSelector('form.adm-inline-form input[name="title"]');
   await fill('Geri iptal');
   dialogAction = 'dismiss';
@@ -73,10 +79,12 @@ try {
 
   // Forward, dismissed: form and value stay on the collection page.
   await page.locator('[data-admin-nav="/admin/collections"]').click();
+  await openForm();
   await page.waitForSelector('form.adm-inline-form input[name="title"]');
   await page.locator('[data-admin-nav="/admin/works"]').click();
   await page.waitForFunction(() => document.querySelector('#adminContent h1')?.textContent === 'Eserler');
   await page.evaluate(() => history.back());
+  await openForm();
   await page.waitForSelector('form.adm-inline-form input[name="title"]');
   await fill('İleri iptal');
   dialogAction = 'dismiss';
@@ -91,10 +99,12 @@ try {
   dialogAction = 'accept';
   await page.goto(base + '/admin/collections', { waitUntil: 'domcontentloaded' });
   dialogAction = 'dismiss';
+  await openForm();
   await page.waitForSelector('form.adm-inline-form input[name="title"]');
   await page.locator('[data-admin-nav="/admin/works"]').click();
   await page.waitForFunction(() => document.querySelector('#adminContent h1')?.textContent === 'Eserler');
   await page.evaluate(() => history.back());
+  await openForm();
   await page.waitForSelector('form.adm-inline-form input[name="title"]');
   await fill('İleri kabul');
   dialogAction = 'accept';
@@ -106,6 +116,7 @@ try {
 
   // A successful save clears the warning: back leaves without a question.
   await page.locator('[data-admin-nav="/admin/collections"]').click();
+  await openForm();
   await page.waitForSelector('form.adm-inline-form input[name="title"]');
   const name = `Kaydedilen ${Date.now()}`;
   await fill(name);

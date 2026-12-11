@@ -5,11 +5,11 @@
 // still show a table. Everything here reads and writes the existing authenticated admin
 // routes; nothing is simulated. Where the deployment exposes no data (for example a backup
 // timestamp), the page says so instead of inventing a value.
-import { t, tn, getLang } from '/i18n.mjs?v=34';
+import { t, tn, getLang } from '/i18n.mjs?v=35';
 import { grantMatchesBook, grantState } from '/access-rules.mjs';
 import { el } from '/ui.mjs';
 import { createUserViews } from '/admin-users.mjs';
-import { ADMIN_WARNINGS, warningForRoute, formatForRoute, userTabForRoute, grantStatusForRoute, adminUrl } from '/admin-warnings.mjs';
+import { ADMIN_WARNINGS, warningForRoute, formatForRoute, userTabForRoute, grantStatusForRoute, collectionStatusForRoute, settingsTabForRoute, adminUrl } from '/admin-warnings.mjs';
 
 const SECTIONS = [
   {
@@ -128,6 +128,9 @@ const ACTION_LABELS = {
   'ai.settings.update': ['Yapay zekâ ayarı değişti', 'AI setting changed'],
   'translation.settings.update': ['Çeviri ayarı değişti', 'Translation setting changed'],
 };
+// Reading events (a book opened or downloaded) are far more frequent than admin changes, so the
+// default view hides them; "Tüm kayıtlar" brings them back.
+const READ_ACTIONS = new Set(['book.view', 'book.download']);
 const actionLabel = (value) => {
   const label = ACTION_LABELS[value];
   if (label) return label[getLang() === 'en' ? 1 : 0];
@@ -146,6 +149,16 @@ const REASONS = {
   TENANT_INACTIVE: ['Kurum aktif değil', 'Tenant inactive'],
   WORK_NOT_FOUND: ['Eser bulunamadı', 'Work not found'],
   LEASE_EXPIRED_GRANT_STILL_OPEN: ['Abonelik süresi dolmuş görünüyor', 'The subscription lease looks expired'],
+};
+// One plain sentence on what to do about each reason.
+const REASON_HELP = {
+  NO_ACTIVE_GRANT: 'Kullanıcıya veya bağlı olduğu gruba aktif bir erişim tanımı verin.',
+  NO_MATCHING_GRANT: 'Mevcut erişim tanımları bu eseri kapsamıyor; eseri, koleksiyonunu veya yayıncısını kapsayan bir tanım ekleyin.',
+  GRANT_NOT_ACTIVE: 'Kapsayan erişim tanımının başlangıç ve bitiş tarihlerini kontrol edin.',
+  NEVER_SIGNED_IN: 'Kullanıcı henüz giriş yapmadı; erişim tanımı olsa da ilk girişten sonra kullanabilir.',
+  ACCOUNT_DISABLED: 'Kullanıcıyı Kullanıcılar sayfasından yeniden etkinleştirin.',
+  MEMBERSHIP_REVOKED: 'Kullanıcının bu kurumdaki üyeliği yeniden açılmalı.',
+  LEASE_EXPIRED_GRANT_STILL_OPEN: 'Abonelik süresi dolmuş görünüyor; yenilendiğini doğrulayın.',
 };
 const reasonLabel = (code) => (REASONS[code] || [code, code])[getLang() === 'en' ? 1 : 0];
 
@@ -185,7 +198,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     auditEvents: null,
     auditError: null,
     auditLoading: false,
-    auditFilters: { from: '', to: '', actorId: '', action: '' },
+    auditFilters: { from: '', to: '', actorId: '', action: 'changes' },
     auditCursor: null,
     auditNextCursor: null,
     auditCursorStack: [],
@@ -770,7 +783,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
           el('label', { class: 'adm-search' },
             el('span', { class: 'sr-only', text: t('Eser ara') }),
             el('input', {
-              type: 'search', placeholder: t('Başlık, yayıncı veya konu ara'), value: state.query,
+              type: 'search', placeholder: t('Başlık, yayıncı veya konu ara'), value: state.query, 'data-keep-focus': 'works-search',
               oninput: (event) => { state.query = event.target.value; render(); },
             })),
           el('label', { class: 'adm-select' },
@@ -779,7 +792,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
               el('option', { value: '', text: t('Tümü') }),
               el('option', { value: 'pdf', text: 'PDF', selected: state.format === 'pdf' }),
               el('option', { value: 'epub', text: 'EPUB', selected: state.format === 'epub' }),
-              el('option', { value: 'missing', text: t('Dosyası eksik'), selected: state.format === 'missing' }))),
+              el('option', { value: 'missing', text: t('Depolama kaydı yok'), selected: state.format === 'missing' }))),
           el('span', { class: 'adm-hint', text: `${rows.length} / ${all.length}` })),
         rows.length ? el('div', { class: 'adm-table-wrap' },
           el('table', { class: 'adm-table' },
@@ -914,7 +927,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
             el('th', { text: t('İçerik') }), el('th', { text: t('İzinler') }))),
           el('tbody', null, assets.map((asset) => el('tr', null,
             el('td', null, el('span', { class: `adm-badge ${String(asset.format).toLowerCase()}`, text: String(asset.format).toUpperCase() })),
-            el('td', null, el('span', { class: `adm-state ${asset.storage_key ? 'ok' : 'warn'}`, text: asset.storage_key ? t('Dosya bağlı') : t('Dosya bağlı değil') })),
+            el('td', null, el('span', { class: `adm-state ${asset.storage_key ? 'ok' : 'warn'}`, text: asset.storage_key ? t('Depolama kaydı var') : t('Depolama kaydı yok') })),
             el('td', { text: asset.page_count ? String(asset.page_count) : '—' }),
             el('td', { text: accessLabel(asset.access_status) }),
             el('td', { text: [asset.allow_copy ? t('Kopya') : t('Kopya yok'),
@@ -970,13 +983,19 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     return el('div', { class: `adm-verdict ${body.decision?.can_open ? 'ok' : 'blocked'}` },
       el('strong', { text: reasonLabel(body.decision?.reason) }),
       el('span', { text: `${body.user?.display_name || body.user?.email} · ${body.work?.title}` }),
+      REASON_HELP[body.decision?.reason] ? el('span', { class: 'adm-hint', text: t(REASON_HELP[body.decision.reason]) }) : null,
       body.decision?.hints?.length
         ? el('span', { class: 'adm-hint', text: `${t('İpuçları')}: ${body.decision.hints.map(reasonLabel).join(' · ')}` })
         : null,
-      el('div', { class: 'adm-list' }, (body.grants || []).map((grant) => el('div', { class: 'adm-grant-row' },
-        el('span', { class: `adm-dotstate ${grant.state}`, text: grantStateLabel(grant.state) }),
-        el('span', { text: `${grant.subject_type} · ${grant.scope_type}${grant.scope ? `: ${grant.scope}` : ''}` }),
-        el('span', { text: grant.covers_work === null ? '—' : (grant.covers_work ? t('kapsıyor') : t('kapsamıyor')) })))));
+      (body.grants || []).length ? el('div', { class: 'adm-list' }, body.grants.map((grant) => {
+        // The diagnosis only carries ids; the full rule is in the loaded list, so the row names who it
+        // was given to and what it covers instead of printing codes.
+        const full = (state.grants || []).find((row) => String(row.id) === String(grant.id)) || grant;
+        return el('div', { class: 'adm-grant-row' },
+          el('span', { class: `adm-dotstate ${grant.state}`, text: grantStateLabel(grant.state) }),
+          el('span', { text: `${subjectLabel(full)} → ${scopeLabel(full)}` }),
+          el('span', { text: grant.covers_work === null ? '—' : (grant.covers_work ? t('Bu eseri kapsıyor') : t('Bu eseri kapsamıyor')) }));
+      })) : el('p', { class: 'adm-hint', text: t('Bu kullanıcıya uygulanan erişim tanımı yok.') }));
   }
 
   function workAccess(work) {
@@ -1047,7 +1066,38 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
           el('td', { class: 'adm-nowrap', text: formatDate(event.created_at) }),
           el('td', { text: actionLabel(event.action) }),
           el('td', { text: event.actor_email || '—' }),
-          el('td', { class: 'adm-mono', text: `${event.object_type || ''} ${String(event.object_id || '').slice(0, 8)}` }))))));
+          el('td', null, el('span', { text: objectName(event) }), changeSummary(event)))))));
+  }
+
+  // Names the object an event is about from the lists already loaded, so the log reads "Tıp Fakültesi"
+  // and not "collection 4773fe55". When the object is gone, the short id is the honest fallback.
+  function objectName(event) {
+    const id = String(event.object_id || '');
+    const type = event.object_type || '';
+    const payload = event.payload || {};
+    let name = null;
+    if (type === 'work') name = workById(id)?.title;
+    else if (type === 'collection') name = collectionById(id)?.title || payload.title;
+    else if (type === 'user') { const user = userById(id); name = user ? (user.display_name || user.email) : null; }
+    else if (type === 'asset') {
+      const work = (state.data?.works || []).find((row) => (row.assets || []).some((asset) => String(asset.id) === id));
+      name = work ? `${work.title} (${t('dosya')})` : null;
+    } else if (type === 'grant') {
+      const grant = (state.grants || []).find((row) => String(row.id) === id);
+      name = grant ? `${subjectLabel(grant)} → ${scopeLabel(grant)}` : null;
+    }
+    const kind = { work: t('Eser'), collection: t('Koleksiyon'), user: t('Kullanıcı'), asset: t('Dosya'), grant: t('Erişim tanımı') }[type] || type;
+    return name ? `${kind}: ${name}` : `${kind} ${id.slice(0, 8)}`.trim();
+  }
+
+  function changeSummary(event) {
+    const payload = event.payload || {};
+    const parts = [];
+    const work = payload.work_id ? workById(payload.work_id) : null;
+    if (work) parts.push(`${t('Eser')}: ${work.title}`);
+    if (payload.title && event.object_type === 'collection' && !objectName(event).includes(String(payload.title))) parts.push(String(payload.title));
+    if (!parts.length) return null;
+    return el('span', { class: 'adm-hint adm-event-detail', text: parts.join(' · ') });
   }
 
   // ---------- collections ----------
@@ -1084,7 +1134,20 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
 
   function renderCollections() {
     const warning = warningForRoute(state.route);
-    const collections = (state.data?.collections || []).filter(collection => !warning || warning.matches(collection));
+    const allCollections = (state.data?.collections || []).filter(collection => !warning || warning.matches(collection));
+    const status = collectionStatusForRoute(state.route);
+    const needle = state.query.trim().toLocaleLowerCase('tr');
+    const collections = allCollections.filter((collection) => {
+      if (status === 'active' && collection.archived_at) return false;
+      if (status === 'archived' && !collection.archived_at) return false;
+      return !needle || String(collection.title || '').toLocaleLowerCase('tr').includes(needle);
+    });
+    const countOf = (list, wanted) => list.filter((collection) => Boolean(collection.archived_at) === wanted).length;
+    const statusChips = [
+      ['', `${t('Tümü')} ${allCollections.length}`],
+      ['active', `${t('Aktif')} ${countOf(allCollections, false)}`],
+      ['archived', `${t('Arşivde')} ${countOf(allCollections, true)}`],
+    ];
     const createForm = el('form', { class: 'adm-inline-form' },
       el('label', { class: 'adm-field' }, el('span', { text: t('Yeni koleksiyon') }),
         el('input', { name: 'title', required: true, maxlength: '160', placeholder: t('Örn. Tıp Fakültesi') })),
@@ -1094,6 +1157,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
           el('option', { value: 'public', text: t('Herkese açık') }),
           el('option', { value: 'private', text: t('Özel') }))),
       el('button', { class: 'adm-btn primary', type: 'submit', text: t('Koleksiyon oluştur') }));
+    createForm.id = 'adminCollectionForm';
     createForm.addEventListener('submit', async (event) => {
       event.preventDefault();
       const data = new FormData(createForm);
@@ -1104,6 +1168,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
         });
         clearDirty(); toast(t('Koleksiyon oluşturuldu.'));
         createForm.reset();
+        state.showCollectionForm = false;
         await load(true);
       } catch (error) {
         toast(error.message === 'title required' ? t('Koleksiyon adı gerekli.') : t('Koleksiyon oluşturulamadı.'));
@@ -1114,14 +1179,31 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
         el('div', null,
           el('p', { class: 'adm-eyebrow', text: t('LIBREAD / YÖNETİM') }),
           el('h1', { text: t('Koleksiyonlar') }),
-          el('p', { class: 'adm-lede', text: t('Koleksiyonlar eserleri gruplar; koleksiyon kapsamlı erişim tanımı bu eserlere erişimi belirler.') }))),
+          el('p', { class: 'adm-lede', text: t('Koleksiyonlar eserleri gruplar; koleksiyon kapsamlı erişim tanımı bu eserlere erişimi belirler.') })),
+        el('div', { class: 'adm-page-actions' },
+          el('button', {
+            class: 'adm-btn primary', type: 'button', id: 'adminNewCollection', 'aria-expanded': String(Boolean(state.showCollectionForm)),
+            text: `+ ${t('Koleksiyon oluştur')}`,
+            onclick: () => { state.showCollectionForm = !state.showCollectionForm; render(); if (state.showCollectionForm) document.querySelector('#adminCollectionForm input[name="title"]')?.focus(); },
+          }))),
       scopeBanner(),
       warningBanner(),
-      el('section', { class: 'adm-card' },
-        el('div', { class: 'adm-card-head' }, el('h2', { text: t('Yeni koleksiyon') })), createForm),
+      state.showCollectionForm ? el('section', { class: 'adm-card' },
+        el('div', { class: 'adm-card-head' }, el('h2', { text: t('Yeni koleksiyon') })), createForm) : null,
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Koleksiyon listesi') }),
-          el('span', { class: 'adm-hint', text: `${collections.length}` })),
+          el('span', { class: 'adm-hint', text: `${collections.length} / ${allCollections.length}` })),
+        el('div', { class: 'adm-toolbar' },
+          el('label', { class: 'adm-search' },
+            el('span', { class: 'sr-only', text: t('Koleksiyon ara') }),
+            el('input', {
+              type: 'search', placeholder: t('Koleksiyon adı ara'), value: state.query, 'data-keep-focus': 'collections-search',
+              oninput: (event) => { state.query = event.target.value; render(); },
+            }))),
+        el('div', { class: 'adm-chips' }, statusChips.map(([value, label]) => el('button', {
+          type: 'button', class: `adm-chip${status === value ? ' active' : ''}`, 'aria-pressed': String(status === value),
+          text: label, onclick: () => goTo(adminUrl(state.route.path, { warning: state.route.query.get('warning'), status: value })),
+        }))),
         el('p', { class: 'adm-hint', text: t('Arşivleme mevcut kullanıcı erişimini kaldırmaz; koleksiyon aktif listelerden ve yeni erişim tanımı atamalarından çıkar. Eserler, dosyalar ve erişim tanımı kayıtları korunur. Kalıcı silme yalnız boş ve hiçbir erişim tanımının bağlı olmadığı koleksiyonda yapılır.') }),
         collections.length ? el('div', { class: 'adm-table-wrap' },
           el('table', { class: 'adm-table' },
@@ -1135,8 +1217,8 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
                 el('td', null, el('a', { class: 'adm-row-title', href: `/admin/collections/${collection.id}`, 'data-link': true, text: collection.title }),
                   collection.shared ? el('span', { class: 'adm-pill', text: t('Ortak katalog') }) : null),
                 el('td', { text: visibilityLabel(collection.visibility) }),
-                el('td', { text: String(collection.item_count || 0) }),
-                el('td', { text: String(grants.length) }),
+                el('td', null, el('a', { class: 'adm-row-link', href: `/admin/collections/${collection.id}`, 'data-link': true, 'aria-label': `${collection.title}: ${t('Eser')}`, text: String(collection.item_count || 0) })),
+                el('td', null, el('a', { class: 'adm-row-link', href: `/admin/collections/${collection.id}`, 'data-link': true, 'aria-label': `${collection.title}: ${t('Erişim tanımı')}`, text: String(grants.length) })),
                 el('td', { text: archived ? t('Arşivde') : t('Aktif') }),
                 el('td', { class: 'adm-nowrap' },
                   collection.shared ? null : el('button', {
@@ -1150,7 +1232,9 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
                   }) : null,
                   el('a', { class: 'adm-row-link', href: `/admin/collections/${collection.id}`, 'data-link': true, text: t('Ayrıntı') })));
             }))))
-          : placeholder(t('Koleksiyon yok.'), t('İlk koleksiyonu yukarıdaki formdan oluşturun.'))));
+          : (allCollections.length
+            ? placeholder(t('Eşleşen koleksiyon yok.'), t('Aramayı veya durum süzgecini değiştirin.'))
+            : placeholder(t('Koleksiyon yok.'), t('İlk koleksiyonu “Koleksiyon oluştur” düğmesiyle ekleyin.')))));
   }
 
   function collectionDetail(route) {
@@ -1260,8 +1344,10 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     const rows = [];
     for (const work of works) for (const asset of work.assets || []) rows.push({ work, asset, format: String(asset.format).toLowerCase() });
     const warning = warningForRoute(state.route);
+    const needle = state.query.trim().toLocaleLowerCase('tr');
     const filtered = rows.filter((row) => {
       if (warning && !warning.matches(row.asset)) return false;
+      if (needle && !`${row.work.title} ${row.work.publisher || ''} ${row.work.language || ''}`.toLocaleLowerCase('tr').includes(needle)) return false;
       if (state.format && state.format !== 'missing' && state.format !== 'restricted' && row.format !== state.format) return false;
       if (state.format === 'missing' && row.asset.storage_key) return false;
       if (state.format === 'restricted' && row.asset.access_status === 'open') return false;
@@ -1271,7 +1357,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       ['', `${rows.length} ${t('dosya')}`],
       ['pdf', `PDF ${rows.filter((row) => row.format === 'pdf').length}`],
       ['epub', `EPUB ${rows.filter((row) => row.format === 'epub').length}`],
-      ['missing', `${t('Dosyası eksik')} ${rows.filter((row) => !row.asset.storage_key).length}`],
+      ['missing', `${t('Depolama kaydı yok')} ${rows.filter((row) => !row.asset.storage_key).length}`],
       ['restricted', `${t('İçerik kısıtlı')} ${rows.filter((row) => row.asset.access_status !== 'open').length}`],
     ];
     return el('div', { class: 'adm-page' },
@@ -1279,10 +1365,18 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
         el('div', null,
           el('p', { class: 'adm-eyebrow', text: t('LIBREAD / YÖNETİM') }),
           el('h1', { text: t('Dosyalar ve formatlar') }),
-          el('p', { class: 'adm-lede', text: t('Her format etiketi gerçek bir asset kaydından gelir; olmayan format gösterilmez.') }))),
+          el('p', { class: 'adm-lede', text: t('Her satır gerçek bir dosya kaydından gelir. “Depolama kaydı var”, dosyanın depoda kayıtlı olduğunu gösterir; açılıp açılmadığını doğrulamaz.') }))),
       scopeBanner(),
       warningBanner(),
       el('section', { class: 'adm-card' },
+        el('div', { class: 'adm-toolbar' },
+          el('label', { class: 'adm-search' },
+            el('span', { class: 'sr-only', text: t('Eser veya dosya ara') }),
+            el('input', {
+              type: 'search', placeholder: t('Eser adı, yayıncı veya dil ara'), value: state.query, 'data-keep-focus': 'files-search',
+              oninput: (event) => { state.query = event.target.value; render(); },
+            })),
+          el('span', { class: 'adm-hint', text: `${filtered.length} / ${rows.length}` })),
         el('div', { class: 'adm-chips' }, chips.map(([value, label]) => el('button', {
           type: 'button', class: `adm-chip${state.format === value ? ' active' : ''}`, 'aria-pressed': String(state.format === value),
           text: label, onclick: () => goTo(adminUrl(state.route.path, { warning: state.route.query.get('warning'), format: value })),
@@ -1290,12 +1384,13 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
         filtered.length ? el('div', { class: 'adm-table-wrap' },
           el('table', { class: 'adm-table' },
             el('thead', null, el('tr', null,
-              el('th', { text: t('Eser') }), el('th', { text: t('Format') }), el('th', { text: t('Dosya') }),
+              el('th', { text: t('Eser') }), el('th', { text: t('Dil') }), el('th', { text: t('Format') }), el('th', { text: t('Depolama') }),
               el('th', { text: t('Sayfa') }), el('th', { text: t('İçerik') }))),
             el('tbody', null, filtered.map(({ work, asset, format }) => el('tr', null,
               el('td', null, el('a', { class: 'adm-row-title', href: `/admin/works/${work.id}`, 'data-link': true, text: work.title })),
+              el('td', { text: work.language ? String(work.language).toUpperCase() : '—' }),
               el('td', null, el('span', { class: `adm-badge ${format}`, text: format.toUpperCase() })),
-              el('td', null, el('span', { class: `adm-state ${asset.storage_key ? 'ok' : 'warn'}`, text: asset.storage_key ? t('Bağlı') : t('Bağlı değil') })),
+              el('td', null, el('span', { class: `adm-state ${asset.storage_key ? 'ok' : 'warn'}`, text: asset.storage_key ? t('Depolama kaydı var') : t('Depolama kaydı yok') })),
               el('td', { text: asset.page_count ? String(asset.page_count) : '—' }),
               el('td', { text: accessLabel(asset.access_status) }))))))
           : placeholder(t('Eşleşen dosya yok.'), t('Filtreyi değiştirin.'))));
@@ -1556,6 +1651,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     const ai = state.ai;
     const translation = state.translation;
     const localDocs = state.localDocs;
+    const settingsTab = settingsTabForRoute(state.route);
     const draft = state.draft.settings || {};
     const value = (key, fallback) => (draft[key] !== undefined ? draft[key] : fallback);
     const setDraft = (key, next) => { state.draft.settings = { ...(state.draft.settings || {}), [key]: next }; };
@@ -1790,6 +1886,12 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
           el('h1', { text: t('Özellik ayarları') }),
           el('p', { class: 'adm-lede', text: t('Platform genelindeki okuyucu özelliklerini yönetin.') }))),
       scopeBanner(),
+      el('div', { class: 'adm-tabs', role: 'tablist', 'aria-label': t('Ayar bölümleri') },
+        [['features', 'Özellikler'], ['usage', 'Kullanım'], ['changes', 'Değişiklikler']].map(([key, label]) => el('button', {
+          type: 'button', class: `adm-tab${key === settingsTab ? ' active' : ''}`, role: 'tab', 'aria-selected': String(key === settingsTab),
+          text: t(label), onclick: () => goTo(adminUrl('/admin/settings', { tab: key === 'features' ? '' : key })),
+        }))),
+      settingsTab === 'features' ? el('div', { class: 'adm-tabpanel' },
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Yapay zekâ açıklama ve özet') }),
           el('span', { class: `adm-state ${ai?.active ? 'ok' : 'warn'}`, text: ai?.active ? t('Açık ve çalışıyor') : t('Kapalı') })),
@@ -1803,16 +1905,19 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
         translation ? el('div', null, translationForm, translationUsageSummary(translation)) : placeholder(t('Çeviri ayarı okunamadı.'), t('Çeviri varsayılan kapalıdır ve yalnızca platform yöneticisine açıktır.'))),
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Belgelerim') })),
-        localToggle || placeholder(t('Belgelerim ayarı okunamadı.'), t('Güvenli varsayılan kapalı; ayar yalnızca platform yöneticisine açık.'))),
-      ai ? el('section', { class: 'adm-card', id: 'adminUsage' },
+        localToggle || placeholder(t('Belgelerim ayarı okunamadı.'), t('Güvenli varsayılan kapalı; ayar yalnızca platform yöneticisine açık.')))) : null,
+      settingsTab === 'usage' ? (ai ? el('div', { class: 'adm-tabpanel' },
+      el('section', { class: 'adm-card', id: 'adminUsage' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Bugünkü kullanım') })),
         el('p', { class: 'adm-hint', id: 'adminUsageDay', text: usageDayText(today) }),
         top.length ? el('ul', { class: 'adm-list', id: 'adminTop' }, top.map((row) => el('li', null,
           el('strong', { text: String(row.used ?? 0) }), el('span', { text: usageLabel(row) }))))
-          : null) : null,
+          : null)
+        ) : placeholder(t('Kullanım yalnızca platform yöneticisine açık.'), t('Kurum yöneticisi platform geneli yapay zekâ kullanımını göremez.'))) : null,
+      settingsTab === 'changes' ? el('div', { class: 'adm-tabpanel' },
       el('section', { class: 'adm-card', id: 'adminAudit' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Son değişiklikler') })),
-        auditTable));
+        auditTable)) : null);
   }
 
   // ---------- system ----------
@@ -1898,7 +2003,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     if (filters.from) params.set('from', `${filters.from}T00:00:00.000Z`);
     if (filters.to) params.set('to', `${filters.to}T23:59:59.999Z`);
     if (filters.actorId) params.set('actorId', filters.actorId);
-    if (filters.action) params.set('action', filters.action);
+    if (filters.action && filters.action !== 'changes') params.set('action', filters.action);
     if (cursor) params.set('cursor', cursor);
     return `/api/admin/activity?${params.toString()}`;
   }
@@ -1916,7 +2021,9 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     state.auditCursor = cursor;
     api(auditQuery(cursor))
       .then((response) => {
-        state.auditEvents = response.events || [];
+        const events = response.events || [];
+        state.auditHidden = state.auditFilters?.action === 'changes' ? events.filter((event) => READ_ACTIONS.has(event.action)).length : 0;
+        state.auditEvents = state.auditFilters?.action === 'changes' ? events.filter((event) => !READ_ACTIONS.has(event.action)) : events;
         state.auditNextCursor = response.nextCursor || null;
         if (reset) state.auditCursorStack = [];
       })
@@ -1939,13 +2046,13 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
           users.map((user) => el('option', { value: user.id, text: user.display_name || user.email, selected: user.id === filters.actorId })))),
       el('label', null, el('span', { text: t('İşlem türü') }),
         el('select', { id: 'adminAuditAction' },
-          [['', 'Tümü'], ['collection.', 'Koleksiyon'], ['work.', 'Eser'], ['grant.', 'Erişim tanımı'], ['book.', 'Katalog'], ['translation.', 'Çeviri']]
+          [['changes', 'Yönetim değişiklikleri'], ['', 'Tüm kayıtlar'], ['collection.', 'Koleksiyon'], ['work.', 'Eser'], ['grant.', 'Erişim tanımı'], ['book.', 'Kitap görüntüleme ve indirme'], ['translation.', 'Çeviri']]
             .map(([value, label]) => el('option', { value, text: t(label), selected: filters.action === value })))),
       el('div', { class: 'adm-form-actions' },
         el('button', { class: 'adm-btn primary', type: 'submit', text: t('Filtrele') }),
         el('button', {
           class: 'adm-btn', type: 'button', text: t('Temizle'),
-          onclick: () => { state.auditFilters = { from: '', to: '', actorId: '', action: '' }; state.auditEvents = null; state.auditNextCursor = null; state.auditCursorStack = []; render(); },
+          onclick: () => { state.auditFilters = { from: '', to: '', actorId: '', action: 'changes' }; state.auditEvents = null; state.auditNextCursor = null; state.auditCursorStack = []; render(); },
         })));
     filterForm.addEventListener('submit', (event) => {
       event.preventDefault();
@@ -1969,6 +2076,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       scopeBanner(),
       el('section', { class: 'adm-card' }, filterForm),
       el('section', { class: 'adm-card' },
+        filters.action === 'changes' ? el('p', { class: 'adm-hint', id: 'adminAuditNote', text: t('Yönetim değişiklikleri gösteriliyor; kitap görüntüleme ve indirme kayıtları gizli. Hepsini görmek için işlem türünü “Tüm kayıtlar” yapın.') }) : null,
         state.auditError ? errorPanel(state.auditError)
           : state.auditEvents ? activityTable(state.auditEvents)
             : el('p', { class: 'adm-hint', text: t('Yükleniyor…') }),
@@ -2013,11 +2121,20 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     else if (route.name === 'admin.system') body = renderSystem();
     else if (route.name === 'admin.audit') body = renderAudit();
     else body = placeholder(t('Sayfa bulunamadı.'), '');
+    // Typing in a search box redraws the page; keep the caret where it was instead of dropping the focus.
+    const active = document.activeElement;
+    const keep = active && content.contains(active) ? active.dataset?.keepFocus : null;
+    const caret = keep ? [active.selectionStart, active.selectionEnd] : null;
     content.replaceChildren(body);
+    if (keep) {
+      const next = content.querySelector(`[data-keep-focus="${keep}"]`);
+      if (next) { next.focus(); if (caret?.[0] != null) { try { next.setSelectionRange(caret[0], caret[1]); } catch { /* not a text field */ } } }
+    }
   }
 
   function show(route) {
     const samePage = state.route?.name === route.name && state.route?.params?.id === route.params.id;
+    if (state.route?.name !== route.name) state.showCollectionForm = false;
     state.route = route;
     state.routeUrl = `${window.location.pathname}${window.location.search}`;
     // The format filter lives in the address, so back/forward and a reload restore it; the search text does not.

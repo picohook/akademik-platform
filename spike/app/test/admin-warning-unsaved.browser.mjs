@@ -51,6 +51,7 @@ try {
   // The warning's All link changes only the query string, while the collection
   // creation form contains unsaved fields. Exercise the actual rendered link.
   await page.goto(base + '/admin/collections?warning=empty-collection', { waitUntil: 'domcontentloaded' });
+  await page.locator('#adminNewCollection').click();
   await titleInput().waitFor();
   await fill('Query-only unsaved draft');
   await page.locator('form.adm-inline-form select[name="visibility"]').selectOption('public');

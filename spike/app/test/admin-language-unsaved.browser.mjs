@@ -31,6 +31,7 @@ try {
   await page.locator('#loginScreen').waitFor({ state: 'hidden' });
   await page.goto(base + '/admin/collections');
   await page.waitForFunction(() => document.querySelector('#adminContent h1')?.textContent === 'Koleksiyonlar');
+  await page.locator('#adminNewCollection').click();
   const form = page.locator('#adminContent form').first();
   await form.locator('input[name=title]').fill('Unsaved Admin Form');
   await form.locator('select[name=visibility]').selectOption('public');

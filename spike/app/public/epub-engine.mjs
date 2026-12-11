@@ -4,7 +4,7 @@
 
 import { findFuzzyWord, foldChars } from './search.mjs?v=1';
 import { bindEpubLinks, safeBookUrl } from './book-links.mjs';
-import { t } from './i18n.mjs?v=34';
+import { t } from './i18n.mjs?v=35';
 
 // The chapter frame is sandboxed without scripts today, which is why WebKit does not deliver
 // touch events to listeners the parent installs inside it. The bridge keeps the sandbox,
