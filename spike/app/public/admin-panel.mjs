@@ -131,15 +131,15 @@ const ACTION_LABELS = {
 const actionLabel = (value) => {
   const label = ACTION_LABELS[value];
   if (label) return label[getLang() === 'en' ? 1 : 0];
-  if (value?.startsWith('grant.')) return t('Erişim grant işlemi') + ` (${value.slice(6)})`;
+  if (value?.startsWith('grant.')) return t('Erişim tanımı işlemi') + ` (${value.slice(6)})`;
   return value || '—';
 };
 
 const REASONS = {
   OK: ['Açılabilir', 'Openable'],
-  NO_ACTIVE_GRANT: ['Aktif erişim tanımı yok', 'No active grant'],
-  NO_MATCHING_GRANT: ['Bu eser için eşleşen grant yok', 'No grant matches this work'],
-  GRANT_NOT_ACTIVE: ['Eşleşen grant aktif değil', 'Matching grant is not active'],
+  NO_ACTIVE_GRANT: ['Aktif erişim tanımı yok', 'No active access rule'],
+  NO_MATCHING_GRANT: ['Bu eser için eşleşen erişim tanımı yok', 'No access rule matches this work'],
+  GRANT_NOT_ACTIVE: ['Eşleşen erişim tanımı aktif değil', 'Matching access rule is not active'],
   NEVER_SIGNED_IN: ['Kullanıcı bu kurumda hiç oturum açmamış', 'User has never signed in to this tenant'],
   ACCOUNT_DISABLED: ['Hesap devre dışı', 'Account disabled'],
   MEMBERSHIP_REVOKED: ['Üyelik iptal edilmiş', 'Membership revoked'],
@@ -248,6 +248,17 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       throw error;
     }
     return body;
+  }
+
+  // Tabs, filter chips and the format select change the address without a link click, so the leave guard
+  // for links never sees them. They ask the same question before they navigate away from an edited form.
+  function goTo(url, restore) {
+    if (state.formDirty) {
+      if (!window.confirm(t('Kaydedilmemiş değişiklikler var. Bu sayfadan ayrılınsın mı?'))) { restore?.(); return false; }
+      state.formDirty = false;
+    }
+    navigate(url);
+    return true;
   }
 
   function setChrome(route) {
@@ -764,7 +775,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
             })),
           el('label', { class: 'adm-select' },
             el('span', { text: t('Format') }),
-            el('select', { 'aria-label': t('Format'), onchange: (event) => navigate(adminUrl(state.route.path, { warning: state.route.query.get('warning'), format: event.target.value })) },
+            el('select', { 'aria-label': t('Format'), onchange: (event) => goTo(adminUrl(state.route.path, { warning: state.route.query.get('warning'), format: event.target.value }), () => { event.target.value = state.format; }) },
               el('option', { value: '', text: t('Tümü') }),
               el('option', { value: 'pdf', text: 'PDF', selected: state.format === 'pdf' }),
               el('option', { value: 'epub', text: 'EPUB', selected: state.format === 'epub' }),
@@ -938,7 +949,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
             },
           }))),
         current.size ? null : el('li', null, el('span', { text: t('Bu eser hiçbir koleksiyonda değil.') }))),
-      el('p', { class: 'adm-hint', text: t('Koleksiyondan çıkarmak eseri veya dosyayı silmez. Koleksiyon kapsamlı grant’in kapsamı değişir; grant kaydı kendiliğinden değişmez.') }),
+      el('p', { class: 'adm-hint', text: t('Koleksiyondan çıkarmak eseri veya dosyayı silmez. Koleksiyon kapsamlı erişim tanımının kapsamı değişir; erişim tanımı kaydı kendiliğinden değişmez.') }),
       el('div', { class: 'adm-inline-form' }, select,
         el('button', {
           class: 'adm-btn primary', type: 'button', text: t('Koleksiyona ekle'),
@@ -980,7 +991,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     return el('section', { class: 'adm-card' },
       el('div', { class: 'adm-card-head' },
         el('h2', { text: t('Bu eseri kapsayan erişim tanımları') }),
-        el('span', { class: 'adm-hint', text: `${grants.length} ${t('grant')}` })),
+        el('span', { class: 'adm-hint', text: `${grants.length} ${t('erişim tanımı')}` })),
       grants.length ? el('div', { class: 'adm-table-wrap' },
         el('table', { class: 'adm-table' },
           el('thead', null, el('tr', null,
@@ -1047,7 +1058,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
         body: JSON.stringify({ archived }),
       });
       clearDirty();
-      toast(t(archived ? 'Koleksiyon arşivlendi; eserler ve grant’ler korunuyor.' : 'Koleksiyon arşivden çıkarıldı.'));
+      toast(t(archived ? 'Koleksiyon arşivlendi; eserler ve erişim tanımları korunuyor.' : 'Koleksiyon arşivden çıkarıldı.'));
       await load(true);
     } catch {
       toast(t('Koleksiyon durumu değiştirilemedi.'));
@@ -1055,7 +1066,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
   }
 
   async function deleteCollection(collection) {
-    if (!window.confirm(t('Boş ve grant referansı olmayan bu koleksiyon kalıcı olarak silinsin mi? Eserler ve dosyalar silinmez.'))) return;
+    if (!window.confirm(t('Boş ve hiçbir erişim tanımının bağlı olmadığı bu koleksiyon kalıcı olarak silinsin mi? Eserler ve dosyalar silinmez.'))) return;
     try {
       await api(`/api/admin/collections/${encodeURIComponent(collection.id)}`, { method: 'DELETE' });
       clearDirty();
@@ -1066,7 +1077,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       toast(t(error.message === 'collection_not_empty'
         ? 'Koleksiyon boş değil; önce eserleri çıkarın.'
         : error.message === 'collection_has_grants'
-          ? 'Koleksiyona bağlı grant var; kalıcı silme yapılamaz.'
+          ? 'Koleksiyona bağlı erişim tanımı var; kalıcı silme yapılamaz.'
           : 'Koleksiyon silinemedi.'));
     }
   }
@@ -1103,7 +1114,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
         el('div', null,
           el('p', { class: 'adm-eyebrow', text: t('LIBREAD / YÖNETİM') }),
           el('h1', { text: t('Koleksiyonlar') }),
-          el('p', { class: 'adm-lede', text: t('Koleksiyonlar eserleri gruplar; koleksiyon kapsamlı grant’in erişimini belirler.') }))),
+          el('p', { class: 'adm-lede', text: t('Koleksiyonlar eserleri gruplar; koleksiyon kapsamlı erişim tanımı bu eserlere erişimi belirler.') }))),
       scopeBanner(),
       warningBanner(),
       el('section', { class: 'adm-card' },
@@ -1111,7 +1122,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Koleksiyon listesi') }),
           el('span', { class: 'adm-hint', text: `${collections.length}` })),
-        el('p', { class: 'adm-hint', text: t('Arşivleme mevcut kullanıcı erişimini kaldırmaz; koleksiyon aktif listelerden ve yeni grant atamalarından çıkar. Eserler, dosyalar ve grant kayıtları korunur. Kalıcı silme yalnız boş ve grant referansı olmayan koleksiyonda, sunucu transaction kontrolüyle yapılır.') }),
+        el('p', { class: 'adm-hint', text: t('Arşivleme mevcut kullanıcı erişimini kaldırmaz; koleksiyon aktif listelerden ve yeni erişim tanımı atamalarından çıkar. Eserler, dosyalar ve erişim tanımı kayıtları korunur. Kalıcı silme yalnız boş ve hiçbir erişim tanımının bağlı olmadığı koleksiyonda yapılır.') }),
         collections.length ? el('div', { class: 'adm-table-wrap' },
           el('table', { class: 'adm-table' },
             el('thead', null, el('tr', null,
@@ -1231,7 +1242,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
           }))),
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-card-head' },
-          el('h2', { text: t('Erişime etkisi') }), el('span', { class: 'adm-hint', text: `${grants.length} ${t('grant')}` })),
+          el('h2', { text: t('Erişime etkisi') }), el('span', { class: 'adm-hint', text: `${grants.length} ${t('erişim tanımı')}` })),
         grants.length ? el('div', { class: 'adm-table-wrap' },
           el('table', { class: 'adm-table' },
             el('thead', null, el('tr', null, el('th', { text: t('Kime verildi?') }), el('th', { text: t('Durum') }), el('th', { text: t('Kapsadığı eser') }))),
@@ -1239,8 +1250,8 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
               el('td', { text: subjectLabel(grant) }),
               el('td', null, el('span', { class: `adm-dotstate ${grantStateOf(grant)}`, text: grantStateLabel(grantStateOf(grant)) })),
               el('td', { text: `${members.filter((work) => grantMatchesBook(grant, work)).length} ${t('eser')}` }))))))
-          : placeholder(t('Bu koleksiyona bağlı erişim tanımı yok.'), t('Koleksiyon grant’i oluşturmak için Erişim bölümünü kullanın.')),
-        el('p', { class: 'adm-hint', text: t('Koleksiyona eser eklemek, koleksiyon kapsamlı grant’in kapsamını büyütür; grant kaydı silinmez veya değiştirilmez. Çıkarmak kapsamı daraltır.') })));
+          : placeholder(t('Bu koleksiyona bağlı erişim tanımı yok.'), t('Koleksiyon için erişim tanımı oluşturmak için Erişim bölümünü kullanın.')),
+        el('p', { class: 'adm-hint', text: t('Koleksiyona eser eklemek, koleksiyon kapsamlı erişim tanımının kapsamını büyütür; erişim tanımı kaydı silinmez veya değiştirilmez. Çıkarmak kapsamı daraltır.') })));
   }
 
   // ---------- files ----------
@@ -1274,7 +1285,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-chips' }, chips.map(([value, label]) => el('button', {
           type: 'button', class: `adm-chip${state.format === value ? ' active' : ''}`, 'aria-pressed': String(state.format === value),
-          text: label, onclick: () => navigate(adminUrl(state.route.path, { warning: state.route.query.get('warning'), format: value })),
+          text: label, onclick: () => goTo(adminUrl(state.route.path, { warning: state.route.query.get('warning'), format: value })),
         }))),
         filtered.length ? el('div', { class: 'adm-table-wrap' },
           el('table', { class: 'adm-table' },
@@ -1313,7 +1324,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       el('div', { class: 'adm-tabs', role: 'tablist', 'aria-label': t('Erişim bölümleri') },
         [['users', 'Kullanıcılar'], ['groups', 'Gruplar'], ['grants', 'Erişim tanımları']].map(([key, label]) => el('button', {
           type: 'button', class: `adm-tab${key === tab ? ' active' : ''}`, role: 'tab', 'aria-selected': String(key === tab),
-          text: t(label), onclick: () => navigate(adminUrl('/admin/users', { tab: key === 'users' ? '' : key })),
+          text: t(label), onclick: () => goTo(adminUrl('/admin/users', { tab: key === 'users' ? '' : key })),
         }))),
       tab === 'users' ? userViews.usersTab() : tab === 'groups' ? groupsPanel(groups) : grantsPanel());
   }
@@ -1784,7 +1795,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
           el('span', { class: `adm-state ${ai?.active ? 'ok' : 'warn'}`, text: ai?.active ? t('Açık ve çalışıyor') : t('Kapalı') })),
         ai ? null : el('div', { class: 'adm-empty' },
           el('p', { class: 'adm-empty-title', text: t('Bu ayarlar yalnızca platform yöneticisine açık.') }),
-          el('p', { class: 'adm-empty-text', text: t('Kurum yöneticisi kendi kapsamındaki kullanıcı, grup ve grant’leri yönetebilir; platform geneli özellikleri değiştiremez. Yapay zekâ sunucuda yapılandırılmamışsa bu bölüm kapalı görünür.') })),
+          el('p', { class: 'adm-empty-text', text: t('Kurum yöneticisi kendi kapsamındaki kullanıcı, grup ve erişim tanımlarını yönetebilir; platform geneli özellikleri değiştiremez. Yapay zekâ sunucuda yapılandırılmamışsa bu bölüm kapalı görünür.') })),
         aiForm),
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Çeviri') }),

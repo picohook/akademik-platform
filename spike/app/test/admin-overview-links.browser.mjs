@@ -47,6 +47,9 @@ try {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (error) => errors.push(String(error)));
+  const dialogs = [];
+  let dialogAction = 'dismiss';
+  page.on('dialog', async (dialog) => { dialogs.push(dialog.type()); if (dialogAction === 'accept') await dialog.accept(); else await dialog.dismiss(); });
   let grantsMode = 'fixture'; // fixture | fail | empty
   await page.route('**/api/grants', (route) => {
     if (route.request().method() !== 'GET') return route.continue();
@@ -60,7 +63,8 @@ try {
 
   const open = async (url) => { await page.goto(`${base}${url}`, { waitUntil: 'domcontentloaded' }); await page.locator('#adminContent .adm-page, #adminContent .adm-empty').first().waitFor(); };
   const cards = () => page.locator('#adminContent .adm-metric');
-  const rows = () => page.locator('#adminContent table.adm-table tbody tr');
+  // the one-cell "empty" row is a message, not a record
+const rows = () => page.locator('#adminContent table.adm-table tbody tr:not(:has(td[colspan]))');
   const cardValue = async (index) => Number(await cards().nth(index).locator('.adm-metric-value').innerText());
 
   // ---------- overview ----------
@@ -132,6 +136,37 @@ try {
   await page.waitForURL('**/admin/works?format=epub');
   await page.goBack();
   await page.waitForURL('**/admin/works?format=pdf');
+
+  // The search text survives a format change (the format lives in the address, the search does not)
+  await open('/admin/works');
+  const search = page.locator('#adminContent input[type="search"]');
+  await search.fill('zzzz-no-such-work');
+  same(await rows().count(), 0, 'a search with no match lists nothing');
+  await page.locator('#adminContent .adm-select select').selectOption('pdf');
+  await page.waitForURL('**/admin/works?format=pdf');
+  same(await search.inputValue(), 'zzzz-no-such-work', 'changing the format keeps the search text');
+  same(await rows().count(), 0, 'and the search still applies');
+
+  // A tab or filter control asks before it throws away an edited form, like a link does
+  await open('/admin/users?tab=groups');
+  const groupName = page.locator('#adminContent form input[name="name"]');
+  await groupName.fill('Yarım kalan grup');
+  await groupName.dispatchEvent('input');
+  dialogs.length = 0; dialogAction = 'dismiss';
+  await page.locator('#adminContent .adm-tab', { hasText: 'Erişim tanımları' }).click();
+  same(dialogs, ['confirm'], 'the tab asks once when a form has unsaved text');
+  same(path(page), '/admin/users?tab=groups', 'staying keeps the address');
+  same(await groupName.inputValue(), 'Yarım kalan grup', 'staying keeps the text');
+  dialogs.length = 0; dialogAction = 'accept';
+  await page.locator('#adminContent .adm-tab', { hasText: 'Erişim tanımları' }).click();
+  await page.waitForURL('**/admin/users?tab=grants');
+  same(dialogs, ['confirm'], 'leaving asks once');
+  // after leaving, an untouched page asks nothing
+  dialogs.length = 0;
+  await page.locator('#adminContent .adm-tab', { hasText: 'Gruplar' }).click();
+  await page.waitForURL('**/admin/users?tab=groups');
+  same(dialogs, [], 'a clean page changes tab without a question');
+  dialogAction = 'dismiss';
 
   // Keyboard on a card
   await open('/admin');
