@@ -5,7 +5,7 @@
 // still show a table. Everything here reads and writes the existing authenticated admin
 // routes; nothing is simulated. Where the deployment exposes no data (for example a backup
 // timestamp), the page says so instead of inventing a value.
-import { t, tn, getLang } from '/i18n.mjs?v=32';
+import { t, tn, getLang } from '/i18n.mjs?v=33';
 import { grantMatchesBook, grantState } from '/access-rules.mjs';
 import { el } from '/ui.mjs';
 import { createUserViews } from '/admin-users.mjs';

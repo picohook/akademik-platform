@@ -10,7 +10,7 @@ export const FONTS = {
 };
 export const LINES = ['default', '1.5', '1.75', '2'];
 export const MEASURES = ['auto', 'narrow', 'medium', 'wide'];
-export const DEFAULT_TYPOGRAPHY = Object.freeze({ font: 'default', line: 'default', measure: 'auto' });
+export const DEFAULT_TYPOGRAPHY = Object.freeze({ font: 'default', line: 'default', measure: 'medium' });
 
 const pick = (value, allowed, fallback) => (typeof value === 'string' && allowed.includes(value) ? value : fallback);
 

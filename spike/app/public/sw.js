@@ -158,7 +158,9 @@
 // v97: the library top bar groups Yönetim, Parola and Çıkış under one keyboard-accessible account menu
 // and gives the search box the freed width (index.html, app.js, styles.css, i18n.mjs?v=32 and the files
 // that import it): a cached v96 shell would keep the three separate links.
-const CACHE = 'akademik-shell-v97';
+// v98: the note settings window is compact, EPUB text defaults to the medium width and the new bottom bar is on by default
+// (index.html, styles.css, app.js, reader-appearance.mjs, i18n.mjs?v=33 and the files that import it): a cached v97 shell would keep the old sizes.
+const CACHE = 'akademik-shell-v98';
 const SHELL = [
   '/',
   '/styles.css',
