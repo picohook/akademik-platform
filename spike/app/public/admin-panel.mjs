@@ -5,11 +5,11 @@
 // still show a table. Everything here reads and writes the existing authenticated admin
 // routes; nothing is simulated. Where the deployment exposes no data (for example a backup
 // timestamp), the page says so instead of inventing a value.
-import { t, tn, getLang } from '/i18n.mjs?v=33';
+import { t, tn, getLang } from '/i18n.mjs?v=34';
 import { grantMatchesBook, grantState } from '/access-rules.mjs';
 import { el } from '/ui.mjs';
 import { createUserViews } from '/admin-users.mjs';
-import { ADMIN_WARNINGS, warningForRoute } from '/admin-warnings.mjs';
+import { ADMIN_WARNINGS, warningForRoute, formatForRoute, userTabForRoute, grantStatusForRoute, adminUrl } from '/admin-warnings.mjs';
 
 const SECTIONS = [
   {
@@ -137,7 +137,7 @@ const actionLabel = (value) => {
 
 const REASONS = {
   OK: ['Açılabilir', 'Openable'],
-  NO_ACTIVE_GRANT: ['Aktif grant yok', 'No active grant'],
+  NO_ACTIVE_GRANT: ['Aktif erişim tanımı yok', 'No active grant'],
   NO_MATCHING_GRANT: ['Bu eser için eşleşen grant yok', 'No grant matches this work'],
   GRANT_NOT_ACTIVE: ['Eşleşen grant aktif değil', 'Matching grant is not active'],
   NEVER_SIGNED_IN: ['Kullanıcı bu kurumda hiç oturum açmamış', 'User has never signed in to this tenant'],
@@ -348,12 +348,15 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     refreshButton?.classList.add('spinning');
     try {
       if (!state.data || force) {
+        // A failed grants request must not read as "no access rules": it is remembered and shown as unread.
+        let grantsFailed = false;
         const [data, grants] = await Promise.all([
           api('/api/admin/workspace'),
-          api('/api/grants').catch(() => []),
+          api('/api/grants').catch(() => { grantsFailed = true; return []; }),
         ]);
         state.data = data;
         state.grants = Array.isArray(grants) ? grants : [];
+        state.grantsFailed = grantsFailed;
       }
       render();
     } catch (error) {
@@ -411,29 +414,45 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
   }
 
   // ---------- overview ----------
+  // Every number is a link to the list it counts, with the same filter in the address, so the
+  // administrator goes from "3 works without files" to those three works in one step.
   function renderOverview() {
     const works = state.data?.works || [];
     const collections = state.data?.collections || [];
     const users = state.data?.users || [];
     const groups = state.data?.groups || [];
     const assets = works.flatMap((work) => work.assets || []);
-    const activeGrants = (state.grants || []).filter((grant) => grant.status === 'active').length;
+    const grantsUnread = state.grantsFailed === true;
+    const activeGrants = (state.grants || []).filter((grant) => grantStateOf(grant) === 'active').length;
     const unlinked = assets.filter(ADMIN_WARNINGS['missing-storage'].matches).length;
     const noAssets = works.filter(ADMIN_WARNINGS['no-assets'].matches).length;
     const noCollections = works.filter(ADMIN_WARNINGS['no-collection'].matches).length;
     const emptyCollections = collections.filter(ADMIN_WARNINGS['empty-collection'].matches).length;
     const warningCounts = { 'no-assets': noAssets, 'missing-storage': unlinked, 'no-collection': noCollections, 'empty-collection': emptyCollections };
     const byFormat = (format) => assets.filter((asset) => String(asset.format).toLowerCase() === format).length;
+    const link = (path, params, label) => el('a', { class: 'adm-metric-sublink', href: adminUrl(path, params), 'data-link': true, text: label });
     const metrics = [
-      { label: 'Eser', value: works.length, note: `${noAssets} ${t('dosyasız')}` },
-      { label: 'Koleksiyon', value: collections.length, note: `${emptyCollections} ${t('boş')}` },
-      { label: 'Dosya', value: assets.length, note: `PDF ${byFormat('pdf')} · EPUB ${byFormat('epub')}` },
-      { label: 'Bağlı olmayan dosya', value: unlinked, note: unlinked ? t('Dosya anahtarı yok') : t('Tümü bağlı'), warn: unlinked > 0 },
-      { label: 'Kullanıcı', value: users.length, note: `${groups.length} ${t('grup')}` },
-      { label: 'Aktif grant', value: activeGrants, note: `${state.grants?.length || 0} ${t('kayıt')}` },
+      { label: 'Eser', value: works.length, href: '/admin/works',
+        note: [link('/admin/works', { warning: 'no-assets' }, `${noAssets} ${t('dosyasız')}`)] },
+      { label: 'Koleksiyon', value: collections.length, href: '/admin/collections',
+        note: [link('/admin/collections', { warning: 'empty-collection' }, `${emptyCollections} ${t('boş')}`)] },
+      { label: 'Dosya', value: assets.length, href: '/admin/files',
+        note: [link('/admin/files', { format: 'pdf' }, `PDF ${byFormat('pdf')}`), ' · ', link('/admin/files', { format: 'epub' }, `EPUB ${byFormat('epub')}`)] },
+      { label: 'Bağlı olmayan dosya', value: unlinked, href: adminUrl('/admin/files', { warning: 'missing-storage' }),
+        note: [unlinked ? t('Dosya anahtarı yok') : t('Tümü bağlı')], warn: unlinked > 0 },
+      { label: 'Kullanıcı', value: users.length, href: '/admin/users',
+        note: [link('/admin/users', { tab: 'groups' }, `${groups.length} ${t('grup')}`)] },
+      { label: 'Aktif erişim tanımı', value: grantsUnread ? '—' : activeGrants,
+        href: adminUrl('/admin/users', { tab: 'grants', status: 'active' }),
+        note: [grantsUnread ? t('Erişim tanımları okunamadı') : `${state.grants?.length || 0} ${t('kayıt')}`], warn: grantsUnread },
     ];
-    const quick = SECTIONS.flatMap((group) => group.items)
-      .filter((item) => !['admin.overview', 'admin.settings', 'admin.system'].includes(item.name));
+    // Only real problems are listed; a row for every check with a zero beside it is noise.
+    const problems = Object.entries(ADMIN_WARNINGS).filter(([key]) => warningCounts[key] > 0);
+    const quick = [
+      { href: '/admin/works/new', label: 'Eser ekle', icon: 'plus' },
+      { href: '/admin/collections', label: 'Koleksiyon oluştur', icon: 'layers' },
+      { href: adminUrl('/admin/users', { tab: 'grants' }), label: 'Erişim tanımı ekle', icon: 'users' },
+    ];
     return el('div', { class: 'adm-page' },
       el('header', { class: 'adm-page-head' },
         el('div', null,
@@ -442,21 +461,23 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
           el('p', { class: 'adm-lede', text: t('Kurumun katalog, dosya ve erişim durumunun ölçülen özeti.') }))),
       scopeBanner(),
       el('div', { class: 'adm-metrics' }, metrics.map((metric) => el('div', { class: `adm-metric${metric.warn ? ' warn' : ''}` },
-        el('span', { class: 'adm-metric-label', text: t(metric.label) }),
-        el('strong', { class: 'adm-metric-value', text: String(metric.value) }),
-        el('span', { class: 'adm-metric-note', text: metric.note })))),
+        el('a', { class: 'adm-metric-main', href: metric.href, 'data-link': true },
+          el('span', { class: 'adm-metric-label', text: t(metric.label) }),
+          el('strong', { class: 'adm-metric-value', text: String(metric.value) })),
+        el('span', { class: 'adm-metric-note' }, metric.note)))),
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-card-head' },
           el('h2', { text: t('Dikkat gerektirenler') }),
           el('span', { class: 'adm-hint', text: t('Yalnız ölçülen kayıtlardan hesaplanır.') })),
-        el('ul', { class: 'adm-list' },
-          Object.entries(ADMIN_WARNINGS).map(([key, warning]) =>
+        problems.length
+          ? el('ul', { class: 'adm-list' }, problems.map(([key, warning]) =>
             el('li', null, el('a', { class: 'adm-row-link', href: `${warning.path}?warning=${key}`, 'data-link': true },
               el('strong', { text: `${warningCounts[key]} ${t(warning.unit)} ` }),
-              el('span', { text: t(warning.label) })))))),
+              el('span', { text: t(warning.label) })))))
+          : el('p', { class: 'adm-hint', role: 'status', text: t('Şu an dikkat gerektiren kayıt yok.') })),
       el('section', { class: 'adm-card' },
-        el('div', { class: 'adm-card-head' }, el('h2', { text: t('Bölümler') })),
-        el('div', { class: 'adm-quick' }, quick.map((item) => el('a', { class: 'adm-quick-link', href: item.path, 'data-link': true },
+        el('div', { class: 'adm-card-head' }, el('h2', { text: t('Hızlı işlemler') })),
+        el('div', { class: 'adm-quick' }, quick.map((item) => el('a', { class: 'adm-quick-link', href: item.href, 'data-link': true },
           el('span', { class: 'adm-quick-icon', html: icon(item.icon) }),
           el('span', { text: t(item.label) }),
           el('span', { class: 'adm-quick-arrow', html: icon('arrow') }))))));
@@ -743,7 +764,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
             })),
           el('label', { class: 'adm-select' },
             el('span', { text: t('Format') }),
-            el('select', { onchange: (event) => { state.format = event.target.value; render(); } },
+            el('select', { 'aria-label': t('Format'), onchange: (event) => navigate(adminUrl(state.route.path, { warning: state.route.query.get('warning'), format: event.target.value })) },
               el('option', { value: '', text: t('Tümü') }),
               el('option', { value: 'pdf', text: 'PDF', selected: state.format === 'pdf' }),
               el('option', { value: 'epub', text: 'EPUB', selected: state.format === 'epub' }),
@@ -872,7 +893,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
 
   function workFiles(work) {
     const assets = work.assets || [];
-    if (!assets.length) return el('section', { class: 'adm-card' }, placeholder(t('Bu eser için dosya kaydı yok.'), t('Dosya ekleme katalog içe aktarma akışından yapılır.')));
+    if (!assets.length) return el('section', { class: 'adm-card' }, placeholder(t('Bu eser için dosya kaydı yok.'), t('Mevcut bir esere dosya eklemek bu sürümde yok: “Eser ekle” ile yüklenen dosya yeni bir eser olarak kaydedilir ve aynı eserin kopyası oluşabilir. Dosya eklemek için yöneticinize başvurun.')));
     return el('section', { class: 'adm-card' },
       el('div', { class: 'adm-card-head' }, el('h2', { text: t('Dosyalar ve formatlar') })),
       el('div', { class: 'adm-table-wrap' },
@@ -955,21 +976,21 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       users.map((user) => el('option', { value: user.id, text: `${user.display_name} · ${user.email}` })));
     const result = el('div', { class: 'adm-diagnosis', 'aria-live': 'polite' },
       diagnosis ? diagnosisBlock(diagnosis.body)
-        : el('p', { class: 'adm-hint', text: t('Bir kullanıcı seçip mevcut diagnoseAccess() kararını görün.') }));
+        : el('p', { class: 'adm-hint', text: t('Bir kullanıcı seçip bu eser için erişim durumunu görün.') }));
     return el('section', { class: 'adm-card' },
       el('div', { class: 'adm-card-head' },
-        el('h2', { text: t('Bu eseri kapsayan grant’ler') }),
+        el('h2', { text: t('Bu eseri kapsayan erişim tanımları') }),
         el('span', { class: 'adm-hint', text: `${grants.length} ${t('grant')}` })),
       grants.length ? el('div', { class: 'adm-table-wrap' },
         el('table', { class: 'adm-table' },
           el('thead', null, el('tr', null,
-            el('th', { text: t('Kapsam') }), el('th', { text: t('Özne') }), el('th', { text: t('Durum') }), el('th', { text: t('Bitiş') }))),
+            el('th', { text: t('Kapsam') }), el('th', { text: t('Kime verildi?') }), el('th', { text: t('Durum') }), el('th', { text: t('Bitiş') }))),
           el('tbody', null, grants.map((grant) => el('tr', null,
             el('td', { text: scopeLabel(grant) }),
             el('td', { text: subjectLabel(grant) }),
             el('td', null, el('span', { class: `adm-dotstate ${grant.state}`, text: grantStateLabel(grant.state) })),
             el('td', { text: grant.valid_to ? formatDate(grant.valid_to) : '—' }))))))
-        : placeholder(t('Bu eseri kapsayan grant yok.'), t('Eser yalnız katalogda görünür; kimse açamaz.')),
+        : placeholder(t('Bu eseri kapsayan erişim tanımı yok.'), t('Eser yalnız katalogda görünür; kimse açamaz.')),
       el('div', { class: 'adm-card-head sub' }, el('h2', { text: t('Kullanıcı erişim teşhisi') })),
       el('div', { class: 'adm-inline-form' }, userSelect,
         el('button', {
@@ -1094,7 +1115,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
         collections.length ? el('div', { class: 'adm-table-wrap' },
           el('table', { class: 'adm-table' },
             el('thead', null, el('tr', null,
-              el('th', { text: t('Koleksiyon') }), el('th', { text: t('Görünürlük') }), el('th', { text: t('Eser') }), el('th', { text: t('Grant') }), el('th', { text: t('Durum') }), el('th', { text: '' }))),
+              el('th', { text: t('Koleksiyon') }), el('th', { text: t('Görünürlük') }), el('th', { text: t('Eser') }), el('th', { text: t('Erişim tanımı') }), el('th', { text: t('Durum') }), el('th', { text: '' }))),
             el('tbody', null, collections.map((collection) => {
               const grants = (state.grants || []).filter((grant) => grant.scope_type === 'collection' && String(grant.scope_id) === String(collection.id));
               const archived = Boolean(collection.archived_at);
@@ -1213,12 +1234,12 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
           el('h2', { text: t('Erişime etkisi') }), el('span', { class: 'adm-hint', text: `${grants.length} ${t('grant')}` })),
         grants.length ? el('div', { class: 'adm-table-wrap' },
           el('table', { class: 'adm-table' },
-            el('thead', null, el('tr', null, el('th', { text: t('Özne') }), el('th', { text: t('Durum') }), el('th', { text: t('Kapsadığı eser') }))),
+            el('thead', null, el('tr', null, el('th', { text: t('Kime verildi?') }), el('th', { text: t('Durum') }), el('th', { text: t('Kapsadığı eser') }))),
             el('tbody', null, grants.map((grant) => el('tr', null,
               el('td', { text: subjectLabel(grant) }),
               el('td', null, el('span', { class: `adm-dotstate ${grantStateOf(grant)}`, text: grantStateLabel(grantStateOf(grant)) })),
               el('td', { text: `${members.filter((work) => grantMatchesBook(grant, work)).length} ${t('eser')}` }))))))
-          : placeholder(t('Bu koleksiyona bağlı grant yok.'), t('Koleksiyon grant’i oluşturmak için Erişim bölümünü kullanın.')),
+          : placeholder(t('Bu koleksiyona bağlı erişim tanımı yok.'), t('Koleksiyon grant’i oluşturmak için Erişim bölümünü kullanın.')),
         el('p', { class: 'adm-hint', text: t('Koleksiyona eser eklemek, koleksiyon kapsamlı grant’in kapsamını büyütür; grant kaydı silinmez veya değiştirilmez. Çıkarmak kapsamı daraltır.') })));
   }
 
@@ -1253,7 +1274,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-chips' }, chips.map(([value, label]) => el('button', {
           type: 'button', class: `adm-chip${state.format === value ? ' active' : ''}`, 'aria-pressed': String(state.format === value),
-          text: label, onclick: () => { state.format = value; render(); },
+          text: label, onclick: () => navigate(adminUrl(state.route.path, { warning: state.route.query.get('warning'), format: value })),
         }))),
         filtered.length ? el('div', { class: 'adm-table-wrap' },
           el('table', { class: 'adm-table' },
@@ -1281,7 +1302,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
 
   function renderUsers() {
     const groups = state.data?.groups || [];
-    const tab = ['users', 'groups', 'grants'].includes(state.draft.usersTab) ? state.draft.usersTab : 'users';
+    const tab = userTabForRoute(state.route);
     return el('div', { class: 'adm-page' },
       el('header', { class: 'adm-page-head' },
         el('div', null,
@@ -1290,9 +1311,9 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
           el('p', { class: 'adm-lede', text: t('Yalnız bu kurumun kullanıcıları ve erişim tanımları. Başka kurumun kaydı görünmez.') }))),
       scopeBanner(),
       el('div', { class: 'adm-tabs', role: 'tablist', 'aria-label': t('Erişim bölümleri') },
-        [['users', 'Kullanıcılar'], ['groups', 'Gruplar'], ['grants', 'Grant’ler']].map(([key, label]) => el('button', {
+        [['users', 'Kullanıcılar'], ['groups', 'Gruplar'], ['grants', 'Erişim tanımları']].map(([key, label]) => el('button', {
           type: 'button', class: `adm-tab${key === tab ? ' active' : ''}`, role: 'tab', 'aria-selected': String(key === tab),
-          text: t(label), onclick: () => { state.draft.usersTab = key; render(); },
+          text: t(label), onclick: () => navigate(adminUrl('/admin/users', { tab: key === 'users' ? '' : key })),
         }))),
       tab === 'users' ? userViews.usersTab() : tab === 'groups' ? groupsPanel(groups) : grantsPanel());
   }
@@ -1379,7 +1400,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       el('label', null, el('span', { text: subjectType === 'user' ? t('Kullanıcı') : subjectType === 'group' ? t('Grup') : t('Kurum') }), subjectField),
       el('label', null, el('span', { text: t('Kapsam değeri') }), scopeField),
       el('div', { class: 'adm-form-actions' },
-        el('button', { class: 'adm-btn primary', type: 'submit', text: t('Grant ekle') })));
+        el('button', { class: 'adm-btn primary', type: 'submit', text: t('Erişim tanımı ekle') })));
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       const data = new FormData(form);
@@ -1393,19 +1414,26 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       };
       try {
         await api('/api/grants', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-        clearDirty(); toast(t('Grant eklendi.'));
+        clearDirty(); toast(t('Erişim tanımı eklendi.'));
         await load(true);
-      } catch (error) { toast(error.message || t('Grant eklenemedi.')); }
+      } catch (error) { toast(error.message || t('Erişim tanımı eklenemedi.')); }
     });
-    const grants = state.grants || [];
+    const onlyActive = grantStatusForRoute(state.route) === 'active';
+    const all = state.grants || [];
+    const grants = onlyActive ? all.filter((grant) => grantStateOf(grant) === 'active') : all;
     return el('section', { class: 'adm-card' },
-      el('div', { class: 'adm-card-head' }, el('h2', { text: t('Erişim grant’leri') }), el('span', { class: 'adm-hint', text: `${grants.length}` })),
+      el('div', { class: 'adm-card-head' }, el('h2', { text: t('Erişim tanımları') }), el('span', { class: 'adm-hint', text: onlyActive ? `${grants.length} / ${all.length}` : `${grants.length}` })),
+      state.grantsFailed ? el('p', { class: 'adm-hint', role: 'alert', text: t('Erişim tanımları okunamadı; listedeki boşluk “tanım yok” anlamına gelmez. Sayfayı yenileyin.') }) : null,
+      onlyActive ? el('div', { class: 'adm-toolbar adm-filter-note', role: 'status' },
+        el('strong', { text: t('Yalnız şu an geçerli erişim tanımları gösteriliyor.') }),
+        el('a', { class: 'adm-btn', href: adminUrl('/admin/users', { tab: 'grants' }), 'data-link': true, text: t('Tümünü göster') })) : null,
       form,
       el('div', { class: 'adm-table-wrap' },
         el('table', { class: 'adm-table' },
           el('thead', null, el('tr', null,
-            el('th', { text: t('Özne') }), el('th', { text: t('Kapsam') }), el('th', { text: t('Durum') }), el('th', { text: t('Bitiş') }), el('th', { text: '' }))),
-          el('tbody', null, grants.map((grant) => el('tr', null,
+            el('th', { text: t('Kime verildi?') }), el('th', { text: t('Kapsam') }), el('th', { text: t('Durum') }), el('th', { text: t('Bitiş') }), el('th', { text: '' }))),
+          el('tbody', null, grants.length ? null : el('tr', null, el('td', { colspan: '5', class: 'adm-hint', text: state.grantsFailed ? t('Okunamadı') : onlyActive ? t('Şu an geçerli erişim tanımı yok.') : t('Henüz erişim tanımı yok.') })),
+            grants.map((grant) => el('tr', null,
             el('td', { text: subjectLabel(grant) }),
             el('td', { text: scopeLabel(grant) }),
             el('td', null, el('span', { class: `adm-dotstate ${grantStateOf(grant)}`, text: grantStateLabel(grantStateOf(grant)) })),
@@ -1415,9 +1443,9 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
               onclick: async () => {
                 try {
                   await api(`/api/grants/${encodeURIComponent(grant.id)}`, { method: 'DELETE' });
-                  clearDirty(); toast(t('Grant silindi.'));
+                  clearDirty(); toast(t('Erişim tanımı silindi.'));
                   await load(true);
-                } catch { toast(t('Grant silinemedi.')); }
+                } catch { toast(t('Erişim tanımı silinemedi.')); }
               },
             }))))))));
   }
@@ -1442,7 +1470,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     const diagnosis = state.diagnosis?.userId === user.id ? state.diagnosis : null;
     const result = el('div', { class: 'adm-diagnosis', 'aria-live': 'polite' },
       diagnosis ? diagnosisBlock(diagnosis.body)
-        : el('p', { class: 'adm-hint', text: t('Bir eser seçip mevcut diagnoseAccess() kararını görün.') }));
+        : el('p', { class: 'adm-hint', text: t('Bir eser seçip bu kullanıcının erişim durumunu görün.') }));
     return el('div', { class: 'adm-page' },
       el('div', { class: 'adm-back-row' }, el('a', { class: 'adm-back', href: '/admin/users', 'data-link': true }, el('span', { html: icon('back') }), t('Kullanıcılar'))),
       el('header', { class: 'adm-page-head' },
@@ -1467,7 +1495,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
               el('td', { text: grant.subject_type === 'user' ? t('Doğrudan') : `${t('Grup')}: ${subjectLabel(grant)}` }),
               el('td', { text: scopeLabel(grant) }),
               el('td', null, el('span', { class: `adm-dotstate ${grantStateOf(grant)}`, text: grantStateLabel(grantStateOf(grant)) })))))))
-          : el('p', { class: 'adm-hint', text: t('Doğrudan veya grup üzerinden grant yok.') })),
+          : el('p', { class: 'adm-hint', text: t('Doğrudan veya grup üzerinden erişim tanımı yok.') })),
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Erişim teşhisi') })),
         el('div', { class: 'adm-inline-form' }, select,
@@ -1704,6 +1732,15 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     const usage = ai?.usage || {};
     const today = Array.isArray(usage.days) ? usage.days[0] : null;
     const top = Array.isArray(usage.topToday) ? usage.topToday : [];
+    // The server counts per UTC day and lists days newest first, so the first row is the latest day with
+    // any use, not necessarily today. Say which day it is, in UTC, instead of calling an older row "today".
+    const usageDayText = (row) => {
+      const utcToday = new Date().toISOString().slice(0, 10);
+      const line = (r) => `${r.day} · ${r.total ?? 0} ${t('istek')} · ${r.users ?? 0} ${t('kullanıcı')}`;
+      if (row && row.day === utcToday) return `${t('Bugün')} (UTC ${utcToday}): ${line(row)}`;
+      if (row) return `${t('Bugün')} (UTC ${utcToday}): ${t('kullanım kaydı yok.')} ${t('Son kayıt')}: ${line(row)}`;
+      return `${t('Bugün')} (UTC ${utcToday}): ${t('kullanım kaydı yok.')}`;
+    };
     // Settings history keeps the before/after summary: "what changed" is the useful part of
     // an audit row here, and the payload is already counts and booleans (no secrets).
     const detailSummary = (detail) => {
@@ -1758,7 +1795,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
         localToggle || placeholder(t('Belgelerim ayarı okunamadı.'), t('Güvenli varsayılan kapalı; ayar yalnızca platform yöneticisine açık.'))),
       ai ? el('section', { class: 'adm-card', id: 'adminUsage' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Bugünkü kullanım') })),
-        el('p', { class: 'adm-hint', text: today ? `${today.day} · ${today.total ?? 0} ${t('istek')} · ${today.users ?? 0} ${t('kullanıcı')}` : t('Bugün kullanım yok.') }),
+        el('p', { class: 'adm-hint', id: 'adminUsageDay', text: usageDayText(today) }),
         top.length ? el('ul', { class: 'adm-list', id: 'adminTop' }, top.map((row) => el('li', null,
           el('strong', { text: String(row.used ?? 0) }), el('span', { text: usageLabel(row) }))))
           : null) : null,
@@ -1783,6 +1820,10 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     const health = state.system?.health;
     const works = state.data?.works || [];
     const assets = works.flatMap((work) => work.assets || []);
+    // Three states, never mixed: still loading, read, or could not be read. A value that has not arrived
+    // yet must not look like "Demo" or "no response".
+    const loading = !state.system;
+    const shown = (value) => (loading ? t('Yükleniyor…') : (value ?? t('Okunamadı')));
     return el('div', { class: 'adm-page' },
       el('header', { class: 'adm-page-head' },
         el('div', null,
@@ -1793,9 +1834,9 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       el('section', { class: 'adm-card' },
         el('div', { class: 'adm-card-head' }, el('h2', { text: t('Çalışan sürüm') })),
         definition([
-          ['Sürüm', config?.version], ['Kod SHA', config?.buildSha],
-          ['Çalışma modu', health?.mode === 'db' ? t('Veritabanı') : t('Demo')],
-          ['Sağlık', health?.ok ? t('Yanıt veriyor') : t('Yanıt yok')],
+          ['Sürüm', shown(config?.version)], ['Kod SHA', shown(config?.buildSha)],
+          ['Çalışma modu', shown(health ? (health.mode === 'db' ? t('Veritabanı') : t('Demo')) : null)],
+          ['Sağlık', shown(health ? (health.ok ? t('Yanıt veriyor') : t('Yanıt yok')) : null)],
           ['Kurum kimliği', state.data?.tenant?.id],
         ])),
       el('section', { class: 'adm-card' },
@@ -1821,8 +1862,11 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     return el('section', { class: 'adm-card' },
       el('div', { class: 'adm-card-head' }, el('h2', { text: t('Yedek ve geri yükleme') })),
       !state.data?.scope?.platform ? el('p', { text: label('Yedek durumunu yalnız platform yöneticisi görüntüleyebilir.', 'Only platform administrators can view backup status.') })
-        : !ops ? el('p', { role: 'status', text: label('Yedek durum bilgisi henüz alınamadı.', 'Backup status has not been retrieved.') })
-        : !ops.configured ? el('p', { text: label('Yedek durum kaynağı bağlı değil.', 'Backup status source is not connected.') })
+        : !state.system ? el('p', { role: 'status', text: t('Yükleniyor…') })
+        : !ops ? el('p', { role: 'alert', text: label('Yedek durum bilgisi alınamadı.', 'Backup status could not be retrieved.') })
+        : !ops.configured ? el('p', { role: 'status', text: label(
+          'Yedek durum kaynağı bağlı değil. Bu, yedeğin başarısız olduğu anlamına gelmez; yalnızca bu sayfanın yedek durumunu okuyamadığını gösterir. Yedeklerin çalıştığını sunucuyu yöneten kişiden doğrulayın ve durum kaynağını sunucu ayarlarında tanımlayın.',
+          'The backup status source is not connected. This does not mean the backup failed; it only means this page cannot read backup status. Ask whoever runs the server to confirm backups are running, and to configure the status source in the server settings.') })
         : el('div', null,
           definition([
             [label('Son başarılı yedek', 'Last successful backup'), describe(ops.backup, 'backup')],
@@ -1884,7 +1928,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
           users.map((user) => el('option', { value: user.id, text: user.display_name || user.email, selected: user.id === filters.actorId })))),
       el('label', null, el('span', { text: t('İşlem türü') }),
         el('select', { id: 'adminAuditAction' },
-          [['', 'Tümü'], ['collection.', 'Koleksiyon'], ['work.', 'Eser'], ['grant.', 'Grant'], ['book.', 'Katalog'], ['translation.', 'Çeviri']]
+          [['', 'Tümü'], ['collection.', 'Koleksiyon'], ['work.', 'Eser'], ['grant.', 'Erişim tanımı'], ['book.', 'Katalog'], ['translation.', 'Çeviri']]
             .map(([value, label]) => el('option', { value, text: t(label), selected: filters.action === value })))),
       el('div', { class: 'adm-form-actions' },
         el('button', { class: 'adm-btn primary', type: 'submit', text: t('Filtrele') }),
@@ -1962,13 +2006,15 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
   }
 
   function show(route) {
+    const samePage = state.route?.name === route.name && state.route?.params?.id === route.params.id;
     state.route = route;
     state.routeUrl = `${window.location.pathname}${window.location.search}`;
+    // The format filter lives in the address, so back/forward and a reload restore it; the search text does not.
+    state.format = formatForRoute(route);
     const key = `${route.name}:${route.params.id || ''}:${route.query?.get('warning') || ''}`;
     if (state.lastKey !== key) {
       state.lastKey = key;
       state.query = '';
-      state.format = '';
       if (route.name === 'admin.work' || route.name === 'admin.collection') state.section = 'record';
       state.diagnosis = null;
       state.activity = null;
@@ -1978,7 +2024,8 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     }
     document.body.classList.add('admin-mode');
     root.hidden = false;
-    window.scrollTo({ top: 0 });
+    // A filter change inside the same list keeps the scroll position; a new page starts at the top.
+    if (!samePage) window.scrollTo({ top: 0 });
     renderNav();
     render();
     if (!state.data) load().catch(() => {});

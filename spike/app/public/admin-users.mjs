@@ -239,7 +239,7 @@ export function createUserViews({ el, t, api, toast, roleLabel, groupName, userG
         el('div', { class: 'adm-table-wrap' },
           el('table', { class: 'adm-table' },
             el('thead', null, el('tr', null,
-              el('th', { text: t('Kullanıcı') }), el('th', { text: t('Rol') }), el('th', { text: t('Gruplar') }), el('th', { text: t('Grant') }), el('th', { text: '' }))),
+              el('th', { text: t('Kullanıcı') }), el('th', { text: t('Rol') }), el('th', { text: t('Gruplar') }), el('th', { text: t('Erişim tanımı') }), el('th', { text: '' }))),
             rows)),
         pager));
   }

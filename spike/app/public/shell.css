@@ -216,7 +216,8 @@ body.admin-mode #adminShell { display: grid; }
 }
 #adminShell .adm-pill.platform { border-color: #d8c9a4; color: #7a5b16; background: #fbf4df; }
 
-#adminShell .adm-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); gap: 12px; }
+#adminShell .adm-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 700px) { #adminShell .adm-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 #adminShell .adm-metric {
   display: grid;
   gap: 4px;
@@ -229,6 +230,13 @@ body.admin-mode #adminShell { display: grid; }
 #adminShell .adm-metric-label { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; color: var(--adm-muted); text-transform: uppercase; }
 #adminShell .adm-metric-value { font: 600 28px/1.1 Georgia, "Times New Roman", serif; color: var(--adm-ink); }
 #adminShell .adm-metric-note { font-size: 11px; color: var(--adm-muted); }
+/* Each number is a link to the list it counts; the whole label and number is the target. */
+#adminShell .adm-metric-main { display: grid; gap: 4px; color: inherit; text-decoration: none; border-radius: 6px; }
+#adminShell .adm-metric-main:hover .adm-metric-value { text-decoration: underline; }
+#adminShell .adm-metric-sublink { color: var(--adm-accent); text-decoration: none; }
+#adminShell .adm-metric-sublink:hover { text-decoration: underline; }
+#adminShell .adm-metric-main:focus-visible, #adminShell .adm-metric-sublink:focus-visible { outline: 2px solid var(--adm-accent-2); outline-offset: 2px; }
+#adminShell .adm-filter-note { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
 
 #adminShell .adm-card {
   display: grid;
