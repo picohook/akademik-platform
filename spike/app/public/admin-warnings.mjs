@@ -35,6 +35,19 @@ export function grantStatusForRoute(route) {
   return route?.name === 'admin.users' && userTabForRoute(route) === 'grants' && route?.query?.get('status') === 'active' ? 'active' : '';
 }
 
+// The collections list can be limited to active or archived ones; anything else means "all".
+export function collectionStatusForRoute(route) {
+  const value = route?.query?.get('status') || '';
+  return route?.name === 'admin.collections' && (value === 'active' || value === 'archived') ? value : '';
+}
+
+// The settings page is split into tabs; the address keeps the open one.
+export const ADMIN_SETTINGS_TABS = Object.freeze(['features', 'usage', 'changes']);
+export function settingsTabForRoute(route) {
+  const value = route?.query?.get('tab') || '';
+  return ADMIN_SETTINGS_TABS.includes(value) ? value : 'features';
+}
+
 // Builds a destination from a base path and the filters worth keeping. Empty values are dropped.
 export function adminUrl(path, params = {}) {
   const query = new URLSearchParams();

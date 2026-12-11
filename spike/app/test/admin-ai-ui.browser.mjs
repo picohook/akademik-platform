@@ -153,13 +153,19 @@ try {
   same(await page.locator('#adminCollections input').count(), 2, 'both collections are offered');
   same(await page.locator('#adminCollections input:checked').count(), 1, 'only the allowed one is ticked');
   check((await page.locator('#adminContent .adm-state').first().innerText()).includes('Açık'), 'status says it is on');
+  const openTab = async (label, waitFor) => { await page.locator('#adminContent .adm-tab', { hasText: label }).click(); await page.waitForSelector(waitFor); };
+  same(await page.locator('#adminUsage').count(), 0, 'usage is not on the features tab');
+  await openTab('Kullanım', '#adminUsage');
+  check(new URL(page.url()).searchParams.get('tab') === 'usage', 'the open tab is kept in the address');
   check((await page.locator('#adminUsage').innerText()).includes('42 istek'), 'usage shows requests');
   const topText = await page.locator('#adminTop').innerText();
   check(topText.includes('Ayşe Yılmaz · ayse@example.edu · libedge-individual'), 'a person is shown by name, e-mail and tenant: ' + topText);
   check(topText.includes('same@example.edu · libedge') && !topText.includes('same@example.edu · same@example.edu'), 'the name is left out when it is only the address again');
   check(topText.includes('cccccccc'), 'a user the server could not name falls back to the start of the id');
+  await openTab('Değişiklikler', '#adminAudit');
   const auditText = await page.locator('#adminAudit').innerText();
   check(auditText.includes('boss@libedge.com') && auditText.includes('açık: evet → hayır') && auditText.includes('toplam/gün: 100 → 60') && auditText.includes('koleksiyon: 1 → 2'), 'history shows who and what changed: ' + auditText);
+  await openTab('Özellikler', '#adminAiForm');
   check(!/token|api[_-]?key|secret/i.test(await page.locator('#adminContent input').evaluateAll((els) => els.map((el) => el.id + el.name).join(' '))), 'no secret input exists in the panel');
   check((await page.locator('#adminContent').innerText()).includes('sunucuda tutulur'), 'the panel says secrets stay on the server');
   await shoot(page, 'desktop-admin-settings');
@@ -208,11 +214,15 @@ try {
   await page.locator('#adminLangToggle').click();
   await page.waitForFunction(() => document.querySelector('#adminAiForm')?.innerText.includes('Total / day'));
   same(page.url(), beforeUrl, 'the language switch keeps the address');
+  await openTab('Usage', '#adminUsage');
   check((await page.locator('#adminUsage').innerText()).includes('42 requests'), 'usage in English');
+  await openTab('Changes', '#adminAudit');
   const englishAudit = await page.locator('#adminAudit').innerText();
   check(englishAudit.includes('on: yes → no') && englishAudit.includes('collections: 1 → 2'), 'history in English: ' + englishAudit);
   check((await page.locator('#adminContent h1').innerText()).includes('Feature settings'), 'heading in English');
   await shoot(page, 'desktop-admin-settings-en');
+
+  await openTab('Features', '#adminAiForm');
 
   // The browser's back button returns to the previous admin page.
   await page.locator('[data-admin-nav="/admin/works"]').click();

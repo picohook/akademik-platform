@@ -167,7 +167,11 @@
 // i18n.mjs?v=34 and the files that import it): a cached v99 shell would keep the old overview.
 // v101: a sticky note no longer draws a scrollbar for one line of text at its smallest size (styles.css: less bottom padding,
 // thin scrollbar when longer text really overflows): a cached v100 shell would keep the 1 px overflow that triggers the bar.
-const CACHE = 'akademik-shell-v101';
+// v102: admin package 2 - access reasons in plain language, file and collection search, a "Koleksiyon oluştur" button,
+// collection status filter and settings tabs in the address, audit log showing administrative changes with names
+// (admin-panel.mjs, admin-warnings.mjs, shell.css, i18n.mjs?v=35 and the files that import it): a cached v101 shell would
+// keep the always-open create form and the coded diagnosis.
+const CACHE = 'akademik-shell-v102';
 const SHELL = [
   '/',
   '/styles.css',

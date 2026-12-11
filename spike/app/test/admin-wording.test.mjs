@@ -32,3 +32,20 @@ test('no visible Turkish or English text in the admin files says "grant"', () =>
   // Template strings that only interpolate state ("${grants.length} / ${all.length}") have no words.
   assert.deepEqual(offenders.filter((line) => !/\$\{/.test(line) || /[a-zçğıöşü]{4,}[^$]*grant|grant[^$]*[a-zçğıöşü]{4,}/i.test(line.replace(/\$\{[^}]*\}/g, ''))), []);
 });
+
+// The dictionary is a JS object: a key written twice silently keeps the later value, so a new entry can
+// override an older one without any error. Six old keys already disagree; no new one may be added.
+test('no dictionary key is defined twice with a different English text (beyond the six known ones)', () => {
+  const KNOWN = new Set(['Çok hızlı istek gönderdiniz; biraz bekleyin.', 'Deneme', 'Kopyalama', 'Yazdırma', 'İndirme', 'Bitiş']);
+  const seen = new Map();
+  const clashes = [];
+  const entry = /^\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')\s*:\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')\s*,?\s*$/gm;
+  for (const match of dict().matchAll(entry)) {
+    const key = match[1] ?? match[2];
+    const value = match[3] ?? match[4];
+    if (seen.has(key) && seen.get(key) !== value && !KNOWN.has(key)) clashes.push(`${key}: "${seen.get(key)}" / "${value}"`);
+    if (!seen.has(key)) seen.set(key, value);
+  }
+  assert.ok(seen.size > 1000, `the scan read the dictionary (${seen.size} keys)`);
+  assert.deepEqual(clashes, []);
+});

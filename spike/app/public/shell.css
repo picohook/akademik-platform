@@ -248,6 +248,7 @@ body.admin-mode #adminShell { display: grid; }
 }
 #adminShell .adm-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 #adminShell .adm-card-head.sub { margin-top: 6px; padding-top: 14px; border-top: 1px dashed var(--adm-line); }
+#adminShell .adm-event-detail { display: block; margin-top: 2px; }
 #adminShell .adm-hint { margin: 0; color: var(--adm-muted); font-size: 12px; line-height: 1.5; }
 #adminShell .adm-empty { display: grid; gap: 4px; padding: 18px 4px; }
 #adminShell .adm-empty-title { margin: 0; font-weight: 600; }
