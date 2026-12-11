@@ -69,6 +69,7 @@ try {
     },
   }));
   const auditUrls = [];
+  let auditMode = 'normal';
   const EVENTS = [
     { id: '3', action: 'book.view', object_type: 'work', object_id: work.id, actor_email: 'reader@example.edu.tr', payload: {}, created_at: iso(0) },
     { id: '2', action: 'collection.create', object_type: 'collection', object_id: collectionForRule?.id, actor_email: 'librarian@example.edu.tr', payload: { title: collectionForRule?.title }, created_at: iso(-1) },
@@ -78,6 +79,18 @@ try {
     const url = new URL(route.request().url());
     auditUrls.push(url);
     const prefix = url.searchParams.get('action');
+    if (auditMode === 'reads-first') {
+      // pages 1 and 2 hold only reading events; the first administrative change is on page 3
+      const at = url.searchParams.get('cursor') || 'p1';
+      const readOnly = (n) => [{ id: `r${n}`, action: 'book.view', object_type: 'work', object_id: work.id, actor_email: 'reader@example.edu.tr', payload: {}, created_at: iso(-n) }];
+      if (at === 'p1') return route.fulfill({ json: { events: readOnly(1), nextCursor: 'p2' } });
+      if (at === 'p2') return route.fulfill({ json: { events: readOnly(2), nextCursor: 'p3' } });
+      return route.fulfill({ json: { events: [EVENTS[2]], nextCursor: null } });
+    }
+    if (auditMode === 'reads-only') {
+      const at = Number((url.searchParams.get('cursor') || 'p0').slice(1));
+      return route.fulfill({ json: { events: [{ id: `x${at}`, action: 'book.download', object_type: 'work', object_id: work.id, actor_email: 'reader@example.edu.tr', payload: {}, created_at: iso(-at) }], nextCursor: `p${at + 1}` } });
+    }
     return route.fulfill({ json: { events: EVENTS.filter((event) => !prefix || event.action.startsWith(prefix)), nextCursor: null } });
   });
 
@@ -203,6 +216,27 @@ try {
   await page.waitForFunction(() => document.querySelector('#adminContent')?.innerText.includes('Kitap görüntülendi'));
   check(true, '"Tüm kayıtlar" brings the reading events back');
   check(!(await page.locator('#adminAuditNote').count()), 'and the note goes away');
+
+  // A page of only reading events is skipped, never shown as an empty page with a live "next" button.
+  auditMode = 'reads-first';
+  auditUrls.length = 0;
+  await open('/admin/audit');
+  await page.waitForFunction(() => document.querySelectorAll('#adminContent table.adm-table tbody tr').length > 0);
+  check(!(await text()).includes('Kayıt yok'), 'no empty "Kayıt yok" page when only reads come first');
+  check((await text()).includes(`Eser: ${work.title}`) && (await text()).includes('Künye güncellendi'), 'the first page with a change is shown');
+  same(auditUrls.length, 3, 'two read-only pages were skipped on the way (3 requests)');
+  check(await page.locator('#adminContent button', { hasText: 'Önceki sayfa' }).isDisabled(), 'Önceki sayfa is not offered after skipping from the start');
+  check(await page.locator('#adminContent button', { hasText: 'Sonraki sayfa' }).isDisabled(), 'the log really ends there: Sonraki sayfa is off');
+  // Only reads for longer than the skip limit: say so and keep "next" working.
+  auditMode = 'reads-only';
+  await open('/admin/audit');
+  await page.locator('#adminAuditSkipNote').waitFor();
+  check(!(await page.locator('#adminContent button', { hasText: 'Sonraki sayfa' }).isDisabled()), 'after the skip limit "Sonraki sayfa" stays available');
+  check((await page.locator('#adminAuditSkipNote').innerText()).includes('yalnızca kitap görüntüleme ve indirme'), 'and the page says why it looks empty');
+  auditMode = 'normal';
+  await open('/admin/audit');
+  await page.waitForFunction(() => document.querySelectorAll('#adminContent table.adm-table tbody tr').length > 0);
+
   if (shotsDir) await page.screenshot({ path: `${shotsDir}/admin-audit-1440.png` });
 
   // ---------- narrow screen: nothing spills sideways ----------

@@ -1081,7 +1081,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     else if (type === 'user') { const user = userById(id); name = user ? (user.display_name || user.email) : null; }
     else if (type === 'asset') {
       const work = (state.data?.works || []).find((row) => (row.assets || []).some((asset) => String(asset.id) === id));
-      name = work ? `${work.title} (${t('dosya')})` : null;
+      name = work ? `${work.title} (${t('Dosya')})` : null;
     } else if (type === 'grant') {
       const grant = (state.grants || []).find((row) => String(row.id) === id);
       name = grant ? `${subjectLabel(grant)} → ${scopeLabel(grant)}` : null;
@@ -2013,20 +2013,30 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
     loadAudit(null, { reset: true });
   }
 
+  // The server cannot leave out reading events yet, so the default "administrative changes" view drops
+  // them here. A page that held only reading events would look empty with a live "next" button, so such
+  // pages are skipped (up to MAX_AUDIT_SKIPS) and the page that is shown is the first with a change.
+  const MAX_AUDIT_SKIPS = 8;
   function loadAudit(cursor = null, { reset = false, push = false } = {}) {
     if (state.auditLoading) return;
     state.auditLoading = true;
     state.auditError = null;
     if (push) state.auditCursorStack = [...(state.auditCursorStack || []), state.auditCursor || null];
-    state.auditCursor = cursor;
-    api(auditQuery(cursor))
-      .then((response) => {
-        const events = response.events || [];
-        state.auditHidden = state.auditFilters?.action === 'changes' ? events.filter((event) => READ_ACTIONS.has(event.action)).length : 0;
-        state.auditEvents = state.auditFilters?.action === 'changes' ? events.filter((event) => !READ_ACTIONS.has(event.action)) : events;
-        state.auditNextCursor = response.nextCursor || null;
-        if (reset) state.auditCursorStack = [];
-      })
+    const hideReads = state.auditFilters?.action === 'changes';
+    const fetchPage = async (at, skipped) => {
+      const response = await api(auditQuery(at));
+      const events = response.events || [];
+      const shown = hideReads ? events.filter((event) => !READ_ACTIONS.has(event.action)) : events;
+      if (hideReads && !shown.length && response.nextCursor && skipped < MAX_AUDIT_SKIPS) return fetchPage(response.nextCursor, skipped + 1);
+      state.auditCursor = at;
+      state.auditHidden = events.length - shown.length;
+      state.auditEvents = shown;
+      state.auditNextCursor = response.nextCursor || null;
+      // Gave up skipping: say so instead of pretending the log ended.
+      state.auditSkipLimit = hideReads && !shown.length && Boolean(response.nextCursor);
+    };
+    fetchPage(cursor, 0)
+      .then(() => { if (reset) state.auditCursorStack = []; })
       .catch((error) => { state.auditError = error; state.auditEvents = []; state.auditNextCursor = null; })
       .finally(() => { state.auditLoading = false; if (state.route?.name === 'admin.audit') render(); });
   }
@@ -2077,6 +2087,7 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
       el('section', { class: 'adm-card' }, filterForm),
       el('section', { class: 'adm-card' },
         filters.action === 'changes' ? el('p', { class: 'adm-hint', id: 'adminAuditNote', text: t('Yönetim değişiklikleri gösteriliyor; kitap görüntüleme ve indirme kayıtları gizli. Hepsini görmek için işlem türünü “Tüm kayıtlar” yapın.') }) : null,
+        state.auditSkipLimit ? el('p', { class: 'adm-hint', id: 'adminAuditSkipNote', text: t('Bu aralıkta yalnızca kitap görüntüleme ve indirme kayıtları var; “Sonraki sayfa” ile devam edin.') }) : null,
         state.auditError ? errorPanel(state.auditError)
           : state.auditEvents ? activityTable(state.auditEvents)
             : el('p', { class: 'adm-hint', text: t('Yükleniyor…') }),

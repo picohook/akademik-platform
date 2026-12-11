@@ -1173,6 +1173,7 @@ const DICT = {
   "Yönetim değişiklikleri gösteriliyor; kitap görüntüleme ve indirme kayıtları gizli. Hepsini görmek için işlem türünü “Tüm kayıtlar” yapın.": "Showing administrative changes; book view and download records are hidden. Set the action type to “All records” to see everything.",
   "İlk koleksiyonu “Koleksiyon oluştur” düğmesiyle ekleyin.": "Add the first collection with the “Create collection” button.",
   "dosya": "files",
+  "Bu aralıkta yalnızca kitap görüntüleme ve indirme kayıtları var; “Sonraki sayfa” ile devam edin.": "Only book view and download records fall in this range; continue with “Next page”.",
   "Yönetim değişiklikleri": "Administrative changes",
   "Tüm kayıtlar": "All records",
   "Kitap görüntüleme ve indirme": "Book views and downloads",
