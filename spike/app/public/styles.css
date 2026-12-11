@@ -1125,7 +1125,7 @@ html[data-edition="institution"][data-design="classic"] .lr-endorsement.lr-insti
   .sticky-resize { width: 44px; height: 44px; }
   .sticky-body { padding-right: 40px; }
 }
-.sticky-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0 30px 14px 16px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: 'Iowan Old Style', 'Palatino Linotype', Charter, Georgia, serif; font-size: 14px; line-height: 1.38; }
+.sticky-body { flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: rgba(60, 50, 30, .35) transparent; padding: 0 30px 8px 16px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: 'Iowan Old Style', 'Palatino Linotype', Charter, Georgia, serif; font-size: 14px; line-height: 1.38; }
 .sticky-body:empty::before { content: attr(data-empty); color: #786c52; }
 .sticky-pin { position: absolute; right: 9px; top: 5px; width: 13px; height: 13px; border-radius: 50%; pointer-events: none;
   background: radial-gradient(circle at 34% 30%, #ff9a8d 0, #e0382b 48%, #8f1d14 100%);
