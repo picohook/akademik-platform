@@ -255,7 +255,7 @@ const DICT = {
   'Not': 'Note',
   'Kitap araçları': 'Book tools',
   'Sayfa düzeni': 'Page layout',
-  'Yeni alt çubuk (deneme)': 'New bottom bar (trial)',
+  'Yeni alt çubuk': 'New bottom bar',
   'Döndür': 'Rotate',
   'Tam ekran': 'Fullscreen',
   'Tema': 'Theme',

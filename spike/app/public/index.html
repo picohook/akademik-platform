@@ -389,7 +389,7 @@
             <select id="readerWorkspace" hidden aria-hidden="true" tabindex="-1"><option value="auto">Temaya uygun</option><option value="gray">Açık gri</option><option value="cream">Sıcak krem</option><option value="slate">Koyu gri</option></select>
           </div>
           <label><input type="checkbox" id="readerFocus"> Odak modu</label>
-          <label><input type="checkbox" id="readerNewFooter"> Yeni alt çubuk (deneme)</label>
+          <label><input type="checkbox" id="readerNewFooter"> Yeni alt çubuk</label>
           <fieldset class="epub-type" id="epubType">
             <legend>Metin</legend>
             <label>Yazı tipi<select id="epubFont"><option value="default">Kitabın kendisi</option><option value="serif">Kitap · Georgia</option><option value="sans">Sade · Arial</option></select></label>
@@ -534,7 +534,7 @@
         <section class="sticky-editor" id="stickyEditor" role="dialog" aria-modal="true" aria-labelledby="stickyEditorTitle">
           <h2 id="stickyEditorTitle">Yapışkan not</h2>
           <label class="sticky-field" for="stickyText">Not metni</label>
-          <textarea id="stickyText" rows="6" maxlength="2000"></textarea>
+          <textarea id="stickyText" rows="4" maxlength="2000"></textarea>
           <fieldset class="sticky-fieldset">
             <legend>Renk</legend>
             <div class="sticky-colors" id="stickyColors" role="radiogroup" aria-label="Not rengi">
@@ -546,8 +546,10 @@
               <button type="button" class="sticky-color cream" data-color="cream" role="radio" aria-checked="false" aria-label="Krem"></button>
             </div>
           </fieldset>
-          <label class="sticky-check"><input id="stickyPinned" type="checkbox" /> Raptiye göster</label>
-          <label class="sticky-check"><input id="stickyTranslucent" type="checkbox" /> Yarı saydam kâğıt</label>
+          <div class="sticky-checks">
+            <label class="sticky-check"><input id="stickyPinned" type="checkbox" /> Raptiye göster</label>
+            <label class="sticky-check"><input id="stickyTranslucent" type="checkbox" /> Yarı saydam kâğıt</label>
+          </div>
           <p class="sticky-meta" id="stickyMeta"></p>
           <p class="sticky-error" id="stickyError" role="alert" hidden></p>
           <div class="sticky-editor-actions">

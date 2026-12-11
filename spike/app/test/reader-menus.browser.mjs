@@ -181,7 +181,9 @@ try {
     await page.waitForFunction(() => document.getElementById('reader').hidden);
   }
 
-  // "Aa" is another way to open the Görünüm menu: pressing it twice opens and closes it
+  // "Aa" is another way to open the Görünüm menu: pressing it twice opens and closes it.
+  // It lives in the classic bottom bar; the new bar (the default) moves the text settings into Görünüm.
+  await page.evaluate(() => { const box = document.getElementById('readerNewFooter'); box.checked = false; box.dispatchEvent(new Event('change', { bubbles: true })); });
   await openBook('epub');
   await page.click('#footerAppearance');
   same((await snapshot()).openMenus, ['themeBtn'], '"Aa" opens the Görünüm menu');

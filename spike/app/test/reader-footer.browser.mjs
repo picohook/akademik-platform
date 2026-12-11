@@ -75,9 +75,12 @@ try {
     page.on('pageerror', (error) => errors.push(String(error)));
     await login(page);
 
-    // off (the default): the bar as it was
+    // the new bar is the default; a reader can still switch it off, which keeps the bar as it was
     await open(page, 'pdf');
-    same(await page.evaluate(() => document.getElementById('reader').dataset.footer), 'classic', 'off: classic by default');
+    same(await page.evaluate(() => document.getElementById('reader').dataset.footer), 'new', 'the new bar is on by default');
+    check(!/deneme/i.test(await page.evaluate(() => document.getElementById('readerNewFooter').closest('label').textContent)), 'the switch is no longer labelled as a trial');
+    await setNewFooter(page, false);
+    same(await page.evaluate(() => document.getElementById('reader').dataset.footer), 'classic', 'off: classic when switched off');
     for (const id of ['fitToggle', 'spreadBtn', 'scrollBtn']) check(await vis(page, `#${id}`), `off: ${id} is where it was`);
     check(!(await vis(page, '#footerAppearance')), 'off: Aa is an EPUB control, as before');
     check(!(await vis(page, '#footerLayoutMenu')), 'off: no Sayfa düzeni menu');

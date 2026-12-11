@@ -12,7 +12,7 @@ import { buildPdfStructure } from '/pdf-structure.mjs';
 import { renderHocrText } from '/ocr-layer.mjs';
 import { formatCitation, normalizePdfPageLabels, pdfPageLabel, pdfPageDescription, pdfCitationPage, formatCopiedSelection } from '/citations.mjs';
 import { EpubEngine } from '/epub-engine.mjs';
-import { initializeLanguage, setLanguage, t, translateDom, getLang, libraryText } from '/i18n.mjs?v=32';
+import { initializeLanguage, setLanguage, t, translateDom, getLang, libraryText } from '/i18n.mjs?v=33';
 import { fetchDownloadBlob, saveOfflineDownload } from '/downloads.mjs';
 import { startRouter, parseRoute } from '/router.mjs';
 import { createAdminPanel } from '/admin-panel.mjs';
@@ -2244,7 +2244,7 @@ function applyTheme(theme) {
     reader.dataset.workspace = ['auto','gray','cream','slate'].includes(workspace) ? workspace : 'auto';
     document.getElementById('readerWorkspace').value = reader.dataset.workspace;
     syncSwatches('workspaceSwatches', reader.dataset.workspace);
-    setNewFooter(localStorage.getItem(`readerNewFooter:${storageUserKey()}`) === '1');
+    setNewFooter(localStorage.getItem(`readerNewFooter:${storageUserKey()}`) !== '0');
   } catch {}
   themeBtn.querySelector('.tb-label').textContent = t('Görünüm');
   const picker = document.getElementById('readerTheme');
@@ -2613,7 +2613,7 @@ function updateFooterPrinted() {
   printed.textContent = label ? `${getLang() === 'en' ? 'Page' : 'Sayfa'} ${label} ·` : '';
 }
 
-// "Yeni alt çubuk" is an opt-in while the new bottom bar is being tried out; off keeps the bar as it was.
+// "Yeni alt çubuk" is the default bar now; a reader who switched it off earlier keeps the old bar (stored "0").
 function setNewFooter(on, { persist = false } = {}) {
   reader.dataset.footer = on ? 'new' : 'classic';
   $('readerNewFooter').checked = on;
