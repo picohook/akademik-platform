@@ -5,6 +5,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
+import { openAccountMenu } from './helpers/account-menu.mjs';
 
 const pw = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const chromium = pw.chromium || pw.default?.chromium;
@@ -46,6 +47,7 @@ async function login(page, email) {
   await page.waitForTimeout(600);
 }
 async function logout(page) {
+  await openAccountMenu(page);
   await page.locator('#logoutBtn').click();
   await page.waitForFunction(() => document.querySelector('#loginScreen')?.hidden === false, { timeout: 15000 });
 }

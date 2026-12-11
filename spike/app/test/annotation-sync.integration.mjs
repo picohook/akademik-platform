@@ -12,6 +12,7 @@ import pg from 'pg';
 import JSZip from 'jszip';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { openAccountMenu } from './helpers/account-menu.mjs';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
 // No target/DATABASE_URL argument: this test owns every server/database it uses.
@@ -207,6 +208,7 @@ try{
   await page.route('**/api/me',async route=>{const response=await route.fetch();meReady();await meGate;await route.fulfill({response});meDone();});
   await page.route('**/api/logout',async route=>{const response=await route.fetch();logoutReady();await logoutGate;await route.fulfill({response});});
   await page.evaluate(()=>window.dispatchEvent(new Event('online')));await heldMe;
+  await openAccountMenu(page);
   const navigation=page.waitForEvent('domcontentloaded'),click=page.locator('#logoutBtn').click();await heldLogout;
   assert.equal(await page.evaluate(()=>localStorage.getItem('offlineAnnotationUser')),null);
   releaseMe();await finishedMe;await pause(200);assert.equal(await page.evaluate(()=>localStorage.getItem('offlineAnnotationUser')),null);

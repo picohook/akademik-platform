@@ -13,6 +13,7 @@ import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { openAccountMenu } from './helpers/account-menu.mjs';
 
 const pw = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const chromium = pw.chromium || pw.default?.chromium;
@@ -198,6 +199,7 @@ try {
   same([...new Set(requests.filter((url) => !url.startsWith(base)))], [], 'no third-party request during local operations');
 
   // Account isolation: another reader sees nothing of the first reader's documents or links.
+  await openAccountMenu(page);
   await page.locator('#logoutBtn').click();
   await page.waitForFunction(() => document.querySelector('#loginScreen')?.hidden === false, { timeout: 15000 });
   await login(page, 'librarian@example.edu.tr');

@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { serverFiles } from './helpers/server-files.mjs';
 import { PDFDocument } from 'pdf-lib';
 import JSZip from 'jszip';
+import { openAccountMenu } from './helpers/account-menu.mjs';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const appDir=fileURLToPath(new URL('../',import.meta.url)),root=path.resolve(appDir,'../..'),runId=randomUUID();
 const appVersion=(await readFile(path.join(appDir,'public/index.html'),'utf8')).match(/app\.js\?v=(\d+)/)[1],shell=(await readFile(path.join(appDir,'public/sw.js'),'utf8')).match(/akademik-shell-v\d+/)[0];
@@ -119,6 +120,7 @@ try{
   for(const fixture of privacy)if((await rows(fixture.book)).find(x=>x.id===fixture.id)?.note!==fixture.secret)return false;
   return (await snapshot(pdf.asset_id)).ops.length===0;
  });
+ await openAccountMenu(page);
  await Promise.all([page.waitForEvent('domcontentloaded'),page.locator('#logoutBtn').click()]);
  await page.locator('#loginScreen').waitFor({state:'visible'});
  await context.setOffline(true);await page.reload({waitUntil:'domcontentloaded'});
@@ -153,7 +155,8 @@ try{
   return{sameBrowserProfile:true,hardReloadOffline:true,ownNoteVisible:true,accountANoteHidden:true,legacyNoteHidden:true,missingOwnerReturnsNothing:true,accountADraftRetained:true};
  });
  // Return to A and reopen the retained local notes without network.
- await page.evaluate(()=>history.replaceState(null,'','/'));await context.setOffline(false);await page.reload();await page.locator('#logoutBtn').waitFor();
+ await page.evaluate(()=>history.replaceState(null,'','/'));await context.setOffline(false);await page.reload();await page.locator('#accountMenu > summary').waitFor();
+ await openAccountMenu(page);
  await Promise.all([page.waitForEvent('domcontentloaded'),page.locator('#logoutBtn').click()]);await loginAs('librarian@example.edu.tr');
  await context.setOffline(true);
  for(const fixture of privacy)await stage(fixture.book.format+'-account-A-return-restores-own-offline-draft',async()=>{

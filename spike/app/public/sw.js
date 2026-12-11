@@ -155,7 +155,10 @@
 // v96: the EPUB bridge CSP is nonce-only (no 'self'), each chapter gets a fresh nonce, frames without
 // crypto fall back to the v186 touch path, and bridge messages check event.origin as well as source
 // (epub-engine.mjs): a cached v95 shell would keep the over-broad script-src and reusable nonce.
-const CACHE = 'akademik-shell-v96';
+// v97: the library top bar groups Yönetim, Parola and Çıkış under one keyboard-accessible account menu
+// and gives the search box the freed width (index.html, app.js, styles.css, i18n.mjs?v=32 and the files
+// that import it): a cached v96 shell would keep the three separate links.
+const CACHE = 'akademik-shell-v97';
 const SHELL = [
   '/',
   '/styles.css',

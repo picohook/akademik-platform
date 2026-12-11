@@ -191,6 +191,7 @@ const DICT = {
   'Demo modu': 'Demo mode',
   'bağlantı yok': 'offline',
   'Çıkış': 'Sign out',
+  'Hesap menüsü': 'Account menu',
   'Okuma katmanı · 14 günlük spike': 'Reading layer · 14-day spike',
   'Katalog, okuyucu, not ve arama.': 'Catalog, reader, notes and search.',
   'Tek çalışan dilim.': 'One working slice.',

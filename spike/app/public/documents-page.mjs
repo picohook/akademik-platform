@@ -7,7 +7,7 @@
 //
 // It never uploads anything: no file name, path or content leaves the browser. The only
 // network traffic is the app shell itself.
-import { t, getLang } from '/i18n.mjs?v=31';
+import { t, getLang } from '/i18n.mjs?v=32';
 import { el, formatBytes, formatWhen } from '/ui.mjs';
 import {
   listLocalDocuments, getLocalDocument, hashFile, registerFolderDocument,
@@ -955,4 +955,3 @@ export function createDocumentsPage({ openDocument, toast, isEnabled, currentUse
 function stripExtension(name) {
   return String(name || '').replace(/\.(pdf|epub)$/i, '');
 }
-
