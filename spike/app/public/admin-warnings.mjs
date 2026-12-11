@@ -11,3 +11,34 @@ export function warningForRoute(route) {
   const warning = Object.hasOwn(ADMIN_WARNINGS, key || '') ? ADMIN_WARNINGS[key] : null;
   return warning?.page === route?.name ? warning : null;
 }
+
+// Filters that live in the address (?format=…, ?tab=…, ?status=…), so a filtered list can be shared,
+// reloaded, and walked with the browser's back and forward buttons. Unknown values are ignored.
+export const ADMIN_FORMAT_FILTERS = Object.freeze({
+  'admin.works': Object.freeze(['pdf', 'epub', 'missing']),
+  'admin.files': Object.freeze(['pdf', 'epub', 'missing', 'restricted']),
+});
+export const ADMIN_USER_TABS = Object.freeze(['users', 'groups', 'grants']);
+
+export function formatForRoute(route) {
+  const value = route?.query?.get('format') || '';
+  return (ADMIN_FORMAT_FILTERS[route?.name] || []).includes(value) ? value : '';
+}
+
+export function userTabForRoute(route) {
+  const value = route?.query?.get('tab') || '';
+  return ADMIN_USER_TABS.includes(value) ? value : 'users';
+}
+
+// Only the grants tab has a status filter, and only "active" is offered.
+export function grantStatusForRoute(route) {
+  return route?.name === 'admin.users' && userTabForRoute(route) === 'grants' && route?.query?.get('status') === 'active' ? 'active' : '';
+}
+
+// Builds a destination from a base path and the filters worth keeping. Empty values are dropped.
+export function adminUrl(path, params = {}) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) if (value) query.set(key, value);
+  const text = query.toString();
+  return text ? `${path}?${text}` : path;
+}
