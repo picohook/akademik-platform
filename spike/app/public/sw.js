@@ -165,7 +165,9 @@
 // v100: the admin overview numbers are links, filters live in the address, the access-rule wording is plain, the
 // usage day is labelled in UTC and loading / unreadable states are told apart (admin-panel.mjs, admin-warnings.mjs, shell.css,
 // i18n.mjs?v=34 and the files that import it): a cached v99 shell would keep the old overview.
-const CACHE = 'akademik-shell-v100';
+// v101: a sticky note no longer draws a scrollbar for one line of text at its smallest size (styles.css: less bottom padding,
+// thin scrollbar when longer text really overflows): a cached v100 shell would keep the 1 px overflow that triggers the bar.
+const CACHE = 'akademik-shell-v101';
 const SHELL = [
   '/',
   '/styles.css',
