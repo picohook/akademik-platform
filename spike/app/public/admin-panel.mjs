@@ -5,7 +5,7 @@
 // still show a table. Everything here reads and writes the existing authenticated admin
 // routes; nothing is simulated. Where the deployment exposes no data (for example a backup
 // timestamp), the page says so instead of inventing a value.
-import { t, tn, getLang } from '/i18n.mjs?v=36';
+import { t, tn, getLang } from '/i18n.mjs?v=37';
 import { grantMatchesBook, grantState } from '/access-rules.mjs';
 import { el } from '/ui.mjs';
 import { createUserViews } from '/admin-users.mjs';
@@ -918,8 +918,10 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
 
   function workFiles(work) {
     const assets = work.assets || [];
-    if (!assets.length) return el('section', { class: 'adm-card' }, placeholder(t('Bu eser için dosya kaydı yok.'), t('Mevcut bir esere dosya eklemek bu sürümde yok: “Eser ekle” ile yüklenen dosya yeni bir eser olarak kaydedilir ve aynı eserin kopyası oluşabilir. Dosya eklemek için yöneticinize başvurun.')));
-    return el('section', { class: 'adm-card' },
+    if (!assets.length) return el('div', { class: 'adm-stack' },
+      el('section', { class: 'adm-card' }, placeholder(t('Bu eser için dosya kaydı yok.'), t('Aşağıdan bir PDF veya EPUB ekleyebilirsiniz.'))),
+      addFileCard(work));
+    return el('div', { class: 'adm-stack' }, el('section', { class: 'adm-card' },
       el('div', { class: 'adm-card-head' }, el('h2', { text: t('Dosyalar ve formatlar') })),
       el('div', { class: 'adm-table-wrap' },
         el('table', { class: 'adm-table' },
@@ -934,7 +936,90 @@ export function createAdminPanel({ toast, onSettingsChanged, navigate = () => {}
             el('td', { text: [asset.allow_copy ? t('Kopya') : t('Kopya yok'),
               asset.allow_download ? t('İndirme') : t('İndirme yok'),
               asset.allow_print ? t('Yazdırma') : t('Yazdırma yok'),
-              asset.watermark ? t('Filigran') : t('Filigran yok')].join(' · ') })))))));
+              asset.watermark ? t('Filigran') : t('Filigran yok')].join(' · ') }))))))),
+      addFileCard(work));
+  }
+
+  // ---------- add a file to an existing work ----------
+  function addFileErrorText(message) {
+    if (message === 'format_exists') return t('Bu eserde aynı biçimde bir dosya zaten var.');
+    if (message === 'shared_record') return t('Ortak katalog kaydına dosya eklenemez.');
+    if (message === 'work not found') return t('Eser bulunamadı.');
+    if (message === 'invalid request') return t('İstek geçersiz.');
+    const text = uploadErrorText(message);
+    return text === t('Eser yüklenemedi.') ? t('Dosya eklenemedi.') : text;
+  }
+  // The other format of the same work (an EPUB next to a PDF). The file joins the work's first edition and keeps
+  // the access settings of the file that is already there. The server decides; the checks here only save a long upload.
+  function addFileCard(work) {
+    const formats = new Set((work.assets || []).map((asset) => String(asset.format).toLowerCase()));
+    const head = el('div', { class: 'adm-card-head' }, el('h2', { text: t('Başka biçimde dosya ekle') }));
+    if (work.shared) {
+      return el('section', { class: 'adm-card', id: 'adminAddFile' }, head,
+        el('p', { class: 'adm-hint', text: t('Ortak katalog kaydına dosya eklenemez.') }));
+    }
+    if (formats.has('pdf') && formats.has('epub')) {
+      return el('section', { class: 'adm-card', id: 'adminAddFile' }, head,
+        el('p', { class: 'adm-hint', text: t('Bu eserde PDF ve EPUB zaten var.') }));
+    }
+    const missing = formats.has('pdf') ? 'EPUB' : formats.has('epub') ? 'PDF' : 'PDF/EPUB';
+    const input = el('input', { type: 'file', id: 'adminAddFileInput', accept: '.pdf,.epub,application/pdf,application/epub+zip' });
+    const status = el('span', { class: 'adm-hint', id: 'adminAddFileStatus', role: 'status' });
+    const errorBox = el('div', { class: 'adm-upload-error', id: 'adminAddFileError', role: 'alert', hidden: true });
+    const progress = el('progress', { max: '100', value: '0', hidden: true, 'aria-label': t('Yükleme ilerlemesi') });
+    const submit = el('button', { class: 'adm-btn primary', type: 'submit', id: 'adminAddFileSubmit', text: t('Dosyayı ekle') });
+    const form = el('form', { class: 'adm-form upload', id: 'adminAddFileForm' },
+      el('label', { class: 'wide' }, el('span', { text: `${t('Eklenecek dosya')} (${missing}, ${t('en fazla 300 MB')})` }), input),
+      progress, status, errorBox,
+      el('div', { class: 'adm-form-actions' }, submit));
+    const fail = (message) => {
+      submit.disabled = false;
+      submit.textContent = t('Yeniden dene');
+      progress.hidden = true;
+      status.textContent = '';
+      errorBox.textContent = addFileErrorText(message);
+      errorBox.hidden = false;
+    };
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      errorBox.hidden = true;
+      const file = input.files?.[0];
+      if (!file) { errorBox.textContent = t('Önce bir PDF veya EPUB seçin.'); errorBox.hidden = false; input.focus(); return; }
+      if (file.size > 300 * 1024 * 1024) { errorBox.textContent = t('Dosya 300 MB sınırını aşıyor.'); errorBox.hidden = false; return; }
+      const extension = (file.name.split('.').pop() || '').toLowerCase();
+      if (formats.has(extension)) { errorBox.textContent = addFileErrorText('format_exists'); errorBox.hidden = false; return; }
+      const data = new FormData();
+      data.append('file', file, file.name);
+      const xhr = new XMLHttpRequest();
+      const csrf = readCsrf();
+      xhr.open('POST', `/api/admin/works/${encodeURIComponent(work.id)}/assets`);
+      if (csrf) xhr.setRequestHeader('x-csrf-token', csrf);
+      submit.disabled = true;
+      submit.textContent = t('Yükleniyor…');
+      progress.hidden = false;
+      progress.value = 0;
+      status.textContent = t('Yükleniyor…');
+      xhr.upload.onprogress = (progressEvent) => {
+        if (progressEvent.lengthComputable) progress.value = Math.min(100, Math.round((progressEvent.loaded / progressEvent.total) * 100));
+      };
+      xhr.onload = async () => {
+        let payload = {};
+        try { payload = JSON.parse(xhr.responseText || '{}'); } catch { payload = {}; }
+        if (xhr.status >= 200 && xhr.status < 300 && payload.asset_id) {
+          toast(t('Dosya eklendi.'));
+          // The panel's cached workspace predates this file; reload it, then draw the files tab again.
+          await load(true);
+          if (state.route?.name?.startsWith('admin.work')) render();
+          return;
+        }
+        fail(payload.error || `HTTP ${xhr.status}`);
+      };
+      xhr.onerror = () => fail('network');
+      xhr.send(data);
+    });
+    return el('section', { class: 'adm-card', id: 'adminAddFile' }, head,
+      el('p', { class: 'adm-hint', text: t('Dosya, bu eserin mevcut baskısına eklenir ve mevcut dosyanın erişim ayarlarını devralır.') }),
+      form);
   }
 
   function workCollections(work) {

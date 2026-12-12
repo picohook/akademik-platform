@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes, randomUUID, scryptSync } from 'node:crypto';
 import { once } from 'node:events';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,6 +42,16 @@ async function request(base, route, session, { method = 'GET', body, csrf = true
   const response = await fetch(base + route, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), redirect: 'manual' });
   const text = await response.text(); let data; try { data = JSON.parse(text); } catch {}
   return { status: response.status, data, text, cookies: response.headers.getSetCookie().map(c => c.split(';')[0]) };
+}
+// One file as multipart/form-data (the real upload path); csrf:false leaves the token out.
+async function uploadFile(base, route, session, filePath, { csrf = true, fileName } = {}) {
+  const form = new FormData();
+  form.set('file', new Blob([await readFile(filePath)]), fileName || path.basename(filePath));
+  const headers = {};
+  if (session) { headers.cookie = session.cookie; if (csrf) headers['x-csrf-token'] = session.csrf; }
+  const response = await fetch(base + route, { method: 'POST', headers, body: form, redirect: 'manual' });
+  const text = await response.text(); let data; try { data = JSON.parse(text); } catch {}
+  return { status: response.status, data, text };
 }
 async function login(base, email) {
   const r = await request(base, '/api/login', null, { method: 'POST', body: { email, password: userPassword } });
@@ -277,6 +287,87 @@ async function main() {
   const unchanged = (await admin.query("select count(*)::int as n from audit_events where tenant_id = $1 and action = 'work.update' and object_id = $2", [A, works.privateA])).rows[0].n;
   await request(base, `/api/books/${works.privateA}`, adminA, { method: 'PATCH', body: { title: 'Private A renamed' } });
   same((await admin.query("select count(*)::int as n from audit_events where tenant_id = $1 and action = 'work.update' and object_id = $2", [A, works.privateA])).rows[0].n, unchanged, 'saving the same values again writes no record');
+
+  // --- package 3b: add a file to an existing work ---
+  const fixtures = { epub: path.join(appDir, 'public/seed/sample.epub'), pdf: path.join(appDir, 'public/seed/sample.pdf'),
+    epub2: path.join(appDir, 'public/demo/earth-at-night.epub'), pdf2: path.join(appDir, 'public/demo/earth-as-art.pdf') };
+  const uploadsDir = path.join(tempDir, 'app', 'public', 'uploads');
+  const uploadedFiles = async () => (await readdir(uploadsDir)).length;
+  const addPath = (id) => `/api/admin/works/${id}/assets`;
+  const assetRows = async (workId) => (await admin.query('select a.id, a.format, a.edition_id, a.access_status, a.allow_copy, a.allow_download, a.allow_print, a.watermark, a.storage_key from assets a join editions e on e.id = a.edition_id where e.work_id = $1 order by a.created_at', [workId])).rows;
+  const addAudit = async (workId) => (await admin.query("select payload from audit_events where action = 'work.asset.add' and object_id = $1 order by id", [workId])).rows;
+
+  // a work of its own for these checks (so the other sections' fixtures stay as they were), with a restricted PDF:
+  // the file added to it must not open it up
+  const targetWork = randomUUID(); const targetEdition = randomUUID();
+  await admin.query("insert into works(id, tenant_id, title, language) values ($1, $2, 'Add Target', 'tr')", [targetWork, A]);
+  await admin.query("insert into editions(id, tenant_id, work_id, publisher) values ($1, $2, $3, 'Target Publisher')", [targetEdition, A, targetWork]);
+  await admin.query("insert into assets(id, tenant_id, edition_id, format, storage_key, access_status, allow_download, allow_copy, watermark) values ($1, $2, $3, 'pdf', 'test/target.pdf', 'restricted', false, false, false)", [randomUUID(), A, targetEdition]);
+  const filesBefore = await uploadedFiles();
+  const added = await uploadFile(base, addPath(targetWork), adminA, fixtures.epub);
+  same(added.status, 201, 'an EPUB can be added to a work that has a PDF: ' + added.text);
+  same(added.data.format, 'epub', 'the answer names the format');
+  check(!JSON.stringify(added.data).includes('uploads/'), 'the answer does not contain the storage key');
+  const rowsA = await assetRows(targetWork);
+  same(rowsA.map((row) => row.format).sort(), ['epub', 'pdf'], 'the work now has both formats');
+  const newAsset = rowsA.find((row) => row.format === 'epub');
+  same(newAsset.edition_id, targetEdition, 'it joined the work\'s existing edition');
+  same([newAsset.access_status, newAsset.allow_download, newAsset.allow_copy, newAsset.watermark], ['restricted', false, false, false], 'it took over the access settings of the existing file');
+  same(await uploadedFiles(), filesBefore + 1, 'one file was stored');
+  const addEvents = await addAudit(targetWork);
+  same(addEvents.length, 1, 'exactly one audit record');
+  same([addEvents[0].payload.format, addEvents[0].payload.asset_id, addEvents[0].payload.inherited_access], ['epub', newAsset.id, true], 'the record names the format, the new file and that access was inherited');
+  check(!JSON.stringify(addEvents[0].payload).includes('uploads/'), 'the record does not contain the storage key');
+  const checkNew = await request(base, checkPath(newAsset.id), adminA, { method: 'POST' });
+  same([checkNew.status, checkNew.data?.status], [200, 'ok'], 'the new file is really in storage (file check)');
+
+  // refusals: nothing stored, nothing written
+  const rowCount = async () => (await admin.query('select count(*)::int as n from assets')).rows[0].n;
+  const eventCount = async () => (await admin.query("select count(*)::int as n from audit_events where action = 'work.asset.add'")).rows[0].n;
+  const snapshot = async () => [await rowCount(), await eventCount(), await uploadedFiles()];
+  const before3b = await snapshot();
+  const sameFormat = await uploadFile(base, addPath(targetWork), adminA, fixtures.epub2);
+  same([sameFormat.status, sameFormat.data?.error], [409, 'format_exists'], 'a second EPUB on the same work is refused');
+  const pdfAgain = await uploadFile(base, addPath(targetWork), adminA, fixtures.pdf2);
+  same([pdfAgain.status, pdfAgain.data?.error], [409, 'format_exists'], 'a second PDF on the same work is refused');
+  const sharedWork = await uploadFile(base, addPath(works.global), adminA, fixtures.epub2);
+  same([sharedWork.status, sharedWork.data?.error], [409, 'shared_record'], 'a shared-catalogue work cannot be changed from here');
+  same((await uploadFile(base, addPath(works.privateB), adminA, fixtures.epub2)).status, 404, 'tenant A cannot add to tenant B\'s work');
+  same((await uploadFile(base, addPath(works.privateA), adminB, fixtures.pdf2)).status, 404, 'tenant B cannot add to tenant A\'s work');
+  same((await uploadFile(base, addPath(randomUUID()), adminA, fixtures.pdf2)).status, 404, 'an unknown work is a 404');
+  same((await uploadFile(base, addPath('not-a-uuid'), adminA, fixtures.pdf2)).status, 400, 'a malformed id is a 400');
+  same((await uploadFile(base, addPath(works.privateA), readerA, fixtures.pdf2)).status, 403, 'a reader cannot add files');
+  same((await uploadFile(base, addPath(works.privateA), adminA, fixtures.pdf2, { csrf: false })).status, 403, 'adding a file needs the CSRF token');
+  const notAFile = path.join(tempDir, 'not-a-book.pdf'); await writeFile(notAFile, 'this is plain text, not a PDF');
+  same((await uploadFile(base, addPath(works.privateA), adminA, notAFile)).status, 400, 'a file that is not a PDF/EPUB is refused');
+  same(await snapshot(), before3b, 'none of the refusals stored a file or wrote a record');
+
+  // a work without an edition: one is created; a repeated file (same bytes) is reported, not duplicated
+  const bareWork = randomUUID();
+  await admin.query("insert into works(id, tenant_id, title, language) values ($1, $2, 'Bare Work', 'tr')", [bareWork, A]);
+  const bare = await uploadFile(base, addPath(bareWork), adminA, fixtures.pdf2);
+  same(bare.status, 201, 'a work without any file gets its first one: ' + bare.text);
+  const bareRows = await assetRows(bareWork);
+  same([bareRows.length, bareRows[0].access_status, bareRows[0].allow_download], [1, 'open', true], 'the first file has the default (open) access');
+  same((await admin.query('select count(*)::int as n from editions where work_id = $1', [bareWork])).rows[0].n, 1, 'one edition was created');
+  const secondBare = randomUUID();
+  await admin.query("insert into works(id, tenant_id, title, language) values ($1, $2, 'Bare Work 2', 'tr')", [secondBare, A]);
+  const sameBytes = await uploadFile(base, addPath(secondBare), adminA, fixtures.pdf2);
+  same([sameBytes.status, sameBytes.data?.error], [409, 'already uploaded'], 'the same bytes are reported as already uploaded');
+  same((await assetRows(secondBare)).length, 0, 'and nothing was stored for it');
+
+  // the audit record and the file are one unit: no audit, no file
+  const guarded = randomUUID();
+  await admin.query("insert into works(id, tenant_id, title, language) values ($1, $2, 'Guarded Work', 'tr')", [guarded, A]);
+  const beforeFail = await snapshot();
+  const failedAdd = await withFailingAudit('addasset', () => uploadFile(base, addPath(guarded), adminA, fixtures.epub2));
+  same(failedAdd.status, 500, 'a failed audit turns the add into a 500');
+  same(await snapshot(), beforeFail, 'a failed audit rolled the file and the record back');
+  same((await admin.query('select count(*)::int as n from editions where work_id = $1', [guarded])).rows[0].n, 0, 'and the edition that would have been created');
+  const retried = await uploadFile(base, addPath(guarded), adminA, fixtures.epub2);
+  same(retried.status, 201, 'the same add succeeds once the audit can be written');
+  // leave the other sections' data as it was
+  await admin.query('delete from works where id = any($1::uuid[])', [[targetWork, bareWork, secondBare, guarded]]);
 
   // --- groups, tenant name and the activity feed (the panel's data sources) ---
   const group = await request(base, '/api/groups', adminA, { method: 'POST', body: { name: 'Browser Group' } });
