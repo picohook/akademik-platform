@@ -1195,6 +1195,18 @@ const DICT = {
   'Dosya depoda bulunamadı': 'File not found in storage',
   'Çok sık denetlendi; biraz bekleyip yeniden deneyin.': 'Checked too often; wait a moment and try again.',
   'Depo yanıt vermedi; daha sonra yeniden deneyin.': 'The storage did not answer; try again later.',
+  "Aşağıdan bir PDF veya EPUB ekleyebilirsiniz.": "You can add a PDF or EPUB below.",
+  "Başka biçimde dosya ekle": "Add a file in another format",
+  "Eklenecek dosya": "File to add",
+  "en fazla 300 MB": "up to 300 MB",
+  "Dosyayı ekle": "Add the file",
+  "Dosya eklendi.": "File added.",
+  "Dosya eklenemedi.": "The file could not be added.",
+  "Bu eserde aynı biçimde bir dosya zaten var.": "This work already has a file in that format.",
+  "Ortak katalog kaydına dosya eklenemez.": "Files cannot be added to a shared catalogue record.",
+  "Bu eserde PDF ve EPUB zaten var.": "This work already has both a PDF and an EPUB.",
+  "İstek geçersiz.": "The request is not valid.",
+  "Dosya, bu eserin mevcut baskısına eklenir ve mevcut dosyanın erişim ayarlarını devralır.": "The file is added to the current edition of this work and takes over the access settings of the file already there.",
 };
 
 const PATTERNS = [

@@ -229,7 +229,10 @@ const rows = () => page.locator('#adminContent table.adm-table tbody tr:not(:has
   await open(`/admin/works/${workId}`);
   await page.locator('#adminContent .adm-tab', { hasText: 'Dosya' }).first().click();
   const emptyCard = await page.locator('#adminContent .adm-empty').first().innerText();
-  check(emptyCard.includes('yeni bir eser olarak kaydedilir'), 'the empty-file card says an upload makes a new work');
+  // Package 3b: a file-less work can now take a file here (it used to say that an upload always makes a new work).
+  check(emptyCard.includes('Aşağıdan bir PDF veya EPUB ekleyebilirsiniz'), 'the empty-file card points to the add-file form below');
+  check(!emptyCard.includes('yeni bir eser olarak kaydedilir'), 'and no longer says that an upload makes a new work');
+  same(await page.locator('#adminAddFile #adminAddFileInput').count(), 1, 'the add-file form is on the page');
   same(await page.locator('#adminContent .adm-empty a[href*="/admin/works/new"]').count(), 0, 'no link from a file-less work to the new-work form');
   await page.unroute('**/api/admin/workspace');
 

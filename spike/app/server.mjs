@@ -1006,17 +1006,18 @@ async function adminWorkspace() {
         id: collection.id, title: collection.title, visibility: collection.visibility,
         item_count: demoCollectionItems.filter((item) => item.collection_id === collection.id).length,
       })),
-      works: demoBooks.map((book) => ({
+      // One entry per work; a work with a second file (added in the panel) lists both under `assets`.
+      works: [...new Map(demoBooks.map((book) => [book.id, book])).values()].map((book) => ({
         id: book.id, title: book.title, subtitle: book.subtitle || null,
         content_type: book.content_type || 'monograph',
         language: book.language, publisher: book.publisher,
         subjects: book.subjects || [],
         collection_ids: demoCollectionItems.filter((item) => item.work_id === book.id).map((item) => item.collection_id),
-        assets: [{
-          id: book.asset_id, format: book.format || 'pdf', storage_key: book.storage_key, access_status: 'open',
-          allow_copy: book.allow_copy !== false, allow_download: book.allow_download !== false,
-          allow_print: book.allow_print !== false, watermark: book.watermark !== false,
-        }],
+        assets: demoBooks.filter((variant) => variant.id === book.id).map((variant) => ({
+          id: variant.asset_id, format: variant.format || 'pdf', storage_key: variant.storage_key, access_status: 'open',
+          allow_copy: variant.allow_copy !== false, allow_download: variant.allow_download !== false,
+          allow_print: variant.allow_print !== false, watermark: variant.watermark !== false,
+        })),
       })),
       users: [{ ...demoUser, group_ids: [] }],
       groups: demoGroups.map((group) => ({
@@ -2835,7 +2836,10 @@ function deliveryErrorDetail(message) {
   return scrubbed.slice(0, 200) || 'unknown delivery error';
 }
 
-async function handleUpload(req, auth) {
+// Reads one uploaded PDF/EPUB from a multipart request into PUBLIC_DIR, checks it (size, real format, an EPUB that
+// can be watermarked) and counts the pages. Shared by "new work" (handleUpload) and "add a file to a work".
+// On any rejection the stored file is removed again; on success the caller owns it.
+async function receiveUploadedFile(req) {
   const MAX_BYTES = 300 * 1024 * 1024;
   const fields = {};
   let fileMeta = null;
@@ -2947,6 +2951,11 @@ async function handleUpload(req, auth) {
     }
     if (!stampable.documents?.length) console.warn('[upload] EPUB stamped no documents');
   }
+  return { fields, fileMeta, format, pageCount };
+}
+
+async function handleUpload(req, auth) {
+  const { fields, fileMeta, format, pageCount } = await receiveUploadedFile(req);
 
   const title = String(fields.title || path.basename(fileMeta.filename, path.extname(fileMeta.filename))).trim() || 'Adsız';
   const subtitle = fields.subtitle ? String(fields.subtitle).trim() : null;
@@ -3063,6 +3072,138 @@ async function handleUpload(req, auth) {
       await unlink(fileMeta.destination).catch(() => {});
       if (remoteKey) await assetStorage.remove(remoteKey).catch(() => console.warn('[storage] failed upload orphan requires cleanup'));
     }
+    throw error;
+  } finally {
+    if (assetStorage.driver === 'r2') await unlink(fileMeta.destination).catch(() => {});
+  }
+}
+
+// "Add a file to a work": one more file (the other format, e.g. an EPUB next to a PDF) on a work of THIS institution.
+//  - the file goes to the work's first edition (one is created if the work has none); a format that edition already has is refused;
+//  - a format that ANY edition of the work already has is refused;
+//  - it inherits the most restrictive access settings among the work's existing files, so adding an EPUB never opens a restricted PDF;
+//  - works of the shared catalogue are not changed from here (409 shared_record);
+//  - the audit record and the new file are written in one transaction.
+function addAssetError(message, statusCode) {
+  return Object.assign(new Error(message), { statusCode });
+}
+
+async function handleAddWorkAsset(req, auth, workId) {
+  // Checked before the body is read, so a refused request does not store a large file first.
+  try {
+    if (!pool) {
+      if (!demoBooks.some((book) => book.id === workId)) throw addAssetError('work not found', 404);
+    } else {
+      const work = await withTenant((client) => client.query(
+        'select tenant_id from works where id = $1 and (tenant_id is null or tenant_id = $2)',
+        [workId, requestTenant()],
+      ));
+      if (!work.rows[0]) throw addAssetError('work not found', 404);
+      if (work.rows[0].tenant_id === null) throw addAssetError('shared_record', 409);
+    }
+  } catch (error) {
+    req.resume();
+    throw error;
+  }
+
+  const { fileMeta, format, pageCount } = await receiveUploadedFile(req);
+
+  if (!pool) {
+    const siblings = demoBooks.filter((book) => book.id === workId);
+    if (siblings.some((book) => (book.format || 'pdf') === format)) {
+      await unlink(fileMeta.destination).catch(() => {});
+      throw addAssetError('format_exists', 409);
+    }
+    if (demoHashes.has(fileMeta.sha256)) {
+      await unlink(fileMeta.destination).catch(() => {});
+      throw new Error('already uploaded');
+    }
+    demoHashes.add(fileMeta.sha256);
+    const added = {
+      ...siblings[0], asset_id: randomUUID(), storage_key: fileMeta.storageKey, sha256: fileMeta.sha256,
+      source_system: 'upload', format, page_count: pageCount,
+    };
+    demoBooks.push(added);
+    return { work_id: workId, edition_id: siblings[0].edition_id || null, asset_id: added.asset_id, format, page_count: pageCount };
+  }
+
+  let committed = false;
+  let remoteKey = null;
+  try {
+    const result = await withTenantTx(async (client, tenantId) => {
+      // Lock the work row: two people adding at once cannot both create an edition or both add the same format.
+      const work = await client.query('select id from works where id = $1 and tenant_id = $2 for update', [workId, tenantId]);
+      if (!work.rows[0]) throw addAssetError('work not found', 404);
+      let edition = (await client.query('select id from editions where work_id = $1 order by created_at, id limit 1', [workId])).rows[0];
+      // Every file of the work, in whichever edition it sits (imported catalogues keep one edition per file): the same-format
+      // check and the inherited access settings must not depend on which edition happens to be first.
+      const siblings = (await client.query(
+        `select a.id, a.format, a.access_status, a.allow_copy, a.allow_download, a.allow_print, a.watermark
+           from assets a join editions e on e.id = a.edition_id
+          where e.work_id = $1 order by a.created_at, a.id`,
+        [workId],
+      )).rows;
+      if (siblings.some((asset) => asset.format === format)) throw addAssetError('format_exists', 409);
+      const duplicate = await client.query(
+        "select id from assets where source_system = 'upload' and source_id = $1 limit 1",
+        [fileMeta.sha256],
+      );
+      if (duplicate.rowCount > 0) throw new Error('already uploaded');
+      if (!edition) {
+        edition = (await client.query(
+          `insert into editions (tenant_id, work_id, license_note, rights_note)
+           values ($1, $2, 'Uploaded by operator; rights confirmed.', 'Local scaffold upload.')
+           returning id`,
+          [tenantId, workId],
+        )).rows[0];
+      }
+      if (assetStorage.driver === 'r2') {
+        remoteKey = await assetStorage.put(fileMeta.storageKey, await readFile(fileMeta.destination),
+          format === 'epub' ? 'application/epub+zip' : 'application/pdf');
+        fileMeta.storageKey = remoteKey;
+      }
+      // The most restrictive settings among the existing files win: a new file never opens what any existing file keeps closed.
+      const sibling = siblings.length ? {
+        access_status: siblings.some((a) => a.access_status === 'restricted') ? 'restricted'
+          : siblings.some((a) => a.access_status === 'embargoed') ? 'embargoed' : 'open',
+        allow_copy: siblings.every((a) => a.allow_copy),
+        allow_download: siblings.every((a) => a.allow_download),
+        allow_print: siblings.every((a) => a.allow_print),
+        watermark: siblings.some((a) => a.watermark),
+      } : null;
+      const inserted = await client.query(
+        `insert into assets
+           (tenant_id, edition_id, format, storage_key, page_count, quality_score,
+            source_system, source_id, source_checksum, harvested_at,
+            access_status, allow_copy, allow_download, allow_print, watermark)
+         values ($1, $2, $3, $4, $5, null, 'upload', $6, $6, now(), $7, $8, $9, $10, $11)
+         returning id`,
+        [tenantId, edition.id, format, fileMeta.storageKey, pageCount, fileMeta.sha256,
+          sibling?.access_status ?? 'open', sibling?.allow_copy ?? true, sibling?.allow_download ?? true,
+          sibling?.allow_print ?? true, sibling?.watermark ?? true],
+      );
+      await client.query(
+        `insert into audit_events (tenant_id, actor_id, action, object_type, object_id, payload)
+         values ($1, $2, 'work.asset.add', 'work', $3, $4::jsonb)`,
+        [tenantId, auth?.userId || null, workId, JSON.stringify({
+          asset_id: inserted.rows[0].id, edition_id: edition.id, format, page_count: pageCount, inherited_access: Boolean(sibling),
+        })],
+      );
+      return { assetId: inserted.rows[0].id, editionId: edition.id, tenantId };
+    });
+    committed = true;
+    // Indexed under the institution that owns the work (the request's tenant), not the demo default.
+    void indexAsset({
+      pool, tenantId: result.tenantId, assetId: result.assetId, storageKey: fileMeta.storageKey, publicDir: PUBLIC_DIR,
+    }).catch((error) => console.warn('[index] added file indexing failed:', error.message));
+    return { work_id: workId, edition_id: result.editionId, asset_id: result.assetId, format, page_count: pageCount };
+  } catch (error) {
+    if (!committed) {
+      await unlink(fileMeta.destination).catch(() => {});
+      if (remoteKey) await assetStorage.remove(remoteKey).catch(() => console.warn('[storage] failed upload orphan requires cleanup'));
+    }
+    // The same file is already stored somewhere (the index is unique over all institutions).
+    if (error?.code === '23505') throw new Error('already uploaded');
     throw error;
   } finally {
     if (assetStorage.driver === 'r2') await unlink(fileMeta.destination).catch(() => {});
@@ -4067,6 +4208,21 @@ async function handleRequest(req, res) {
       }
       const book = await handleUpload(req, auth);
       json(res, 201, book);
+      return;
+    }
+    if (/^\/api\/admin\/works\/[^/]+\/assets$/.test(pathname) && req.method === 'POST') {
+      if (!canManage(auth.role)) {
+        req.resume();
+        json(res, 403, { error: 'yetkiniz yok' });
+        return;
+      }
+      const workId = decodeURIComponent(pathname.split('/')[4]);
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(workId)) {
+        req.resume();
+        json(res, 400, { error: 'invalid request' });
+        return;
+      }
+      json(res, 201, await handleAddWorkAsset(req, auth, workId));
       return;
     }
     if (pathname === '/api/admin/works/permissions' && req.method === 'POST') {
