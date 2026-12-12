@@ -421,6 +421,17 @@ async function main() {
   same(pageTenants, [B], 'the page index of the new file belongs to tenant B (the work\'s institution)');
   await admin.query('delete from works where id = any($1::uuid[])', [[multiA, multiB, indexedWork]]);
 
+  // (4) a brand-new work uploaded by tenant B (POST /api/upload) is indexed under tenant B as well
+  const newUpload = await uploadFile(base, '/api/upload', adminB, fixtures.pdf);
+  same(newUpload.status, 201, 'tenant B can upload a new work: ' + newUpload.text);
+  let uploadTenants = [];
+  for (let attempt = 0; attempt < 60 && !uploadTenants.length; attempt += 1) {
+    uploadTenants = (await admin.query('select distinct tenant_id from asset_pages where asset_id = $1', [newUpload.data.asset_id])).rows.map((row) => row.tenant_id);
+    if (!uploadTenants.length) await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  same(uploadTenants, [B], 'the page index of a newly uploaded work belongs to tenant B');
+  await admin.query('delete from works where id = $1', [newUpload.data.id]);
+
   // --- groups, tenant name and the activity feed (the panel's data sources) ---
   const group = await request(base, '/api/groups', adminA, { method: 'POST', body: { name: 'Browser Group' } });
   same(group.status, 201, 'group created');

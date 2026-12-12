@@ -3058,9 +3058,10 @@ async function handleUpload(req, auth) {
     const saved = await getBook(book.workId);
     if (!saved) throw new Error('book insert failed');
     if (format === 'pdf' || format === 'epub') {
+      // Indexed under the institution that owns the new work (the request's tenant), not the server's default tenant.
       void indexAsset({
         pool,
-        tenantId: TENANT_ID,
+        tenantId: requestTenant(),
         assetId: saved.asset_id,
         storageKey: fileMeta.storageKey,
         publicDir: PUBLIC_DIR,
