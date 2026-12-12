@@ -3080,7 +3080,8 @@ async function handleUpload(req, auth) {
 
 // "Add a file to a work": one more file (the other format, e.g. an EPUB next to a PDF) on a work of THIS institution.
 //  - the file goes to the work's first edition (one is created if the work has none); a format that edition already has is refused;
-//  - it inherits the access settings of the file already there, so adding an EPUB never opens a restricted PDF;
+//  - a format that ANY edition of the work already has is refused;
+//  - it inherits the most restrictive access settings among the work's existing files, so adding an EPUB never opens a restricted PDF;
 //  - works of the shared catalogue are not changed from here (409 shared_record);
 //  - the audit record and the new file are written in one transaction.
 function addAssetError(message, statusCode) {
@@ -3134,13 +3135,14 @@ async function handleAddWorkAsset(req, auth, workId) {
       const work = await client.query('select id from works where id = $1 and tenant_id = $2 for update', [workId, tenantId]);
       if (!work.rows[0]) throw addAssetError('work not found', 404);
       let edition = (await client.query('select id from editions where work_id = $1 order by created_at, id limit 1', [workId])).rows[0];
-      const siblings = edition
-        ? (await client.query(
-          `select id, format, access_status, allow_copy, allow_download, allow_print, watermark
-             from assets where edition_id = $1 order by created_at, id`,
-          [edition.id],
-        )).rows
-        : [];
+      // Every file of the work, in whichever edition it sits (imported catalogues keep one edition per file): the same-format
+      // check and the inherited access settings must not depend on which edition happens to be first.
+      const siblings = (await client.query(
+        `select a.id, a.format, a.access_status, a.allow_copy, a.allow_download, a.allow_print, a.watermark
+           from assets a join editions e on e.id = a.edition_id
+          where e.work_id = $1 order by a.created_at, a.id`,
+        [workId],
+      )).rows;
       if (siblings.some((asset) => asset.format === format)) throw addAssetError('format_exists', 409);
       const duplicate = await client.query(
         "select id from assets where source_system = 'upload' and source_id = $1 limit 1",
@@ -3160,7 +3162,15 @@ async function handleAddWorkAsset(req, auth, workId) {
           format === 'epub' ? 'application/epub+zip' : 'application/pdf');
         fileMeta.storageKey = remoteKey;
       }
-      const sibling = siblings[0] || null;
+      // The most restrictive settings among the existing files win: a new file never opens what any existing file keeps closed.
+      const sibling = siblings.length ? {
+        access_status: siblings.some((a) => a.access_status === 'restricted') ? 'restricted'
+          : siblings.some((a) => a.access_status === 'embargoed') ? 'embargoed' : 'open',
+        allow_copy: siblings.every((a) => a.allow_copy),
+        allow_download: siblings.every((a) => a.allow_download),
+        allow_print: siblings.every((a) => a.allow_print),
+        watermark: siblings.some((a) => a.watermark),
+      } : null;
       const inserted = await client.query(
         `insert into assets
            (tenant_id, edition_id, format, storage_key, page_count, quality_score,
@@ -3179,11 +3189,12 @@ async function handleAddWorkAsset(req, auth, workId) {
           asset_id: inserted.rows[0].id, edition_id: edition.id, format, page_count: pageCount, inherited_access: Boolean(sibling),
         })],
       );
-      return { assetId: inserted.rows[0].id, editionId: edition.id };
+      return { assetId: inserted.rows[0].id, editionId: edition.id, tenantId };
     });
     committed = true;
+    // Indexed under the institution that owns the work (the request's tenant), not the demo default.
     void indexAsset({
-      pool, tenantId: TENANT_ID, assetId: result.assetId, storageKey: fileMeta.storageKey, publicDir: PUBLIC_DIR,
+      pool, tenantId: result.tenantId, assetId: result.assetId, storageKey: fileMeta.storageKey, publicDir: PUBLIC_DIR,
     }).catch((error) => console.warn('[index] added file indexing failed:', error.message));
     return { work_id: workId, edition_id: result.editionId, asset_id: result.assetId, format, page_count: pageCount };
   } catch (error) {

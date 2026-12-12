@@ -366,8 +366,60 @@ async function main() {
   same((await admin.query('select count(*)::int as n from editions where work_id = $1', [guarded])).rows[0].n, 0, 'and the edition that would have been created');
   const retried = await uploadFile(base, addPath(guarded), adminA, fixtures.epub2);
   same(retried.status, 201, 'the same add succeeds once the audit can be written');
-  // leave the other sections' data as it was
+  // leave the other sections' data as it was (this also frees the test files' checksums for the blocks below)
   await admin.query('delete from works where id = any($1::uuid[])', [[targetWork, bareWork, secondBare, guarded]]);
+  const retriedWork = (await admin.query("select id from works where id = any($1::uuid[]) limit 1", [[guarded]])).rows[0];
+  check(!retriedWork, 'test works are removed again (their files\' checksums are free for the next checks)');
+
+  // works that carry several editions (imported catalogues keep one edition per file): the checks look at ALL of them,
+  // not only the first edition
+  const mkEdition = async (workId, tenant) => { const id = randomUUID(); await admin.query('insert into editions(id, tenant_id, work_id) values ($1, $2, $3)', [id, tenant, workId]); return id; };
+  const mkAsset = (editionId, tenant, format, key, access = 'open', open = true) => admin.query(
+    'insert into assets(id, tenant_id, edition_id, format, storage_key, access_status, allow_copy, allow_download, allow_print) values ($1, $2, $3, $4, $5, $6, $7, $7, $7)',
+    [randomUUID(), tenant, editionId, format, key, access, open]);
+
+  // (1) the first edition is empty, the PDF (restricted) sits in the second edition
+  const multiA = randomUUID();
+  await admin.query("insert into works(id, tenant_id, title, language) values ($1, $2, 'Multi Edition A', 'tr')", [multiA, A]);
+  const multiA1 = await mkEdition(multiA, A);
+  const multiA2 = await mkEdition(multiA, A);
+  await mkAsset(multiA2, A, 'pdf', 'test/multi-a.pdf', 'restricted', false);
+  const multiBefore = await snapshot();
+  const pdfElsewhere = await uploadFile(base, addPath(multiA), adminA, fixtures.pdf2);
+  same([pdfElsewhere.status, pdfElsewhere.data?.error], [409, 'format_exists'], 'a PDF is refused when ANOTHER edition of the work already has one');
+  same(await snapshot(), multiBefore, 'and nothing was stored for that refusal');
+  const epubMulti = await uploadFile(base, addPath(multiA), adminA, fixtures.epub);
+  same(epubMulti.status, 201, 'an EPUB can be added: ' + epubMulti.text);
+  const multiRowsA = await assetRows(multiA);
+  const epubRowA = multiRowsA.find((row) => row.format === 'epub');
+  same([epubRowA.access_status, epubRowA.allow_download, epubRowA.allow_copy, epubRowA.allow_print], ['restricted', false, false, false],
+    'it took over the restriction of the PDF that sits in the SECOND edition (it is not opened by default)');
+  same(epubRowA.edition_id, multiA1, 'it joined the first edition');
+
+  // (2) two PDFs in two editions, one open, one restricted: the stricter one wins, whichever edition comes first
+  const multiB = randomUUID();
+  await admin.query("insert into works(id, tenant_id, title, language) values ($1, $2, 'Multi Edition B', 'tr')", [multiB, A]);
+  const multiB1 = await mkEdition(multiB, A);
+  const multiB2 = await mkEdition(multiB, A);
+  await mkAsset(multiB1, A, 'pdf', 'test/multi-b1.pdf', 'open', true);
+  await mkAsset(multiB2, A, 'pdf', 'test/multi-b2.pdf', 'restricted', false);
+  const epubMultiB = await uploadFile(base, addPath(multiB), adminA, fixtures.epub2);
+  same(epubMultiB.status, 201, 'an EPUB can be added to a work with two PDFs: ' + epubMultiB.text);
+  const epubRowB = (await assetRows(multiB)).find((row) => row.format === 'epub');
+  same([epubRowB.access_status, epubRowB.allow_download, epubRowB.allow_copy], ['restricted', false, false], 'the most restrictive of the existing files wins');
+
+  // (3) the file is indexed under the institution that owns the work, not under the server's default tenant
+  const indexedWork = randomUUID();
+  await admin.query("insert into works(id, tenant_id, title, language) values ($1, $2, 'Indexed Work B', 'en')", [indexedWork, B]);
+  const indexedAdd = await uploadFile(base, addPath(indexedWork), adminB, fixtures.pdf);
+  same(indexedAdd.status, 201, 'tenant B can add a file to its own work: ' + indexedAdd.text);
+  let pageTenants = [];
+  for (let attempt = 0; attempt < 60 && !pageTenants.length; attempt += 1) {
+    pageTenants = (await admin.query('select distinct tenant_id from asset_pages where asset_id = $1', [indexedAdd.data.asset_id])).rows.map((row) => row.tenant_id);
+    if (!pageTenants.length) await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  same(pageTenants, [B], 'the page index of the new file belongs to tenant B (the work\'s institution)');
+  await admin.query('delete from works where id = any($1::uuid[])', [[multiA, multiB, indexedWork]]);
 
   // --- groups, tenant name and the activity feed (the panel's data sources) ---
   const group = await request(base, '/api/groups', adminA, { method: 'POST', body: { name: 'Browser Group' } });
