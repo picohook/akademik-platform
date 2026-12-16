@@ -26,7 +26,8 @@ test('no visible Turkish or English text in the admin files says "grant"', () =>
       if (!/grant/i.test(text)) continue;
       // class names, API paths, field names and code inside template strings are not visible text
       if (/^adm-|^\/api\/|^grant\.|[_.]grant|grant[_.]|\$\{[^}]*grant/i.test(text) && !/[A-Za-zÇĞİÖŞÜçğıöşü]{3,} [A-Za-zÇĞİÖŞÜçğıöşü]{3,}.*grant|grant.*[A-Za-zÇĞİÖŞÜçğıöşü]{3,} [A-Za-zÇĞİÖŞÜçğıöşü]{3,}/i.test(text.replace(/\$\{[^}]*\}/g, ''))) continue;
-      if (text.includes(' ') || /[^\x00-\x7f]/.test(text)) offenders.push(`${file}: ${text.slice(0, 80)}`);
+      // a lone capitalised "Grant"/"Grants" is a button or column label, not a code token (code uses lower case: 'grant', grant_id ...)
+      if (text.includes(' ') || /[^\x00-\x7f]/.test(text) || /^Grants?$/.test(text)) offenders.push(`${file}: ${text.slice(0, 80)}`);
     }
   }
   // Template strings that only interpolate state ("${grants.length} / ${all.length}") have no words.
